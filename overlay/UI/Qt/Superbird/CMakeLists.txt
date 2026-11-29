@@ -121,6 +121,18 @@ if (SUPERBIRD_MODULE_GLANCE)
     )
 endif()
 
+if (SUPERBIRD_MODULE_COMPACT_CHROME)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_COMPACT_CHROME=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/CompactChrome/CompactChromeActions.cpp
+        Superbird/Modules/CompactChrome/CompactChromeActions.h
+        Superbird/Modules/CompactChrome/CompactChromeModel.cpp
+        Superbird/Modules/CompactChrome/CompactChromeModel.h
+        Superbird/Modules/CompactChrome/CompactChromeModule.cpp
+        Superbird/Modules/CompactChrome/CompactChromeModule.h
+    )
+endif()
+
 if (SUPERBIRD_MODULE_CONTENT_BLOCKING)
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_CONTENT_BLOCKING=1)
     target_sources(ladybird_impl PRIVATE

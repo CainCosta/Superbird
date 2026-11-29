@@ -152,6 +152,16 @@ GL_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/Glance"
     -o "$TMP_DIR/test_glance"
 "$TMP_DIR/test_glance"
 
+CC_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/CompactChrome"
+"$CXX" "${COMMON_FLAGS[@]}" \
+    "$ROOT_DIR/tests/TestCompactChrome.cpp" \
+    "$CC_DIR/CompactChromeModel.cpp" \
+    "$CC_DIR/CompactChromeActions.cpp" \
+    "$ROOT_DIR/overlay/UI/Qt/Superbird/Core/ModuleRegistry.cpp" \
+    "$TMP_DIR/ak_stubs.cpp" \
+    -o "$TMP_DIR/test_compact_chrome"
+"$TMP_DIR/test_compact_chrome"
+
 CB_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ContentBlocking"
 "$CXX" "${COMMON_FLAGS[@]}" \
     "$ROOT_DIR/tests/TestContentBlocking.cpp" \

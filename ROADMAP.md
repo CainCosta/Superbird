@@ -173,7 +173,7 @@ Each module below is independent, toggleable in `about:settings -> Superbird`, a
 ## Deferred to Wave 2+ (Out of Scope for Now)
 
 Keeping Wave 1 tight means holding these until the modular platform and Wave 1 modules are rock-solid:
-- Compact / Auto-Hide Chrome mode
+- Compact / Auto-Hide Chrome mode — **in progress:** `Modules/CompactChrome/` + patch 0033 (`TabWidget::set_toolbar_overlay_host`). Design: `docs/design/W2-compact-chrome.md`.
 - Persistent Web Panels & local Markdown Scratchpad
 - Auto-Archive / Tab Lifecycle rules
 - Named Session Snapshots & Export
