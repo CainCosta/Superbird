@@ -9,6 +9,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordPopover.h>
+#include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
 #include <UI/Qt/Theme.h>
 
 #include <QCheckBox>
@@ -607,24 +608,34 @@ void PasswordPopover::regenerate_password()
 
 void PasswordPopover::update_chrome_style()
 {
-    auto palette = Ladybird::Theme::chrome_palette(*this);
-    auto const& chrome = Ladybird::Theme::chrome(*this);
-    auto accent = Ladybird::Theme::accent();
-    setPalette(palette);
-    setStyleSheet(
-        Ladybird::ChromeStyle::message_popover_style_sheet(palette)
+    auto const& panel = Ladybird::Theme::panel();
+    auto css = [](QColor const& color) { return Ladybird::ChromeStyle::style_sheet_color(color); };
+    auto over_surface = [&](QColor const& color) { return Ladybird::ChromeStyle::mix(panel.surface, color, color.alphaF()); };
+
+    auto text = css(panel.text);
+    auto muted = css(panel.muted);
+    auto control = css(over_surface(panel.control));
+    auto edge = css(over_surface(panel.edge));
+    auto accent = css(Ladybird::Theme::accent());
+    auto primary = css(Ladybird::Theme::primary());
+
+    // The plain controls come first, so the rules naming the popover's own widgets below win over them.
+    auto style_sheet = panel_controls_style_sheet()
+        + Ladybird::ChromeStyle::message_popover_style_sheet(palette())
         + QString(
-            "QLineEdit#SuperbirdPwSearch, QLineEdit#SuperbirdPwGenOutput, QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; }"
             "QFrame#SuperbirdPwRow { background: %1; border: 1px solid %3; border-radius: 8px; }"
             "QPushButton#SuperbirdPwFillRow { text-align: left; border: none; background: transparent; color: %2; padding: 2px 4px; }"
             "QPushButton#SuperbirdPwFillRow:hover { color: %4; }"
             "QPushButton#SuperbirdPwSmallBtn, QPushButton#SuperbirdPwActionBtn, QPushButton#SuperbirdPwTabBtn { background: transparent; color: %2; border: 1px solid %3; border-radius: 6px; padding: 3px 8px; font-size: 12px; }"
-            "QPushButton#SuperbirdPwTabBtn:checked { background: %4; color: white; border-color: %4; }"
-            "QPushButton#SuperbirdPwPrimaryBtn { background: %4; color: white; border: none; border-radius: 6px; padding: 4px 10px; font-size: 12px; }"
+            "QPushButton#SuperbirdPwSmallBtn:hover, QPushButton#SuperbirdPwActionBtn:hover, QPushButton#SuperbirdPwTabBtn:hover { border-color: %4; }"
+            "QPushButton#SuperbirdPwTabBtn:checked { background: %6; color: white; border-color: %6; }"
+            "QPushButton#SuperbirdPwPrimaryBtn { background: %6; color: white; border: none; border-radius: 6px; padding: 4px 10px; font-size: 12px; }"
+            "QLabel#SuperbirdPwName { color: %2; font-weight: 600; }"
             "QLabel#SuperbirdPwSection { color: %5; font-size: 11px; font-weight: 600; text-transform: uppercase; }"
             "QLabel#SuperbirdPwSub, QLabel#SuperbirdPwFeedback { color: %5; font-size: 12px; }"
             "QLabel#SuperbirdPwBadge { color: %5; border: 1px solid %3; border-radius: 4px; padding: 1px 5px; font-size: 10px; }")
-              .arg(chrome.field.name(), chrome.text.name(), chrome.divider.name(), accent.name(), chrome.muted.name()));
+              .arg(control, text, edge, accent, muted, primary);
+    apply_panel_style(*this, style_sheet);
 }
 
 }
