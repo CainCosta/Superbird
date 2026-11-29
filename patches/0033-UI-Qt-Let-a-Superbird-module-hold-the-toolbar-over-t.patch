@@ -10,7 +10,7 @@ would be, wherever the toolbar would otherwise follow the page column or
 run across the window. The sidebar arrangement is left alone.
 
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index 4863b55f6..1869ca694 100644
+index 4863b55f6..5bd994866 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -4668,7 +4668,10 @@ void TabWidget::rebuild_layout()
@@ -45,7 +45,7 @@ index 4863b55f6..1869ca694 100644
  
 +void TabWidget::set_toolbar_overlay_host(QWidget* host, Function<void(QRect)> place_host)
 +{
-+    m_place_toolbar_overlay_host = move(place_host);
++    m_place_toolbar_overlay_host = AK::move(place_host);
 +    if (m_toolbar_overlay_host == host)
 +        return;
 +    m_toolbar_overlay_host = host;
