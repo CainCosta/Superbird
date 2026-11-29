@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/InlineAutofillPopover.h>
+#include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
 #include <UI/Qt/Theme.h>
 
 #include <QKeyEvent>
@@ -17,6 +19,9 @@ InlineAutofillPopover::InlineAutofillPopover(QWidget* parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
     setAttribute(Qt::WA_ShowWithoutActivating);
+    // A plain QWidget draws the background its style sheet gives it only with this, and the window would otherwise be
+    // filled from the system palette.
+    setAttribute(Qt::WA_StyledBackground);
     setObjectName("SuperbirdInlineAutofill");
 
     auto* layout = new QVBoxLayout(this);
@@ -144,14 +149,18 @@ void InlineAutofillPopover::activate_current_row()
 
 void InlineAutofillPopover::update_chrome_style()
 {
-    auto const& chrome = Ladybird::Theme::chrome(*this);
-    auto accent = Ladybird::Theme::accent();
-    setStyleSheet(QString(
-        "QWidget#SuperbirdInlineAutofill { background: %1; border: 1px solid %2; border-radius: 8px; }"
-        "QListWidget { background: transparent; color: %3; outline: 0; }"
-        "QListWidget::item { padding: 4px 8px; border-radius: 6px; }"
-        "QListWidget::item:selected, QListWidget::item:hover { background: %4; color: white; }")
-            .arg(chrome.toolbar.name(), chrome.divider.name(), chrome.text.name(), accent.name()));
+    auto const& panel = Ladybird::Theme::panel();
+    auto css = [](QColor const& color) { return Ladybird::ChromeStyle::style_sheet_color(color); };
+    auto edge = Ladybird::ChromeStyle::mix(panel.surface, panel.edge, panel.edge.alphaF());
+
+    auto style_sheet = panel_controls_style_sheet()
+        + QString(
+            "QWidget#SuperbirdInlineAutofill { background: %1; border: 1px solid %2; border-radius: 8px; }"
+            "QListWidget { background: transparent; color: %3; outline: 0; border: 0; }"
+            "QListWidget::item { padding: 4px 8px; border-radius: 6px; }"
+            "QListWidget::item:selected, QListWidget::item:hover { background: %4; color: white; }")
+              .arg(css(panel.surface), css(edge), css(panel.text), css(Ladybird::Theme::selected_row()));
+    apply_panel_style(*this, style_sheet);
 }
 
 }

@@ -50,7 +50,7 @@ for subdir in ("lib", "PlugIns", "Frameworks"):
         subprocess.run(["codesign", "--sign", "-", "--force", str(p)], check=True)
 
 macos_dir = contents / "MacOS"
-main_bin = macos_dir / "Superbird"
+main_bin = macos_dir / "ladybird"
 for exe in sorted(macos_dir.iterdir()):
     if not is_macho(exe):
         continue

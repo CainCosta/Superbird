@@ -183,6 +183,8 @@ if (SUPERBIRD_MODULE_PASSWORDS)
         Superbird/Modules/Passwords/UI/InlineAutofillPopover.h
         Superbird/Modules/Passwords/UI/PasswordPopover.cpp
         Superbird/Modules/Passwords/UI/PasswordPopover.h
+        Superbird/Modules/Passwords/UI/PasswordsStyle.cpp
+        Superbird/Modules/Passwords/UI/PasswordsStyle.h
         Superbird/Modules/Passwords/UI/ProviderSetupDialog.cpp
         Superbird/Modules/Passwords/UI/ProviderSetupDialog.h
         Superbird/Modules/Passwords/UI/SaveCredentialBar.cpp

@@ -26,14 +26,19 @@ class ProviderSetupDialog final : public QDialog {
 public:
     explicit ProviderSetupDialog(QWidget* parent = nullptr, ProviderKind initial_tab = ProviderKind::Bitwarden);
 
+    void update_chrome_style();
+
+protected:
+    virtual bool event(QEvent*) override;
+
 private:
     QWidget* build_bitwarden_tab();
     QWidget* build_local_vault_tab();
     QWidget* build_onepassword_tab();
-    void apply_theme();
     void refresh_status_labels();
 
     QTabWidget* m_tabs { nullptr };
+    bool m_is_updating_chrome_style { false };
 
     // Bitwarden tab widgets
     QComboBox* m_bw_region { nullptr };

@@ -1,0 +1,111 @@
+name: Publish uBO resources
+
+# Builds ubo-resources.json (uBO-compatible scriptlets and $redirect targets) from a pinned
+# uBlock Origin tag and publishes it to the dedicated `ubo-resources` release. Superbird
+# downloads it at runtime from DEFAULT_UBO_RESOURCES_URL in
+# overlay/Libraries/LibWebView/SuperbirdContentBlocking.cpp, so the GPLv3-derived JSON is
+# never committed to the repo or compiled into the binary.
+#
+# The release uses a fixed tag instead of `releases/latest` because `latest` skips
+# prereleases, and it is kept apart from the browser releases so resource refreshes don't
+# wait on full macOS/Linux builds.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build-ubo-resources.mjs"
+      - ".github/workflows/ubo-resources.yml"
+  schedule:
+    - cron: "0 7 * * 1" # Every Monday at 07:00 UTC
+  workflow_dispatch:
+    inputs:
+      ubo_tag:
+        description: "uBlock Origin tag to build from (empty = pinned default in build-ubo-resources.mjs)"
+        type: string
+        default: ""
+
+concurrency:
+  group: ubo-resources
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ubo-resources
+
+jobs:
+  publish:
+    name: Build & publish ubo-resources.json
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run converter tests
+        run: node tests/test-build-ubo-resources.mjs
+
+      - name: Resolve uBO tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.ubo_tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_TAG:-}" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag=$(sed -nE 's/^const DEFAULT_UBO_TAG = "([^"]+)";.*/\1/p' scripts/build-ubo-resources.mjs)
+          fi
+          if [[ -z "$tag" ]]; then
+            echo "Could not determine uBO tag" >&2
+            exit 1
+          fi
+          echo "ubo_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Building from uBlock Origin $tag"
+
+      - name: Build ubo-resources.json
+        env:
+          UBO_TAG: ${{ steps.tag.outputs.ubo_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          node scripts/build-ubo-resources.mjs --tag "$UBO_TAG" --out assets/ubo-resources.json --stats
+          # Refuse to publish an empty or malformed bundle over a good one.
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("assets/ubo-resources.json", "utf8"));
+            if (!Array.isArray(r) || r.length < 50) { console.error(`Unexpected resource count: ${r.length}`); process.exit(1); }
+            console.log(`${r.length} resources`);
+          '
+          (cd assets && sha256sum ubo-resources.json > ubo-resources.json.sha256)
+          cat assets/ubo-resources.json.sha256
+
+      - name: Publish to the ubo-resources release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          UBO_TAG: ${{ steps.tag.outputs.ubo_tag }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Runtime scriptlet and \`\$redirect\` resources for Superbird's uBO-compatible content blocker.
+          Superbird downloads \`ubo-resources.json\` from this release automatically; it is not part of the browser builds.
+
+          Built from uBlock Origin [\`${UBO_TAG}\`](https://github.com/gorhill/uBlock/tree/${UBO_TAG}) by \`scripts/build-ubo-resources.mjs\` at ${GITHUB_SHA}.
+          The resource code is derived from uBlock Origin, licensed under GPLv3. Its complete source is available at https://github.com/gorhill/uBlock/tree/${UBO_TAG}.
+          EOF
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" assets/* --clobber
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+          else
+            gh release create "$RELEASE_TAG" assets/* \
+              --target "$GITHUB_SHA" \
+              --title "uBO-compatible resources" \
+              --notes-file notes.md \
+              --prerelease \
+              --latest=false
+          fi

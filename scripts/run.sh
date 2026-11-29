@@ -30,9 +30,9 @@ if [[ "${SUPERBIRD_NO_BUILD:-0}" != "1" ]]; then
 fi
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
-    BIN="$BUILD_DIR/bin/Superbird.app/Contents/MacOS/Superbird"
+    BIN="$BUILD_DIR/bin/Superbird.app/Contents/MacOS/ladybird"
 else
-    BIN="$BUILD_DIR/bin/Superbird"
+    BIN="$BUILD_DIR/bin/ladybird"
 fi
 
 if [[ ! -x "$BIN" ]]; then

@@ -4,13 +4,16 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
+#include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/ProviderSetupDialog.h>
 #include <UI/Qt/Theme.h>
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -27,6 +30,7 @@ namespace Superbird::Passwords {
 ProviderSetupDialog::ProviderSetupDialog(QWidget* parent, ProviderKind initial_tab)
     : QDialog(parent)
 {
+    setObjectName("SuperbirdProviderSetupDialog");
     setWindowTitle("Superbird Password Providers");
     setMinimumWidth(460);
     setModal(true);
@@ -56,20 +60,40 @@ ProviderSetupDialog::ProviderSetupDialog(QWidget* parent, ProviderKind initial_t
     footer->addWidget(close_btn);
     root->addLayout(footer);
 
-    apply_theme();
+    update_chrome_style();
     refresh_status_labels();
 }
 
-void ProviderSetupDialog::apply_theme()
+bool ProviderSetupDialog::event(QEvent* event)
 {
-    auto const& chrome = Ladybird::Theme::chrome(*this);
-    setStyleSheet(QString(
-        "QDialog { background: %1; color: %2; }"
-        "QLabel { color: %2; }"
-        "QLineEdit, QComboBox { background: %3; color: %2; border: 1px solid %4; border-radius: 6px; padding: 6px 8px; }"
-        "QPushButton { background: %3; color: %2; border: 1px solid %4; border-radius: 6px; padding: 6px 12px; }"
-        "QPushButton:hover { border-color: %5; }")
-            .arg(chrome.toolbar.name(), chrome.text.name(), chrome.field.name(), chrome.divider.name(), Ladybird::Theme::accent().name()));
+    switch (event->type()) {
+    case QEvent::PaletteChange:
+    case QEvent::ApplicationPaletteChange:
+    case QEvent::ThemeChange:
+        update_chrome_style();
+        break;
+    default:
+        break;
+    }
+    return QDialog::event(event);
+}
+
+void ProviderSetupDialog::update_chrome_style()
+{
+    // Restyling changes the palette, which would bring us back here.
+    if (m_is_updating_chrome_style)
+        return;
+    m_is_updating_chrome_style = true;
+
+    auto const& panel = Ladybird::Theme::panel();
+    constexpr auto scope = "QDialog#SuperbirdProviderSetupDialog";
+    // The warnings this dialog asks are message boxes inside it, so they take its colors too.
+    auto style_sheet = QString("%1 { color: %2; background: %3; } %1 QMessageBox { background: %3; }")
+                           .arg(scope, Ladybird::ChromeStyle::style_sheet_color(panel.text), Ladybird::ChromeStyle::style_sheet_color(panel.surface))
+        + panel_controls_style_sheet(scope);
+    apply_panel_style(*this, style_sheet);
+
+    m_is_updating_chrome_style = false;
 }
 
 QWidget* ProviderSetupDialog::build_bitwarden_tab()

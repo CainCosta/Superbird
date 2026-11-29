@@ -5,10 +5,10 @@ Subject: [PATCH] UI/Qt: Include Superbird modular subsystem in ladybird_impl
 
 
 diff --git a/UI/Qt/CMakeLists.txt b/UI/Qt/CMakeLists.txt
-index f26f17c72..b5b947c32 100644
+index f2bfc10c6..05d02bf9e 100644
 --- a/UI/Qt/CMakeLists.txt
 +++ b/UI/Qt/CMakeLists.txt
-@@ -87,6 +87,8 @@ if (NOT APPLE AND NOT WIN32 AND NOT ANDROID)
+@@ -88,6 +88,8 @@ if (NOT APPLE AND NOT WIN32 AND NOT ANDROID)
      )
  endif()
  

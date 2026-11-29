@@ -44,10 +44,10 @@ index d84b99899..4b71de866 100644
  }
  
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 7cb52f2c9..61b4753e4 100644
+index 653c87eb7..3f623fa18 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -813,7 +813,7 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView>
+@@ -822,7 +822,7 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView>
      profile_roots.cache = LexicalPath { profile_roots.cache }.parent().string();
  #endif
  
@@ -56,7 +56,7 @@ index 7cb52f2c9..61b4753e4 100644
  
  #if defined(AK_OS_ANDROID)
      m_profile = TRY(Profile::create_legacy(profile_roots));
-@@ -827,7 +827,7 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView>
+@@ -836,7 +836,7 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView>
  void Application::create_mach_port_server([[maybe_unused]] ByteString const& profile_identity)
  {
  #if defined(AK_OS_MACOS)
@@ -88,7 +88,7 @@ index 36fc8ca0b..837447ee4 100644
      if (server_port.is_error())
          return HandoverResult { Handover::BrowserIsGone };
 diff --git a/Libraries/LibWebView/CrashReportStore.cpp b/Libraries/LibWebView/CrashReportStore.cpp
-index 99c06bbb3..21edeeb0f 100644
+index 0d0c8effc..6af6e111f 100644
 --- a/Libraries/LibWebView/CrashReportStore.cpp
 +++ b/Libraries/LibWebView/CrashReportStore.cpp
 @@ -38,7 +38,7 @@ using namespace Core::CrashReportData;
@@ -104,7 +104,7 @@ diff --git a/Libraries/LibWebView/NotificationBackendMacOS.mm b/Libraries/LibWeb
 index f31e66bcb..555c41caf 100644
 --- a/Libraries/LibWebView/NotificationBackendMacOS.mm
 +++ b/Libraries/LibWebView/NotificationBackendMacOS.mm
-@@ -60,7 +60,7 @@ static void on_main_thread(Function<void()> function)
+@@ -60,7 +60,7 @@ NotificationBackendMacOS::NotificationBackendMacOS()
      m_launch_token = MUST(String::from_utf8(StringView { [[[NSUUID UUID] UUIDString] UTF8String], strlen([[[NSUUID UUID] UUIDString] UTF8String]) }));
  
      // The center reports a user's dismissal only for a category that asks for it.
@@ -113,7 +113,7 @@ index f31e66bcb..555c41caf 100644
                                                              actions:@[]
                                                    intentIdentifiers:@[]
                                                              options:UNNotificationCategoryOptionCustomDismissAction];
-@@ -131,7 +131,7 @@ static void on_main_thread(Function<void()> function)
+@@ -131,7 +131,7 @@ void NotificationBackendMacOS::show(PlatformNotification const& notification)
          content.subtitle = ns_string(notification.attribution);
          content.body = ns_string(platform_text(notification.data.body));
          content.threadIdentifier = ns_string(notification.attribution);
@@ -210,19 +210,19 @@ index 6fce69f0a..e3b4c385b 100644
  
  option(ENABLE_ADDRESS_SANITIZER "Enable address sanitizer testing in gcc/clang" OFF)
  option(ENABLE_MEMORY_SANITIZER "Enable memory sanitizer testing in gcc/clang" OFF)
-diff --git a/Services/WebDriver/main.cpp b/Services/WebDriver/main.cpp
-index d19798a12..a2139f81e 100644
---- a/Services/WebDriver/main.cpp
-+++ b/Services/WebDriver/main.cpp
-@@ -207,7 +207,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
- 
-         auto launch_browser_callback = [&](ByteString const& webdriver_endpoint, bool headless, Optional<ByteString> const& proxy_autoconfig_url) {
-             auto arguments = create_arguments(webdriver_endpoint, profile_name, profile_path, headless, expose_experimental_interfaces, expose_internals_object, force_cpu_painting, disable_sandbox, debug_process, default_time_zone, resource_substitution_map_path, proxy_autoconfig_url);
--            return launch_process("Ladybird"sv, arguments.span());
-+            return launch_process("Superbird"sv, arguments.span());
-         };
- 
-         auto maybe_client = WebDriver::Client::try_create(maybe_buffered_socket.release_value(), move(launch_browser_callback));
+diff --git a/Tests/LibSandbox/TestHelperSandboxes.cpp b/Tests/LibSandbox/TestHelperSandboxes.cpp
+index a12c791b5..9a902600c 100644
+--- a/Tests/LibSandbox/TestHelperSandboxes.cpp
++++ b/Tests/LibSandbox/TestHelperSandboxes.cpp
+@@ -169,7 +169,7 @@ static Optional<HelperSignature> signature_of_helper(StringView name)
+ {
+     // The helpers live in the application bundle next to the test executables.
+     auto test_directory = LexicalPath::dirname(MUST(Core::System::current_executable_path()));
+-    auto path = ByteString::formatted("{}/Ladybird.app/Contents/MacOS/{}", test_directory, name);
++    auto path = ByteString::formatted("{}/Superbird.app/Contents/MacOS/{}", test_directory, name);
+     struct stat metadata {};
+     if (stat(path.characters(), &metadata) != 0)
+         return {};
 diff --git a/Tests/LibWebView/TestNotificationFreedesktopArguments.cpp b/Tests/LibWebView/TestNotificationFreedesktopArguments.cpp
 index 70e7e1568..9effb9cfc 100644
 --- a/Tests/LibWebView/TestNotificationFreedesktopArguments.cpp
@@ -246,15 +246,15 @@ index 70e7e1568..9effb9cfc 100644
  
  TEST_CASE(default_action_only_when_the_daemon_takes_actions)
 diff --git a/Tests/LibWebView/TestProcessReaper.cpp b/Tests/LibWebView/TestProcessReaper.cpp
-index 5be2e09d6..eb90cd015 100644
+index dc7821f3c..25e100334 100644
 --- a/Tests/LibWebView/TestProcessReaper.cpp
 +++ b/Tests/LibWebView/TestProcessReaper.cpp
 @@ -16,7 +16,7 @@ static ByteString process_reaper_path()
  {
      // The helpers live in the application bundle next to the test executables.
      auto test_directory = LexicalPath::dirname(MUST(Core::System::current_executable_path()));
--    return ByteString::formatted("{}/Ladybird.app/Contents/MacOS/ProcessReaper", test_directory);
-+    return ByteString::formatted("{}/Superbird.app/Contents/MacOS/ProcessReaper", test_directory);
+-    return ByteString::formatted("{}/Ladybird.app/Contents/MacOS/ladybird-reaper", test_directory);
++    return ByteString::formatted("{}/Superbird.app/Contents/MacOS/ladybird-reaper", test_directory);
  }
  
  TEST_CASE(helpers_are_killed_once_the_browser_is_gone)
@@ -295,32 +295,23 @@ index 574c4bb85..f2c50afb5 100644
      remove_test_root();
  }
 diff --git a/UI/CMakeLists.txt b/UI/CMakeLists.txt
-index a209301e3..08b00725c 100644
+index 524499cab..2e650af2e 100644
 --- a/UI/CMakeLists.txt
 +++ b/UI/CMakeLists.txt
-@@ -45,14 +45,14 @@ endif()
+@@ -22,7 +22,7 @@ if (APPLE)
+     # NB: The application bundle is put together here rather than by CMake, which would name the bundle after the
+     #     executable. The executable shares its lowercase name with the other platforms, so that pgrep finds it along
+     #     with the helpers, which live next to it.
+-    set(LADYBIRD_BUNDLE_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird.app")
++    set(LADYBIRD_BUNDLE_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Superbird.app")
+ endif()
  
- function(create_ladybird_bundle target_name)
-     set_target_properties(${target_name} PROPERTIES
--        OUTPUT_NAME "Ladybird"
--        MACOSX_BUNDLE_GUI_IDENTIFIER ${LADYBIRD_BUNDLE_IDENTIFIER}
-+        OUTPUT_NAME "Superbird"
-+        MACOSX_BUNDLE_GUI_IDENTIFIER org.superbird.Superbird
-         MACOSX_BUNDLE_BUNDLE_VERSION ${LADYBIRD_BROWSER_VERSION}
-         MACOSX_BUNDLE_SHORT_VERSION_STRING ${LADYBIRD_BROWSER_VERSION}
-         MACOSX_BUNDLE_INFO_PLIST "${LADYBIRD_SOURCE_DIR}/UI/Info.plist"
-         MACOSX_BUNDLE TRUE
-         WIN32_EXECUTABLE TRUE
--        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${LADYBIRD_BUNDLE_IDENTIFIER}
-+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER org.superbird.Superbird
-     )
- 
-     if (APPLE)
+ if (APPLE AND LADYBIRD_ENABLE_SPARKLE)
 diff --git a/UI/Info.plist b/UI/Info.plist
-index b9ee7783f..6c9c0ab34 100644
+index 996a8bf4a..4eb26d1fc 100644
 --- a/UI/Info.plist
 +++ b/UI/Info.plist
-@@ -11,15 +11,15 @@
+@@ -11,11 +11,11 @@
          <key>CFBundlePackageType</key>
          <string>APPL</string>
          <key>CFBundleGetInfoString</key>
@@ -335,16 +326,11 @@ index b9ee7783f..6c9c0ab34 100644
          <key>CFBundleSignature</key>
          <string></string>
          <key>CFBundleExecutable</key>
--        <string>Ladybird</string>
-+        <string>Superbird</string>
-         <key>CFBundleIdentifier</key>
-         <string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
-         <key>CFBundleShortVersionString</key>
 diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
-index 7d0d24d79..6e9e51d3b 100644
+index a0f6728fa..f702de088 100644
 --- a/UI/Qt/Application.cpp
 +++ b/UI/Qt/Application.cpp
-@@ -873,7 +873,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
+@@ -913,7 +913,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
      // NB: This must answer while the main thread waits for the Hub to initialize, so it answers on its own thread.
      //     Every round uses the same server, as its name cannot be registered again right after it was let go of.
      auto hub_bootstrap = adopt_ref(*new HubBootstrap);
@@ -353,7 +339,7 @@ index 7d0d24d79..6e9e51d3b 100644
      if (!bootstrap_listener.is_initialized())
          return Error::from_string_literal("Unable to start the Mach server for the Hub");
      bootstrap_listener.on_bootstrap_request = [hub_bootstrap](IPC::MachBootstrapListener::BootstrapRequest request) {
-@@ -1372,7 +1372,7 @@ void Application::will_create_event_loop(Main::Arguments& arguments)
+@@ -1416,7 +1416,7 @@ void Application::will_create_event_loop(Main::Arguments& arguments)
      new PNGMimeConverter;
  #endif
  #if defined(AK_OS_LINUX)
@@ -389,7 +375,7 @@ index 581c46ca7..6bf2b24b5 100644
      }
  
 diff --git a/UI/cmake/InstallRules.cmake b/UI/cmake/InstallRules.cmake
-index 36b16c965..37d5149d1 100644
+index b20e9f269..cb5f13801 100644
 --- a/UI/cmake/InstallRules.cmake
 +++ b/UI/cmake/InstallRules.cmake
 @@ -5,7 +5,7 @@ include(GNUInstallDirs)
@@ -401,16 +387,29 @@ index 36b16c965..37d5149d1 100644
      set(ladybird_helper_install_dir ${ladybird_executable_install_dir})
  else()
      set(ladybird_executable_install_dir ${CMAKE_INSTALL_BINDIR})
-@@ -77,7 +77,7 @@ if (APPLE)
-     # CMake strips every executable it installs except the one inside an application bundle, so strip that one here.
-     # Remove the symlink we created at build time for the lib directory first
+@@ -70,7 +70,7 @@ list(REMOVE_ITEM all_required_lagom_libraries ladybird)
+ if (APPLE)
+     # The build puts the application bundle together around the executables, and the install does the same with the
+     # parts of it that the build made.
+-    set(bundle_contents_dir bundle/Ladybird.app/Contents)
++    set(bundle_contents_dir bundle/Superbird.app/Contents)
+     install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Info.plist" DESTINATION ${bundle_contents_dir} COMPONENT ladybird_Runtime)
+     install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Resources/app_icon.icns" DESTINATION ${bundle_contents_dir}/Resources
+         COMPONENT ladybird_Runtime)
+@@ -84,10 +84,10 @@ if (APPLE)
+     endif()
+     install_ladybird_resources(${bundle_contents_dir}/Resources ladybird_Runtime)
+ 
+-    # Copy the shared libraries from lib/ to Ladybird.app/Contents/lib. Static libraries are linked into the executables,
++    # Copy the shared libraries from lib/ to Superbird.app/Contents/lib. Static libraries are linked into the executables,
+     # so nothing loads them from the bundle.
      install(CODE "
 -    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Ladybird.app/Contents)
 +    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Superbird.app/Contents)
-     file(REMOVE \${contents_dir}/lib)
      set(lib_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR})
      if (IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
-@@ -118,9 +118,9 @@ if (vcpkg_runtime_dependencies)
+       set(lib_dir \$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR})
+@@ -122,9 +122,9 @@ if (vcpkg_runtime_dependencies)
      set(vcpkg_library_install_dir ${CMAKE_INSTALL_LIBDIR})
      set(qt_plugins "")
      if (APPLE)
@@ -423,7 +422,7 @@ index 36b16c965..37d5149d1 100644
          set(qt_conf_plugins PlugIns)
  
          get_target_property(qt_core_type Qt6::Core TYPE)
-@@ -329,7 +329,7 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES OR LINUX)
+@@ -328,7 +328,7 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES OR LINUX)
          set(METAINFO_RELEASE_TYPE "development")
          set(METAINFO_RELEASE_DESCRIPTION "${LADYBIRD_RELEASE_STAGE} release.")
      endif()
@@ -432,7 +431,7 @@ index 36b16c965..37d5149d1 100644
  endif()
  
  # The archives and Linux packages leave these out: an archive can be unpacked anywhere, and the Linux packages carry
-@@ -338,20 +338,21 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES)
+@@ -337,20 +337,21 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES)
      install(FILES
          "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.svg"
          DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
@@ -457,17 +456,14 @@ index 36b16c965..37d5149d1 100644
          DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo"
          COMPONENT ladybird_Freedesktop
      )
-@@ -361,36 +362,37 @@ endif()
- # and the debug symbols to the rest of the system.
+@@ -361,35 +362,36 @@ endif()
  if (LINUX)
      set(system_integration_dir "${CMAKE_CURRENT_BINARY_DIR}/system_integration")
--    set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/Ladybird")
+     set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/ladybird")
 -    foreach (file IN ITEMS org.ladybird.Ladybird.desktop org.ladybird.Ladybird.service)
-+    set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/Superbird")
 +    foreach (file IN ITEMS org.superbird.Superbird.desktop org.superbird.Superbird.service)
          file(READ "${FREEDESKTOP_RESOURCE_DIR}/${file}" contents)
--        string(REGEX REPLACE "Exec=Ladybird( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
-+        string(REGEX REPLACE "Exec=Superbird( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
+         string(REGEX REPLACE "Exec=ladybird( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
          file(WRITE "${system_integration_dir}/${file}" "${contents}")
      endforeach()
      file(MAKE_DIRECTORY "${system_integration_dir}/bin")
