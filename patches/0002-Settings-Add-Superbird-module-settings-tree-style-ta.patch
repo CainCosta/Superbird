@@ -532,10 +532,10 @@ index f7f164562..32320cffb 100644
      void set_config_variable(JsonValue const&);
  
 diff --git a/UI/cmake/ResourceFiles.cmake b/UI/cmake/ResourceFiles.cmake
-index 36e06f042..2e5d34abb 100644
+index 36e06f042..19824627a 100644
 --- a/UI/cmake/ResourceFiles.cmake
 +++ b/UI/cmake/ResourceFiles.cmake
-@@ -59,6 +59,7 @@ set(ABOUT_SETTINGS_RESOURCES
+@@ -59,9 +59,18 @@ set(ABOUT_SETTINGS_RESOURCES
      search.js
      services.js
      startup.js
@@ -543,3 +543,14 @@ index 36e06f042..2e5d34abb 100644
      tabs.js
  )
  list(TRANSFORM ABOUT_SETTINGS_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladybird/about-pages/settings/")
++# Superbird: superbird.js is linked in from overlay/, and install(FILES) installs a link as a link, so name the file
++#            each resource link points at instead.
++set(resolved_about_settings_resources)
++foreach (resource IN LISTS ABOUT_SETTINGS_RESOURCES)
++    file(REAL_PATH "${resource}" resolved_resource)
++    list(APPEND resolved_about_settings_resources "${resolved_resource}")
++endforeach()
++set(ABOUT_SETTINGS_RESOURCES ${resolved_about_settings_resources})
+ 
+ set(WEB_TEMPLATES
+     directory.html
