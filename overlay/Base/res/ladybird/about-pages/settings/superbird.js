@@ -147,6 +147,7 @@ const ensureSuperbirdStyles = () => {
             margin-bottom: 12px;
             border: 1px solid var(--separator-soft);
             border-radius: 12px;
+            overflow: hidden;
         }
         .superbird-module > .superbird-module-row {
             padding: 14px 16px;
@@ -167,12 +168,19 @@ const ensureSuperbirdStyles = () => {
         }
         .superbird-module-options {
             display: none;
-            padding: 0 16px 4px;
+            /* The last row's separator slides under the block's own border, whichever row ends up last. */
+            margin-bottom: -1px;
+            padding: 0 16px;
             border-top: 1px solid var(--separator-soft);
         }
-        .superbird-module-options > :last-child,
-        .superbird-module-options > :last-child > .card-group:last-child {
-            border-bottom: none;
+        .superbird-module-options .card-group.control-row {
+            --row-fill-inset: 4px -15px;
+        }
+        body.searching .superbird-module:not(:has(.card-group:not(.search-miss, .hidden))) {
+            display: none;
+        }
+        body.searching .superbird-module-options:not(:has(.card-group:not(.search-miss, .hidden))) {
+            display: none !important;
         }
         .superbird-module.expanded .superbird-module-options,
         body.searching .superbird-module-options {
@@ -194,9 +202,6 @@ const ensureSuperbirdStyles = () => {
         }
         .superbird-module-options .superbird-shortcut-group-title {
             margin: 14px 0 0;
-        }
-        .superbird-module-options > .superbird-shortcut-group:first-child .superbird-shortcut-group-title {
-            margin-top: 6px;
         }
         #superbird-shortcuts-note {
             margin-top: 16px;
