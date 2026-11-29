@@ -11,6 +11,8 @@ const superbirdTreeTabsActive = document.querySelector("#superbird-tree-tabs-act
 const superbirdTreeTabsCloseBehavior = document.querySelector("#superbird-tree-tabs-close-behavior");
 const superbirdTreeTabsChildPosition = document.querySelector("#superbird-tree-tabs-child-position");
 const superbirdTreeTabsAutoCollapse = document.querySelector("#superbird-tree-tabs-auto-collapse-siblings");
+// The tree-style tab settings are shown under the module's own toggle, so the card they come in is dropped.
+superbirdTreeTabsOptions.remove();
 
 const superbirdPanel = document.querySelector("#tab-superbird");
 
@@ -18,6 +20,10 @@ let AVAILABLE_MODULES = [];
 let SUPERBIRD_SETTINGS = { modules: {}, options: {}, shortcuts: {} };
 let TAB_SETTINGS = {};
 let VERTICAL_TABS_SUPPORTED = true;
+
+// Modules whose settings the user folded away. A module that is on shows its settings unless it's in here; one that's
+// off never does. (about:settings has no localStorage, so this lasts while the page is open.)
+const COLLAPSED_MODULES = new Set();
 
 const isModuleEnabled = moduleInfo => {
     const overrides = SUPERBIRD_SETTINGS.modules || {};
@@ -28,14 +34,6 @@ const isModuleEnabled = moduleInfo => {
 };
 
 const syncTreeTabsInlineOptions = () => {
-    const treeModule = AVAILABLE_MODULES.find(module => module.id === "tree_tabs");
-    const moduleEnabled = !!treeModule && isModuleEnabled(treeModule);
-
-    superbirdTreeTabsOptions.classList.toggle("hidden", !moduleEnabled || !VERTICAL_TABS_SUPPORTED);
-    if (!moduleEnabled || !VERTICAL_TABS_SUPPORTED) {
-        return;
-    }
-
     const active = !!TAB_SETTINGS.verticalTabsEnabled && !!TAB_SETTINGS.treeTabsEnabled;
     superbirdTreeTabsActive.checked = active;
     superbirdTreeTabsCloseBehavior.value = TAB_SETTINGS.treeTabsCloseBehavior || "promoteFirstChild";
@@ -109,6 +107,105 @@ const ensureSuperbirdStyles = () => {
     const style = document.createElement("style");
     style.id = "superbird-settings-style";
     style.textContent = `
+        .superbird-disclosure {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 28px;
+            height: 28px;
+            margin-left: auto;
+            padding: 0;
+            color: var(--muted);
+            background: none;
+            border: none;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+        .superbird-disclosure:hover {
+            color: var(--text);
+            background-color: var(--control-hover);
+        }
+        .superbird-disclosure svg {
+            width: 14px;
+            height: 14px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            transition: transform 120ms ease;
+        }
+        .superbird-module.expanded .superbird-disclosure svg {
+            transform: rotate(90deg);
+        }
+        /* Each module is its own block: a header with its name and switch, then its settings while it's on. */
+        #superbird-modules-list {
+            padding-top: 10px;
+        }
+        .superbird-module {
+            margin-bottom: 12px;
+            border: 1px solid var(--separator-soft);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        .superbird-module > .superbird-module-row {
+            padding: 14px 16px;
+            border-bottom: none;
+            --row-fill-inset: 0;
+            --row-fill-radius: 11px;
+        }
+        .superbird-module-name {
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text);
+        }
+        .superbird-module-row .description {
+            margin-top: 2px;
+        }
+        .superbird-module.disabled .superbird-module-name {
+            color: var(--muted);
+        }
+        .superbird-module-options {
+            display: none;
+            /* The last row's separator slides under the block's own border, whichever row ends up last. */
+            margin-bottom: -1px;
+            padding: 0 16px;
+            border-top: 1px solid var(--separator-soft);
+        }
+        .superbird-module-options .card-group.control-row {
+            --row-fill-inset: 4px -15px;
+        }
+        body.searching .superbird-module:not(:has(.card-group:not(.search-miss, .hidden))) {
+            display: none;
+        }
+        body.searching .superbird-module-options:not(:has(.card-group:not(.search-miss, .hidden))) {
+            display: none !important;
+        }
+        .superbird-module.expanded .superbird-module-options,
+        body.searching .superbird-module-options {
+            display: block;
+        }
+        /* Search opens every section, so the chevrons would only announce a state that isn't shown. */
+        body.searching .superbird-disclosure {
+            visibility: hidden;
+        }
+        /* A module's name stays above any of its settings that a search finds. */
+        body.searching
+            .superbird-module:has(.superbird-module-options .card-group:not(.search-miss, .hidden))
+            > .superbird-module-row.search-miss {
+            display: flex !important;
+            opacity: 1 !important;
+        }
+        body.searching .superbird-shortcut-group:not(:has(.card-group:not(.search-miss))) {
+            display: none;
+        }
+        .superbird-module-options .superbird-shortcut-group-title {
+            margin: 14px 0 0;
+        }
+        #superbird-shortcuts-note {
+            margin-top: 16px;
+        }
         .superbird-shortcut-group-title {
             margin: 18px 0 0;
             font-size: 12px;
@@ -299,7 +396,7 @@ const saveShortcuts = (command, shortcuts) => {
         SUPERBIRD_SETTINGS.shortcuts[command.command] = shortcuts.join("; ");
         ladybird.sendMessage("setSuperbirdShortcut", { command: command.command, shortcut: shortcuts.join("; ") });
     }
-    renderModuleSettings();
+    renderModules();
 };
 
 const makeRow = (title, description) => {
@@ -454,7 +551,7 @@ const renderShortcutEditor = (command, current, container) => {
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
         OPEN_EDITOR_COMMAND = null;
-        renderModuleSettings();
+        renderModules();
     });
 
     save.addEventListener("click", () => {
@@ -521,7 +618,7 @@ const renderShortcut = (command, owners, container) => {
     add.textContent = current.length === 0 ? "Add" : "Add\u2026";
     add.addEventListener("click", () => {
         OPEN_EDITOR_COMMAND = OPEN_EDITOR_COMMAND === command.command ? null : command.command;
-        renderModuleSettings();
+        renderModules();
     });
     keys.appendChild(add);
 
@@ -549,84 +646,74 @@ const renderShortcut = (command, owners, container) => {
     }
 };
 
-const makeSection = (title, description) => {
-    const section = document.createElement("div");
-    section.className = "superbird-module-settings";
-    const heading = document.createElement("h3");
-    heading.className = "card-title";
-    heading.textContent = title;
-    section.appendChild(heading);
-    const card = document.createElement("div");
-    card.className = "card";
-    const body = document.createElement("div");
-    body.className = "card-body";
-    if (description) {
-        const desc = document.createElement("p");
-        desc.className = "description";
-        desc.textContent = description;
-        body.appendChild(desc);
-    }
-    card.appendChild(body);
-    section.appendChild(card);
-    return { section, body };
+const makeSubheading = text => {
+    const heading = document.createElement("h4");
+    heading.className = "superbird-shortcut-group-title";
+    heading.textContent = text;
+    return heading;
 };
 
-const renderModuleSettings = () => {
-    ensureSuperbirdStyles();
-    for (const old of superbirdPanel.querySelectorAll(".superbird-module-settings")) {
-        old.remove();
-    }
-    for (const old of superbirdTreeTabsCardBody.querySelectorAll(".superbird-inline-module-option")) {
-        old.remove();
-    }
+// Puts a module's settings and shortcuts in its collapsible section. Returns whether it has any.
+const renderModuleOptions = (moduleInfo, container, owners) => {
+    const { options, shortcuts } = moduleSettings(moduleInfo);
+    let rendered = false;
 
-    const enabledModules = AVAILABLE_MODULES.filter(isModuleEnabled);
-    const treeTabsActive = !!TAB_SETTINGS.verticalTabsEnabled && !!TAB_SETTINGS.treeTabsEnabled;
-
-    for (const moduleInfo of enabledModules) {
-        const { options } = moduleSettings(moduleInfo);
-        if (options.length === 0) {
-            continue;
-        }
-        if (moduleInfo.id === "tree_tabs") {
+    if (moduleInfo.id === "tree_tabs") {
+        // Tree-style tabs need vertical tabs, and its own settings only apply while the tree is on.
+        if (VERTICAL_TABS_SUPPORTED) {
+            for (const old of superbirdTreeTabsCardBody.querySelectorAll(".superbird-inline-module-option")) {
+                old.remove();
+            }
+            const treeTabsActive = !!TAB_SETTINGS.verticalTabsEnabled && !!TAB_SETTINGS.treeTabsEnabled;
             for (const option of options) {
                 const row = renderOption(moduleInfo, option, superbirdTreeTabsCardBody);
                 row.classList.add("superbird-inline-module-option");
                 row.classList.toggle("hidden", !treeTabsActive);
             }
-            continue;
+            container.appendChild(superbirdTreeTabsCardBody);
+            rendered = true;
         }
-        const { section, body } = makeSection(moduleInfo.name);
+    } else {
         for (const option of options) {
-            renderOption(moduleInfo, option, body);
+            renderOption(moduleInfo, option, container);
+            rendered = true;
         }
-        superbirdPanel.appendChild(section);
     }
 
-    const withShortcuts = enabledModules.filter(moduleInfo => moduleSettings(moduleInfo).shortcuts.length > 0);
-    if (withShortcuts.length === 0) {
-        return;
-    }
-    const tabNumbers = IS_MAC ? "\u21E7\u23181\u20139" : "Ctrl+Shift+1\u20139";
-    const plainNumbers = IS_MAC ? "\u23181\u20139" : "Ctrl+1\u20139";
-    const { section, body } = makeSection(
-        "Keyboard Shortcuts",
-        `Shortcuts for Superbird commands, in every window. Tabs are picked by number with ${tabNumbers}, and with ${plainNumbers} too while no command here uses those.`
-    );
-    const owners = shortcutOwners(withShortcuts);
-    for (const moduleInfo of withShortcuts) {
-        const groupTitle = document.createElement("h4");
-        groupTitle.className = "superbird-shortcut-group-title";
-        groupTitle.textContent = moduleInfo.name;
-        body.appendChild(groupTitle);
-        for (const command of moduleSettings(moduleInfo).shortcuts) {
-            renderShortcut(command, owners, body);
+    if (shortcuts.length > 0) {
+        const group = document.createElement("div");
+        group.className = "superbird-shortcut-group";
+        group.appendChild(makeSubheading("Keyboard shortcuts"));
+        for (const command of shortcuts) {
+            renderShortcut(command, owners, group);
         }
+        container.appendChild(group);
+        rendered = true;
     }
-    superbirdPanel.appendChild(section);
+    return rendered;
 };
 
+const DISCLOSURE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>';
+
+const setModuleExpanded = (moduleInfo, wrapper, disclosure, expanded) => {
+    wrapper.classList.toggle("expanded", expanded);
+    const label = `${expanded ? "Hide" : "Show"} ${moduleInfo.name} settings`;
+    disclosure.setAttribute("aria-expanded", expanded ? "true" : "false");
+    disclosure.setAttribute("aria-label", label);
+    disclosure.title = label;
+};
+
+const superbirdShortcutsNote = document.createElement("p");
+superbirdShortcutsNote.id = "superbird-shortcuts-note";
+superbirdShortcutsNote.className = "description";
+{
+    const tabNumbers = IS_MAC ? "\u21E7\u23181\u20139" : "Ctrl+Shift+1\u20139";
+    const plainNumbers = IS_MAC ? "\u23181\u20139" : "Ctrl+1\u20139";
+    superbirdShortcutsNote.textContent = `Superbird keyboard shortcuts work in every window. Tabs are picked by number with ${tabNumbers}, and with ${plainNumbers} too while no Superbird shortcut uses those.`;
+}
+
 const renderModules = () => {
+    ensureSuperbirdStyles();
     superbirdModulesContainer.textContent = "";
 
     if (AVAILABLE_MODULES.length === 0) {
@@ -634,19 +721,30 @@ const renderModules = () => {
         empty.className = "description";
         empty.textContent = "No Superbird modules were compiled into this build.";
         superbirdModulesContainer.appendChild(empty);
-        syncTreeTabsInlineOptions();
-        renderModuleSettings();
+        superbirdShortcutsNote.remove();
         return;
     }
 
+    const enabledModules = AVAILABLE_MODULES.filter(isModuleEnabled);
+    const owners = shortcutOwners(enabledModules);
+
     for (const moduleInfo of AVAILABLE_MODULES) {
+        const enabled = isModuleEnabled(moduleInfo);
+
+        const wrapper = document.createElement("div");
+        wrapper.className = enabled ? "superbird-module" : "superbird-module disabled";
+        wrapper.dataset.module = moduleInfo.id;
+
         const row = document.createElement("div");
-        row.className = "card-group inline-container control-row";
+        row.className = "card-group inline-container control-row superbird-module-row";
 
         const inputId = `superbird-module-${moduleInfo.id}`;
         const label = document.createElement("label");
         label.htmlFor = inputId;
-        label.appendChild(document.createTextNode(moduleInfo.name));
+        const name = document.createElement("span");
+        name.className = "superbird-module-name";
+        name.textContent = moduleInfo.name;
+        label.appendChild(name);
 
         if (moduleInfo.description) {
             const desc = document.createElement("p");
@@ -659,7 +757,7 @@ const renderModules = () => {
         toggle.id = inputId;
         toggle.type = "checkbox";
         toggle.setAttribute("switch", "");
-        toggle.checked = isModuleEnabled(moduleInfo);
+        toggle.checked = enabled;
         toggle.addEventListener("change", () => {
             SUPERBIRD_SETTINGS.modules = {
                 ...(SUPERBIRD_SETTINGS.modules || {}),
@@ -669,17 +767,52 @@ const renderModules = () => {
                 id: moduleInfo.id,
                 enabled: toggle.checked,
             });
-            syncTreeTabsInlineOptions();
-            renderModuleSettings();
+            // Turning a module on opens its settings, since that's usually the next thing to look at.
+            COLLAPSED_MODULES.delete(moduleInfo.id);
+            renderModules();
         });
 
         row.appendChild(label);
+        wrapper.appendChild(row);
+
+        if (enabled) {
+            const optionsBody = document.createElement("div");
+            optionsBody.className = "superbird-module-options";
+            optionsBody.id = `superbird-module-options-${moduleInfo.id}`;
+
+            if (renderModuleOptions(moduleInfo, optionsBody, owners)) {
+                const disclosure = document.createElement("button");
+                disclosure.type = "button";
+                disclosure.className = "superbird-disclosure row-action";
+                disclosure.innerHTML = DISCLOSURE_ICON;
+                disclosure.setAttribute("aria-controls", optionsBody.id);
+                setModuleExpanded(moduleInfo, wrapper, disclosure, !COLLAPSED_MODULES.has(moduleInfo.id));
+                disclosure.addEventListener("click", () => {
+                    const expanded = COLLAPSED_MODULES.has(moduleInfo.id);
+                    if (expanded) {
+                        COLLAPSED_MODULES.delete(moduleInfo.id);
+                    } else {
+                        COLLAPSED_MODULES.add(moduleInfo.id);
+                    }
+                    setModuleExpanded(moduleInfo, wrapper, disclosure, expanded);
+                });
+                row.appendChild(disclosure);
+                wrapper.appendChild(optionsBody);
+            }
+        }
+
         row.appendChild(toggle);
-        superbirdModulesContainer.appendChild(row);
+        superbirdModulesContainer.appendChild(wrapper);
     }
 
     syncTreeTabsInlineOptions();
-    renderModuleSettings();
+
+    const anyShortcuts = enabledModules.some(moduleInfo => moduleSettings(moduleInfo).shortcuts.length > 0);
+    if (anyShortcuts) {
+        superbirdModulesContainer.closest(".card").after(superbirdShortcutsNote);
+    } else {
+        superbirdShortcutsNote.remove();
+    }
 };
 
 const saveTabSettings = () => {
