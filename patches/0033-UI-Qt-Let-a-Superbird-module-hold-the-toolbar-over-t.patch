@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 21:05:12 +0000
+Subject: [PATCH] UI/Qt: Let a Superbird module hold the toolbar over the page
+
+Superbird's Compact Chrome module slides the toolbar down over the top of
+the page instead of giving it a row of its own. TabWidget hands the
+toolbar to the module's host widget and tells it where the toolbar's row
+would be, wherever the toolbar would otherwise follow the page column or
+run across the window. The sidebar arrangement is left alone.
+
+diff --git a/UI/Qt/BookmarksBar.cpp b/UI/Qt/BookmarksBar.cpp
+index 4434a1428..2cee6c552 100644
+--- a/UI/Qt/BookmarksBar.cpp
++++ b/UI/Qt/BookmarksBar.cpp
+@@ -1634,7 +1634,9 @@ void BookmarksBarContainer::update_geometry()
+     setFixedHeight(height);
+     if (on_hover)
+         setGeometry(m_page_stack.x(), m_page_stack.y(), m_page_stack.width(), height);
+-    m_bar->setGeometry(0, height - full_height, width(), full_height);
++    // NB: The bar leaves room at its start for whatever lies over it there, such as the traffic lights.
++    auto leading_room = contentsMargins().left();
++    m_bar->setGeometry(leading_room, height - full_height, width() - leading_room, full_height);
+     set_view_overlay_height(on_hover && visible ? height : 0);
+     setVisible(visible);
+ 
+diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
+index 4863b55f6..0caeb5006 100644
+--- a/UI/Qt/TabBar.cpp
++++ b/UI/Qt/TabBar.cpp
+@@ -4668,7 +4668,10 @@ void TabWidget::rebuild_layout()
+         } else {
+             m_toolbar_follows_page_column = false;
+             m_toolbar_placeholder->hide();
+-            m_main_layout->addWidget(m_toolbar);
++            if (toolbar_overlays_page())
++                take_toolbar_into_overlay_host();
++            else
++                m_main_layout->addWidget(m_toolbar);
+             add_page_to_page_column();
+         }
+         m_page_column->show();
+@@ -5258,6 +5261,13 @@ void TabWidget::rebuild_page_column()
+         add_page_to_page_column();
+         return;
+     }
++    if (toolbar_overlays_page()) {
++        m_toolbar_follows_page_column = false;
++        m_toolbar_placeholder->hide();
++        take_toolbar_into_overlay_host();
++        add_page_to_page_column();
++        return;
++    }
+     if (m_toolbar->parentWidget() != this) {
+         m_toolbar->setParent(this);
+         m_toolbar->setVisible(m_tab_bar_visible);
+@@ -5300,8 +5310,55 @@ void TabWidget::update_bookmarks_bar_visibility()
+     m_bookmarks_bar->update_geometry();
+ }
+ 
++void TabWidget::set_toolbar_overlay_host(QWidget* host, Function<void(QRect)> place_host)
++{
++    m_place_toolbar_overlay_host = AK::move(place_host);
++    if (m_toolbar_overlay_host == host)
++        return;
++    m_toolbar_overlay_host = host;
++    rebuild_layout();
++}
++
++bool TabWidget::toolbar_overlays_page() const
++{
++    return m_toolbar_overlay_host && !toolbar_is_in_sidebar() && !toggle_moves_toolbar();
++}
++
++void TabWidget::take_toolbar_into_overlay_host()
++{
++    if (m_toolbar->parentWidget() != m_toolbar_overlay_host)
++        m_toolbar->setParent(m_toolbar_overlay_host);
++    m_toolbar->setVisible(m_tab_bar_visible);
++}
++
++// Above the collapsed sidebar the toolbar's row runs across the window. Otherwise it heads the page column.
++void TabWidget::place_toolbar_overlay_host()
++{
++    QRect row;
++    auto bookmarks_bar_leading_room = 0;
++    if (toolbar_overlays_page() && m_tab_bar_visible) {
++        auto height = m_toolbar->sizeHint().height();
++        if (m_tab_bar->tab_layout() != TabLayout::Horizontal && !m_vertical_tabs_expanded) {
++            row = { 0, 0, width(), height };
++            // Nothing heads the window then, so the bookmarks bar starts after the traffic lights instead of under them.
++            if constexpr (use_native_macos_window_controls())
++                bookmarks_bar_leading_room = max(0, 2 * NATIVE_MACOS_WINDOW_CONTROLS_INSET + NATIVE_MACOS_WINDOW_CONTROLS_WIDTH - (vertical_tabs_are_on_right() ? 0 : VERTICAL_TABS_COLLAPSED_WIDTH));
++        } else {
++            auto position = m_page_column->mapTo(this, QPoint());
++            row = { position.x(), position.y(), min(m_page_column->width(), width() - position.x()), height };
++        }
++    }
++    if (m_bookmarks_bar->contentsMargins().left() != bookmarks_bar_leading_room) {
++        m_bookmarks_bar->setContentsMargins(bookmarks_bar_leading_room, 0, 0, 0);
++        m_bookmarks_bar->update_geometry();
++    }
++    if (m_place_toolbar_overlay_host)
++        m_place_toolbar_overlay_host(row);
++}
++
+ void TabWidget::place_toolbar_over_page_column()
+ {
++    place_toolbar_overlay_host();
+     if (!m_toolbar_follows_page_column)
+         return;
+ 
+@@ -5565,6 +5622,7 @@ void TabWidget::update_tab_chrome_visibility()
+     m_tab_bar_row->setVisible(show_top_row);
+     m_toolbar->setVisible(m_tab_bar_visible);
+     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
++    place_toolbar_overlay_host();
+     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
+     place_sidebar_toggle_in_corner();
+     update_vertical_tabs_content_separator();
+diff --git a/UI/Qt/TabBar.h b/UI/Qt/TabBar.h
+index b599ad94e..3bb32b4f6 100644
+--- a/UI/Qt/TabBar.h
++++ b/UI/Qt/TabBar.h
+@@ -354,6 +354,12 @@ public:
+     void lend_page(Tab&);
+     void return_page(Tab&);
+ 
++    // Superbird Compact Chrome: a widget that holds the toolbar over the top of the page, instead of in a row that takes
++    // room above it. The toolbar moves into the host, which place_host() is to place from the rect the toolbar's row
++    // would take, in this widget, each time it may change, or an empty rect while the toolbar is in the sidebar or the
++    // tab bar is hidden. Passing nothing gives the toolbar back to the layout.
++    void set_toolbar_overlay_host(QWidget* host, Function<void(QRect)> place_host);
++
+     WindowToolbar& toolbar() const { return *m_toolbar; }
+     BookmarksBar& bookmarks_bar() const { return m_bookmarks_bar->bar(); }
+     void update_bookmarks_bar_visibility();
+@@ -457,6 +463,9 @@ private:
+     void rebuild_page_column();
+     void add_page_to_page_column();
+     void place_toolbar_over_page_column();
++    bool toolbar_overlays_page() const;
++    void take_toolbar_into_overlay_host();
++    void place_toolbar_overlay_host();
+     void update_vertical_tabs_column_margins();
+     void paint_vertical_tabs_column();
+     void update_toolbar_window_controls_visibility();
+@@ -494,6 +503,8 @@ private:
+     // The tabs in tab bar order. The page stack holds their pages in no particular order, minus any lent out.
+     Vector<Tab*> m_tabs;
+     QPointer<QWidget> m_page_host;
++    QPointer<QWidget> m_toolbar_overlay_host;
++    Function<void(QRect)> m_place_toolbar_overlay_host;
+     void show_page(Tab*);
+     QToolButton* m_new_tab_button { nullptr };
+     QToolButton* m_all_tabs_button { nullptr };
