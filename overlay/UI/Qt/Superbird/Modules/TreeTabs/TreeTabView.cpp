@@ -17,6 +17,7 @@
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabFilter.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabView.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QFontMetrics>
@@ -218,9 +219,13 @@ void TreeTabView::update_chrome_style()
                                           .arg(ChromeStyle::style_sheet_color(colors.field), ChromeStyle::style_sheet_color(colors.text),
                                               ChromeStyle::style_sheet_color(colors.field_edge.alpha() > 0 ? colors.field_edge : colors.separator),
                                               ChromeStyle::style_sheet_color(Theme::focus_edge())));
-        for (auto* action : m_filter_field->actions())
-            m_filter_field->removeAction(action);
-        m_filter_field->addAction(create_chrome_icon(ChromeIcon::Search, colors.muted), QLineEdit::LeadingPosition);
+        // NB: Only the icon changes. Removing the action deletes the field's icon button, and this runs while the
+        //     widgets of a list taken beforehand are each told of a palette change, so the next one could be gone.
+        auto icon = create_chrome_icon(ChromeIcon::Search, colors.muted);
+        if (m_filter_search_action)
+            m_filter_search_action->setIcon(icon);
+        else
+            m_filter_search_action = m_filter_field->addAction(icon, QLineEdit::LeadingPosition);
     }
     update_filter_bar();
     viewport()->update();

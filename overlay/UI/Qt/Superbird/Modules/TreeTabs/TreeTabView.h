@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QRect>
 
+class QAction;
 class QContextMenuEvent;
 class QLineEdit;
 class QKeyEvent;
@@ -111,6 +112,7 @@ private:
 
     TreeTabController& m_controller;
     QLineEdit* m_filter_field { nullptr };
+    QAction* m_filter_search_action { nullptr };
     Vector<VisibleTreeRow> m_rows;
     bool m_collapsed_rail { false };
     int m_size_hint_height { -1 };
