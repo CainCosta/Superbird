@@ -161,6 +161,10 @@ const ensureSuperbirdStyles = () => {
         body.searching .superbird-module-options {
             display: block;
         }
+        /* Search opens every section, so the chevrons would only announce a state that isn't shown. */
+        body.searching .superbird-disclosure {
+            visibility: hidden;
+        }
         /* A module's name stays above any of its settings that a search finds. */
         body.searching
             .superbird-module:has(.superbird-module-options .card-group:not(.search-miss, .hidden))
