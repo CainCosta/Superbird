@@ -35,7 +35,7 @@ APP="$STAGING/bundle/Superbird.app"
 python3 "$ROOT_DIR/scripts/macos-bundle.py" "$APP" "$BUILD_DIR" "$ROOT_DIR/upstream/Meta/Entitlements.plist" > "$STAGING/bundle.log" 2>&1 || { cat "$STAGING/bundle.log" >&2; exit 1; }
 tail -1 "$STAGING/bundle.log"
 
-if pgrep -f "$DEST_DIR/Superbird.app/Contents/MacOS/Superbird" > /dev/null; then
+if pgrep -f "$DEST_DIR/Superbird.app/Contents/MacOS/ladybird" > /dev/null; then
     echo "Error: Superbird is running from $DEST_DIR; quit it first." >&2
     exit 1
 fi

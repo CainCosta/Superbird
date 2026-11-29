@@ -513,8 +513,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! -x "$PWD/Install/bin/Superbird" ]]; then
-            echo "Error: Installed Superbird binary not found at $PWD/Install/bin/Superbird!" >&2
+          if [[ ! -x "$PWD/Install/bin/ladybird" ]]; then
+            echo "Error: Installed Superbird binary not found at $PWD/Install/bin/ladybird!" >&2
             exit 1
           fi
           mkdir -p packages

@@ -6,7 +6,7 @@ Subject: [PATCH] Settings: Default to tree-style tabs and keep registered
 
 
 diff --git a/Base/res/ladybird/about-pages/welcome.html b/Base/res/ladybird/about-pages/welcome.html
-index d8446ef9d..a22ff1211 100644
+index 32b426362..ce50058fc 100644
 --- a/Base/res/ladybird/about-pages/welcome.html
 +++ b/Base/res/ladybird/about-pages/welcome.html
 @@ -58,7 +58,7 @@ SPDX-License-Identifier: BSD-2-Clause
@@ -28,10 +28,10 @@ index d8446ef9d..a22ff1211 100644
                                  <span class="preview-sidebar"><i></i><i class="active"></i><i></i></span>
                                  <span class="preview-main"
 diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
-index 51cbdf33a..da218874d 100644
+index 494a467ce..9b2c593ac 100644
 --- a/Libraries/LibWebView/Settings.h
 +++ b/Libraries/LibWebView/Settings.h
-@@ -111,14 +111,14 @@ enum class TreeTabChildPosition : u8 {
+@@ -118,14 +118,14 @@ enum class TreeTabChildPosition : u8 {
  };
  
  struct TabSettings {
@@ -48,7 +48,7 @@ index 51cbdf33a..da218874d 100644
      TreeTabCloseBehavior tree_tabs_close_behavior { TreeTabCloseBehavior::PromoteFirstChild };
      TreeTabChildPosition tree_tabs_child_position { TreeTabChildPosition::Bottom };
      bool tree_tabs_auto_collapse_siblings { false };
-@@ -265,7 +265,6 @@ struct WEBVIEW_API SettingsData {
+@@ -275,7 +275,6 @@ struct WEBVIEW_API SettingsData {
      ContentSettings m_content_settings;
      TabSettings m_tab_settings;
      SuperbirdSettings m_superbird_settings;
@@ -56,7 +56,7 @@ index 51cbdf33a..da218874d 100644
      BrowsingBehavior m_browsing_behavior;
  
      SearchEngineSettings m_search_engine_settings;
-@@ -460,6 +459,7 @@ private:
+@@ -470,6 +469,7 @@ private:
      ByteString m_settings_path;
      bool m_dns_override_by_command_line { false };
  

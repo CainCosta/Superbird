@@ -6,10 +6,10 @@ Subject: [PATCH] Hub: Let the UI register its Superbird modules for
 
 
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 607765a8e..8d8ff36e9 100644
+index 77304802f..ca1055acf 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
-@@ -959,6 +959,17 @@ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
+@@ -983,6 +983,17 @@ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
      Application::settings().replace_with_json(settings, WebView::Settings::PersistChange::Yes);
  }
  
@@ -28,10 +28,10 @@ index 607765a8e..8d8ff36e9 100644
  {
      Application::the().destroy_view(view_id);
 diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index 06911ac1d..31d2f159b 100644
+index 5ddb92b99..eff089290 100644
 --- a/Services/Hub/ConnectionFromUI.h
 +++ b/Services/Hub/ConnectionFromUI.h
-@@ -118,6 +118,7 @@ private:
+@@ -119,6 +119,7 @@ private:
      virtual void view_request_close_preflight(u64 view_id, u64 request_id) override;
      virtual void view_request_page_dumps(u64 view_id, u64 request_id) override;
      virtual void view_request_reader_document(u64 view_id, u64 request_id) override;
@@ -40,14 +40,14 @@ index 06911ac1d..31d2f159b 100644
      virtual void view_prepare_for_immediate_close(u64 view_id) override;
      virtual void view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) override;
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 45706479f..25a394a19 100644
+index 980e1be4a..701d5f7ea 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
-@@ -243,6 +243,7 @@ endpoint HubServer
+@@ -246,6 +246,7 @@ endpoint HubServer
      answer_clipboard_item(u64 request_id, Web::Clipboard::SystemClipboardItem item) =|
      answer_download_path(u64 request_id, Optional<ByteString> path) =|
      update_settings(u64 change_id, ByteString changes_json) =|
 +    register_superbird_module(String id, String name, String description, bool enabled_by_default) =|
      view_answer(u64 view_id, u64 answer_id, bool answer) =|
      view_answer_permission_request(u64 view_id, u64 answer_id, Web::Permissions::PromptOutcome outcome) =|
-     destroy_view(u64 view_id) =|
+     view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index) =|

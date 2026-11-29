@@ -78,10 +78,10 @@ index 68cfbcdf1..2c5f5113a 100644
  pub extern "C" fn rust_content_blocker_check_request(
      engine: Option<&ContentBlockerEngine>,
 diff --git a/Libraries/LibWeb/Internals/Internals.cpp b/Libraries/LibWeb/Internals/Internals.cpp
-index 01fa2c091..7a3b38ac9 100644
+index 9dca061e1..7acf26b4b 100644
 --- a/Libraries/LibWeb/Internals/Internals.cpp
 +++ b/Libraries/LibWeb/Internals/Internals.cpp
-@@ -1581,6 +1581,16 @@ Utf16String Internals::content_blocker_missing_resources()
+@@ -1632,6 +1632,16 @@ Utf16String Internals::content_blocker_missing_resources()
      return ContentBlocker::the().missing_resources_json();
  }
  
@@ -99,10 +99,10 @@ index 01fa2c091..7a3b38ac9 100644
  {
      auto source_utf8 = TRY_OR_THROW_OOM(window().principal_realm().vm(), source.utf16_view().to_utf8());
 diff --git a/Libraries/LibWeb/Internals/Internals.h b/Libraries/LibWeb/Internals/Internals.h
-index 368948cca..321781444 100644
+index cee16ca8d..860ec51f8 100644
 --- a/Libraries/LibWeb/Internals/Internals.h
 +++ b/Libraries/LibWeb/Internals/Internals.h
-@@ -186,6 +186,8 @@ public:
+@@ -194,6 +194,8 @@ public:
      WebIDL::ExceptionOr<void> send_bad_ipc_message_for_testing(Utf16String const& kind);
      WebIDL::ExceptionOr<void> set_content_blockers(Utf16String const& patterns);
      Utf16String content_blocker_missing_resources();
@@ -112,10 +112,10 @@ index 368948cca..321781444 100644
      void set_content_blocking_enabled(bool enabled);
      void begin_layout_trace(Bindings::LayoutTraceOptions const&);
 diff --git a/Libraries/LibWeb/Internals/Internals.idl b/Libraries/LibWeb/Internals/Internals.idl
-index 472659a02..b1e5deba8 100644
+index af8b14e3f..6a2cc7658 100644
 --- a/Libraries/LibWeb/Internals/Internals.idl
 +++ b/Libraries/LibWeb/Internals/Internals.idl
-@@ -201,6 +201,8 @@ interface Internals {
+@@ -213,6 +213,8 @@ interface Internals {
      undefined sendBadIpcMessageForTesting(DOMString kind);
      undefined setContentBlockers(DOMString patterns);
      DOMString contentBlockerMissingResources();
@@ -167,10 +167,10 @@ index 02df6f071..e2a2d2f35 100644
      static ResourceType resource_type_from_fetch_metadata(Optional<Fetch::Infrastructure::Request::Destination> const&, Optional<Fetch::Infrastructure::Request::InitiatorType> const&, Fetch::Infrastructure::Request::Mode);
      static URL::URL source_url_for_matching(URL::URL const&);
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 0d3dff56d..4f35272a9 100644
+index 149439c27..2a9a9d98f 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -973,7 +973,8 @@ ErrorOr<bool> Application::load_content_blocker_lists()
+@@ -982,7 +982,8 @@ ErrorOr<bool> Application::load_content_blocker_lists()
          custom_filters,
          SuperbirdContentBlocking::trust_custom_filters_enabled(*m_settings),
          resources_json.bytes(),

@@ -10,7 +10,7 @@ Cmd/Ctrl+1-9 do the same unless Superbird Workspaces takes them for
 switching workspaces. The All Tabs popover also leaves hidden tabs out.
 
 diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
-index a3bfaa779..228248faf 100644
+index 77619243b..c55b2a3b4 100644
 --- a/UI/Qt/BrowserWindow.cpp
 +++ b/UI/Qt/BrowserWindow.cpp
 @@ -523,18 +523,38 @@ void BrowserWindow::initialize_application_actions()
@@ -95,10 +95,10 @@ index e91cefbbd..9382d7e00 100644
      Tab* m_current_tab { nullptr };
      Array<QPointer<PageCard>, 3> m_page_cards;
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index dda0b5186..0713b3154 100644
+index f57eb31ee..85f4159eb 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
-@@ -4862,6 +4862,9 @@ void TabWidget::update_all_tabs_entries()
+@@ -4918,6 +4918,9 @@ void TabWidget::update_all_tabs_entries()
      Vector<AllTabsPopover::Entry> entries;
      entries.ensure_capacity(count());
      for (int index = 0; index < count(); ++index) {
