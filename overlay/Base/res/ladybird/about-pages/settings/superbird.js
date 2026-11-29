@@ -21,23 +21,9 @@ let SUPERBIRD_SETTINGS = { modules: {}, options: {}, shortcuts: {} };
 let TAB_SETTINGS = {};
 let VERTICAL_TABS_SUPPORTED = true;
 
-// Which modules have their settings shown under their toggle. Remembered across visits where storage allows.
-const EXPANDED_STORAGE_KEY = "superbird-settings-expanded-modules";
-const EXPANDED_MODULES = (() => {
-    try {
-        const stored = JSON.parse(localStorage.getItem(EXPANDED_STORAGE_KEY) || "[]");
-        return new Set(Array.isArray(stored) ? stored : []);
-    } catch {
-        return new Set();
-    }
-})();
-const saveExpandedModules = () => {
-    try {
-        localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...EXPANDED_MODULES]));
-    } catch {
-        // Without storage, the sections only stay open until the page is left.
-    }
-};
+// Modules whose settings the user folded away. A module that is on shows its settings unless it's in here; one that's
+// off never does. (about:settings has no localStorage, so this lasts while the page is open.)
+const COLLAPSED_MODULES = new Set();
 
 const isModuleEnabled = moduleInfo => {
     const overrides = SUPERBIRD_SETTINGS.modules || {};
@@ -153,9 +139,40 @@ const ensureSuperbirdStyles = () => {
         .superbird-module.expanded .superbird-disclosure svg {
             transform: rotate(90deg);
         }
+        /* Each module is its own block: a header with its name and switch, then its settings while it's on. */
+        #superbird-modules-list {
+            padding-top: 10px;
+        }
+        .superbird-module {
+            margin-bottom: 12px;
+            border: 1px solid var(--separator-soft);
+            border-radius: 12px;
+        }
+        .superbird-module > .superbird-module-row {
+            padding: 14px 16px;
+            border-bottom: none;
+            --row-fill-inset: 0;
+            --row-fill-radius: 11px;
+        }
+        .superbird-module-name {
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text);
+        }
+        .superbird-module-row .description {
+            margin-top: 2px;
+        }
+        .superbird-module.disabled .superbird-module-name {
+            color: var(--muted);
+        }
         .superbird-module-options {
             display: none;
-            margin-left: 20px;
+            padding: 0 16px 4px;
+            border-top: 1px solid var(--separator-soft);
+        }
+        .superbird-module-options > :last-child,
+        .superbird-module-options > :last-child > .card-group:last-child {
+            border-bottom: none;
         }
         .superbird-module.expanded .superbird-module-options,
         body.searching .superbird-module-options {
@@ -710,7 +727,7 @@ const renderModules = () => {
         const enabled = isModuleEnabled(moduleInfo);
 
         const wrapper = document.createElement("div");
-        wrapper.className = "superbird-module";
+        wrapper.className = enabled ? "superbird-module" : "superbird-module disabled";
         wrapper.dataset.module = moduleInfo.id;
 
         const row = document.createElement("div");
@@ -719,7 +736,10 @@ const renderModules = () => {
         const inputId = `superbird-module-${moduleInfo.id}`;
         const label = document.createElement("label");
         label.htmlFor = inputId;
-        label.appendChild(document.createTextNode(moduleInfo.name));
+        const name = document.createElement("span");
+        name.className = "superbird-module-name";
+        name.textContent = moduleInfo.name;
+        label.appendChild(name);
 
         if (moduleInfo.description) {
             const desc = document.createElement("p");
@@ -743,12 +763,7 @@ const renderModules = () => {
                 enabled: toggle.checked,
             });
             // Turning a module on opens its settings, since that's usually the next thing to look at.
-            if (toggle.checked) {
-                EXPANDED_MODULES.add(moduleInfo.id);
-            } else {
-                EXPANDED_MODULES.delete(moduleInfo.id);
-            }
-            saveExpandedModules();
+            COLLAPSED_MODULES.delete(moduleInfo.id);
             renderModules();
         });
 
@@ -766,15 +781,14 @@ const renderModules = () => {
                 disclosure.className = "superbird-disclosure row-action";
                 disclosure.innerHTML = DISCLOSURE_ICON;
                 disclosure.setAttribute("aria-controls", optionsBody.id);
-                setModuleExpanded(moduleInfo, wrapper, disclosure, EXPANDED_MODULES.has(moduleInfo.id));
+                setModuleExpanded(moduleInfo, wrapper, disclosure, !COLLAPSED_MODULES.has(moduleInfo.id));
                 disclosure.addEventListener("click", () => {
-                    const expanded = !EXPANDED_MODULES.has(moduleInfo.id);
+                    const expanded = COLLAPSED_MODULES.has(moduleInfo.id);
                     if (expanded) {
-                        EXPANDED_MODULES.add(moduleInfo.id);
+                        COLLAPSED_MODULES.delete(moduleInfo.id);
                     } else {
-                        EXPANDED_MODULES.delete(moduleInfo.id);
+                        COLLAPSED_MODULES.add(moduleInfo.id);
                     }
-                    saveExpandedModules();
                     setModuleExpanded(moduleInfo, wrapper, disclosure, expanded);
                 });
                 row.appendChild(disclosure);
