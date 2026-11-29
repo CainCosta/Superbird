@@ -12,7 +12,7 @@
 
 namespace WebView::SuperbirdContentBlocking {
 
-static constexpr StringView DEFAULT_UBO_RESOURCES_URL = "https://github.com/nicbarker/superbird-ubo-resources/releases/latest/download/ubo-resources.json"sv;
+static constexpr StringView DEFAULT_UBO_RESOURCES_URL = "https://github.com/CainCosta/Superbird/releases/download/ubo-resources/ubo-resources.json"sv;
 
 struct BuiltInUboList {
     StringView identifier;
