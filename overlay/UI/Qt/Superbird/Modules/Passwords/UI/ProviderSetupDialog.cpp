@@ -114,11 +114,12 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
 
     m_bw_custom_url = new QLineEdit(page);
     m_bw_custom_url->setPlaceholderText("https://vault.example.com");
-    m_bw_custom_url->setVisible(false);
     form->addRow("Server URL", m_bw_custom_url);
+    // Hide the whole row, so its label doesn't stay behind without a field.
+    form->setRowVisible(m_bw_custom_url, false);
 
-    connect(m_bw_region, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        m_bw_custom_url->setVisible(idx == 2);
+    connect(m_bw_region, qOverload<int>(&QComboBox::currentIndexChanged), this, [form, this](int idx) {
+        form->setRowVisible(m_bw_custom_url, idx == 2);
     });
 
     m_bw_auth_mode = new QComboBox(page);
@@ -186,7 +187,7 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     layout->addWidget(m_bw_status);
 
     auto* buttons = new QHBoxLayout;
-    m_bw_signin_btn = new QPushButton("Sign In & Sync", page);
+    m_bw_signin_btn = new QPushButton("Sign In && Sync", page);
     m_bw_signout_btn = new QPushButton("Sign Out", page);
     buttons->addWidget(m_bw_signin_btn);
     buttons->addWidget(m_bw_signout_btn);
