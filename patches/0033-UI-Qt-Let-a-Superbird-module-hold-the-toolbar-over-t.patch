@@ -9,8 +9,23 @@ toolbar to the module's host widget and tells it where the toolbar's row
 would be, wherever the toolbar would otherwise follow the page column or
 run across the window. The sidebar arrangement is left alone.
 
+diff --git a/UI/Qt/BookmarksBar.cpp b/UI/Qt/BookmarksBar.cpp
+index 4434a1428..2cee6c552 100644
+--- a/UI/Qt/BookmarksBar.cpp
++++ b/UI/Qt/BookmarksBar.cpp
+@@ -1634,7 +1634,9 @@ void BookmarksBarContainer::update_geometry()
+     setFixedHeight(height);
+     if (on_hover)
+         setGeometry(m_page_stack.x(), m_page_stack.y(), m_page_stack.width(), height);
+-    m_bar->setGeometry(0, height - full_height, width(), full_height);
++    // NB: The bar leaves room at its start for whatever lies over it there, such as the traffic lights.
++    auto leading_room = contentsMargins().left();
++    m_bar->setGeometry(leading_room, height - full_height, width() - leading_room, full_height);
+     set_view_overlay_height(on_hover && visible ? height : 0);
+     setVisible(visible);
+ 
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index 4863b55f6..5bd994866 100644
+index 4863b55f6..0caeb5006 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -4668,7 +4668,10 @@ void TabWidget::rebuild_layout()
@@ -39,7 +54,7 @@ index 4863b55f6..5bd994866 100644
      if (m_toolbar->parentWidget() != this) {
          m_toolbar->setParent(this);
          m_toolbar->setVisible(m_tab_bar_visible);
-@@ -5300,8 +5310,48 @@ void TabWidget::update_bookmarks_bar_visibility()
+@@ -5300,8 +5310,55 @@ void TabWidget::update_bookmarks_bar_visibility()
      m_bookmarks_bar->update_geometry();
  }
  
@@ -67,19 +82,26 @@ index 4863b55f6..5bd994866 100644
 +// Above the collapsed sidebar the toolbar's row runs across the window. Otherwise it heads the page column.
 +void TabWidget::place_toolbar_overlay_host()
 +{
-+    if (!m_place_toolbar_overlay_host)
-+        return;
-+    if (!toolbar_overlays_page() || !m_tab_bar_visible) {
-+        m_place_toolbar_overlay_host({});
-+        return;
++    QRect row;
++    auto bookmarks_bar_leading_room = 0;
++    if (toolbar_overlays_page() && m_tab_bar_visible) {
++        auto height = m_toolbar->sizeHint().height();
++        if (m_tab_bar->tab_layout() != TabLayout::Horizontal && !m_vertical_tabs_expanded) {
++            row = { 0, 0, width(), height };
++            // Nothing heads the window then, so the bookmarks bar starts after the traffic lights instead of under them.
++            if constexpr (use_native_macos_window_controls())
++                bookmarks_bar_leading_room = max(0, 2 * NATIVE_MACOS_WINDOW_CONTROLS_INSET + NATIVE_MACOS_WINDOW_CONTROLS_WIDTH - (vertical_tabs_are_on_right() ? 0 : VERTICAL_TABS_COLLAPSED_WIDTH));
++        } else {
++            auto position = m_page_column->mapTo(this, QPoint());
++            row = { position.x(), position.y(), min(m_page_column->width(), width() - position.x()), height };
++        }
 +    }
-+    auto height = m_toolbar->sizeHint().height();
-+    if (m_tab_bar->tab_layout() != TabLayout::Horizontal && !m_vertical_tabs_expanded) {
-+        m_place_toolbar_overlay_host({ 0, 0, width(), height });
-+        return;
++    if (m_bookmarks_bar->contentsMargins().left() != bookmarks_bar_leading_room) {
++        m_bookmarks_bar->setContentsMargins(bookmarks_bar_leading_room, 0, 0, 0);
++        m_bookmarks_bar->update_geometry();
 +    }
-+    auto position = m_page_column->mapTo(this, QPoint());
-+    m_place_toolbar_overlay_host({ position.x(), position.y(), min(m_page_column->width(), width() - position.x()), height });
++    if (m_place_toolbar_overlay_host)
++        m_place_toolbar_overlay_host(row);
 +}
 +
  void TabWidget::place_toolbar_over_page_column()
@@ -88,7 +110,7 @@ index 4863b55f6..5bd994866 100644
      if (!m_toolbar_follows_page_column)
          return;
  
-@@ -5565,6 +5615,7 @@ void TabWidget::update_tab_chrome_visibility()
+@@ -5565,6 +5622,7 @@ void TabWidget::update_tab_chrome_visibility()
      m_tab_bar_row->setVisible(show_top_row);
      m_toolbar->setVisible(m_tab_bar_visible);
      m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
