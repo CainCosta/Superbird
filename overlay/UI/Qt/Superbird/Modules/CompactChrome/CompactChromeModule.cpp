@@ -402,9 +402,13 @@ void CompactChromeModule::place()
 // Where the page is drawn into a surface of its own, it has to leave room for what lies over it.
 void CompactChromeModule::set_page_overlay_height(int height)
 {
-    // NB: The bookmarks bar on hover has the same say over the page's top, and keeps it.
-    if (Ladybird::Application::settings().appearance().show_bookmarks_bar == WebView::ShowBookmarksBar::OnHover)
-        height = 0;
+    // NB: The bookmarks bar on hover has the same say over the page's top, and keeps it, so nothing is written then:
+    //     even a 0 would take away the room it reserved.
+    if (Ladybird::Application::settings().appearance().show_bookmarks_bar == WebView::ShowBookmarksBar::OnHover) {
+        m_overlay_tab = nullptr;
+        m_overlay_height = 0;
+        return;
+    }
 
     auto* tab = m_window.current_tab();
     if (m_overlay_tab && m_overlay_tab != tab && m_overlay_height != 0 && m_overlay_tab->is_loaded())
