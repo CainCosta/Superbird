@@ -35,6 +35,7 @@ namespace Superbird {
 namespace Passwords {
 class InlineAutofillPopover;
 class PasswordPopover;
+class ProviderSetupDialog;
 }
 
 class PasswordsModule final : public SuperbirdModule {
@@ -123,6 +124,7 @@ private:
     HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
     QPointer<Passwords::PasswordPopover> m_popover;
     QPointer<Passwords::InlineAutofillPopover> m_inline_popover;
+    QPointer<Passwords::ProviderSetupDialog> m_setup_dialog;
     QMetaObject::Connection m_service_connection;
 };
 

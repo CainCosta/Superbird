@@ -253,6 +253,8 @@ void PasswordsModule::on_chrome_style_changed()
         m_popover->update_chrome_style();
     if (m_inline_popover)
         m_inline_popover->update_chrome_style();
+    if (m_setup_dialog)
+        m_setup_dialog->update_chrome_style();
     update_all_actions();
 }
 
@@ -713,7 +715,9 @@ void PasswordsModule::open_popover(Ladybird::Tab& tab, bool focus_search, bool s
 void PasswordsModule::open_setup_dialog(Passwords::ProviderKind initial_tab)
 {
     Passwords::ProviderSetupDialog dialog(&m_window, initial_tab);
+    m_setup_dialog = &dialog;
     dialog.exec();
+    m_setup_dialog = nullptr;
     update_all_actions();
 }
 
