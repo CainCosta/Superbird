@@ -55,9 +55,11 @@ static QString to_qstring(std::string const& string)
 
 static QString host_for_display(URL::URL const& url)
 {
-    auto host = url.serialized_host();
-    if (!host.is_empty())
-        return qstring_from_ak_string(host);
+    // NB: serialized_host() verifies that the URL has a host, which about: and data: URLs lack.
+    if (url.host().has_value()) {
+        if (auto host = url.serialized_host(); !host.is_empty())
+            return qstring_from_ak_string(host);
+    }
     return qstring_from_ak_string(url.to_byte_string());
 }
 
