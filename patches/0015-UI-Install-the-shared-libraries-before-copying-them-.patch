@@ -6,10 +6,10 @@ Subject: [PATCH] UI: Install the shared libraries before copying them into the
 
 
 diff --git a/UI/cmake/InstallRules.cmake b/UI/cmake/InstallRules.cmake
-index cef917204..6b30b426c 100644
+index 4a7625a86..d86794879 100644
 --- a/UI/cmake/InstallRules.cmake
 +++ b/UI/cmake/InstallRules.cmake
-@@ -70,6 +70,22 @@ list(REMOVE_DUPLICATES all_required_lagom_libraries)
+@@ -67,6 +67,22 @@ list(REMOVE_DUPLICATES all_required_lagom_libraries)
  # Remove ladybird shlib if it exists
  list(REMOVE_ITEM all_required_lagom_libraries ladybird)
  
@@ -30,10 +30,10 @@ index cef917204..6b30b426c 100644
 +# NB: Install rules run in the order they're declared, so the bundle fixup, which copies the installed shared libraries
 +#     into the bundle, has to come after the rule that installs them. (Superbird)
  if (APPLE)
-     # Fixup the app bundle and copy:
-     #   - Shared libraries from lib/ to Ladybird.app/Contents/lib
-@@ -100,20 +116,6 @@ if (APPLE)
-         RENAME Ladybird.release.entitlements COMPONENT ladybird_Runtime)
+     # The build puts the application bundle together around the executables, and the install does the same with the
+     # parts of it that the build made.
+@@ -104,20 +120,6 @@ if (APPLE)
+         RENAME ladybird.release.entitlements COMPONENT ladybird_Runtime)
  endif()
  
 -install(TARGETS ${all_required_lagom_libraries}

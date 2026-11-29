@@ -6,10 +6,10 @@ Subject: [PATCH] UI/Qt: Let Superbird modules add page action buttons to the
 
 
 diff --git a/UI/Qt/LocationEdit.cpp b/UI/Qt/LocationEdit.cpp
-index 3bb329f1b..b10d99371 100644
+index e4a32c2fc..5896cdb8e 100644
 --- a/UI/Qt/LocationEdit.cpp
 +++ b/UI/Qt/LocationEdit.cpp
-@@ -675,6 +675,33 @@ QWidget& LocationEdit::translate_button() const
+@@ -676,6 +676,33 @@ QWidget& LocationEdit::translate_button() const
      return *m_translate_button;
  }
  
@@ -43,7 +43,7 @@ index 3bb329f1b..b10d99371 100644
  // Like the bookmark star, the translate button is about the page, so it stands aside while the text is being edited.
  void LocationEdit::update_translate_button()
  {
-@@ -1193,6 +1220,12 @@ void LocationEdit::update_trailing_item_positions()
+@@ -1194,6 +1221,12 @@ void LocationEdit::update_trailing_item_positions()
      m_translate_button->raise();
      if (!m_translate_button->isHidden())
          items_x -= translate_button_size.width();
@@ -56,7 +56,7 @@ index 3bb329f1b..b10d99371 100644
  
      auto completion_title_size = m_completion_title->size();
      m_completion_title->move(width() - LOCATION_TRAILING_EDGE_MARGIN - LOCATION_TEXT_PADDING - completion_title_size.width(), (height() - completion_title_size.height()) / 2);
-@@ -1237,6 +1270,10 @@ int LocationEdit::trailing_text_margin() const
+@@ -1238,6 +1271,10 @@ int LocationEdit::trailing_text_margin() const
  
      if (m_translate_button && !m_translate_button->isHidden())
          margin += m_translate_button->width();
@@ -66,9 +66,9 @@ index 3bb329f1b..b10d99371 100644
 +    }
      if (m_zoom_indicator_button && !m_zoom_indicator_button->isHidden())
          margin += m_zoom_indicator_button->width() + LOCATION_ZOOM_CHIP_GAP;
-     for (auto* chip : { m_location_in_use_chip, m_microphone_in_use_chip }) {
+     for (auto* chip : { m_location_in_use_chip, m_microphone_in_use_chip, m_camera_in_use_chip }) {
 diff --git a/UI/Qt/LocationEdit.h b/UI/Qt/LocationEdit.h
-index a23969a27..f16494ef2 100644
+index fb36db9d1..93a2ed409 100644
 --- a/UI/Qt/LocationEdit.h
 +++ b/UI/Qt/LocationEdit.h
 @@ -62,6 +62,9 @@ public:
@@ -81,7 +81,7 @@ index a23969a27..f16494ef2 100644
      // Shows, while the page uses the user's location or microphone, a chip that says so.
      void set_location_in_use(bool);
      void set_microphone_in_use(bool);
-@@ -152,6 +155,7 @@ private:
+@@ -153,6 +156,7 @@ private:
      qreal m_site_settings_knob_travel { 0 };
      QToolButton* m_trailing_action_button { nullptr };
      QToolButton* m_translate_button { nullptr };

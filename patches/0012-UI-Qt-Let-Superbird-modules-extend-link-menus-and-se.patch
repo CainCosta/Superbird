@@ -39,10 +39,10 @@ index 520ab3d30..352dfb674 100644
      add_inspect_element_action(*menu, view.view_id(), request);
      return menu;
 diff --git a/UI/Qt/Tab.h b/UI/Qt/Tab.h
-index 321d3382f..eebc5492b 100644
+index 20650c77c..9b0979e6e 100644
 --- a/UI/Qt/Tab.h
 +++ b/UI/Qt/Tab.h
-@@ -151,6 +151,8 @@ public:
+@@ -152,6 +152,8 @@ public:
  
      void set_window(BrowserWindow&);
      void update_hover_label();

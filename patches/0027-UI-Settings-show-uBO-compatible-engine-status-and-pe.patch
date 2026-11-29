@@ -6,10 +6,10 @@ Subject: [PATCH] UI+Settings: show uBO-compatible engine status and per-site
 
 
 diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
-index 90a80a0a8..deea9949f 100644
+index 2709547a5..2ee64e3a8 100644
 --- a/Base/res/ladybird/about-pages/settings.html
 +++ b/Base/res/ladybird/about-pages/settings.html
-@@ -1441,6 +1441,12 @@
+@@ -1481,6 +1481,12 @@
                          <label for="enable-content-blocking">Block ads, trackers and more</label>
                          <input id="enable-content-blocking" type="checkbox" switch />
                      </div>
@@ -106,10 +106,10 @@ index 71a34f329..68cfbcdf1 100644
          Box::into_raw(Box::new(engine))
      })
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index b85fc8501..0d3dff56d 100644
+index 4784b28bb..149439c27 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -966,12 +966,14 @@ ErrorOr<bool> Application::load_content_blocker_lists()
+@@ -975,12 +975,14 @@ ErrorOr<bool> Application::load_content_blocker_lists()
          }
      }
  
@@ -126,7 +126,7 @@ index b85fc8501..0d3dff56d 100644
      if (bundle.is_empty()) {
          if (m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() == 0)
 diff --git a/UI/Qt/SiteSettingsPopover.cpp b/UI/Qt/SiteSettingsPopover.cpp
-index 1d83427e8..021cbe036 100644
+index b94cb608f..1f8ff53d9 100644
 --- a/UI/Qt/SiteSettingsPopover.cpp
 +++ b/UI/Qt/SiteSettingsPopover.cpp
 @@ -4,6 +4,7 @@
@@ -137,7 +137,7 @@ index 1d83427e8..021cbe036 100644
  #include <UI/Qt/ChromeStyle.h>
  #include <UI/Qt/Icon.h>
  #include <UI/Qt/SiteSettingsPopover.h>
-@@ -247,9 +248,9 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
+@@ -251,9 +252,9 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
      blocking_row->setSpacing(10);
      m_content_blocking_icon = create_icon(*m_site_page);
      blocking_row->addWidget(m_content_blocking_icon);
@@ -150,7 +150,7 @@ index 1d83427e8..021cbe036 100644
      m_content_blocking_switch = new PopoverSwitch(m_site_page);
      m_content_blocking_switch->setAccessibleName("Content blocking on this site");
      QObject::connect(m_content_blocking_switch, &QCheckBox::toggled, this, [this](bool enabled) {
-@@ -259,6 +260,24 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
+@@ -263,6 +264,24 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
      blocking_row->addWidget(m_content_blocking_switch);
      layout->addLayout(blocking_row);
  
@@ -175,7 +175,7 @@ index 1d83427e8..021cbe036 100644
      m_blocked_row = new QPushButton(m_site_page);
      m_blocked_row->setObjectName("LadybirdPopoverRow");
      m_blocked_row->setAccessibleName("Blocked on this page");
-@@ -291,9 +310,13 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
+@@ -295,9 +314,13 @@ SiteSettingsPopover::SiteSettingsPopover(QWidget* parent, WebView::Settings& set
      m_reset_permissions_link = create_link(*m_site_page, "Reset permissions");
      QObject::connect(m_reset_permissions_link, &QPushButton::clicked, this, [this] {
          m_settings.remove_autoplay_site_filter(m_origin);
@@ -190,7 +190,7 @@ index 1d83427e8..021cbe036 100644
          if (on_reset_permissions)
              on_reset_permissions();
      });
-@@ -512,11 +535,29 @@ void SiteSettingsPopover::set_permissions(Vector<WebView::SitePermissionRow> con
+@@ -516,11 +539,29 @@ void SiteSettingsPopover::set_permissions(Vector<WebView::SitePermissionRow> con
      fit_to_page();
  }
  

@@ -29,7 +29,7 @@ index 5d36dc4bf..c3fafd3ca 100644
      }
  
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 61b4753e4..b85fc8501 100644
+index 3f623fa18..4784b28bb 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
 @@ -71,6 +71,7 @@
@@ -52,7 +52,7 @@ index 61b4753e4..b85fc8501 100644
      virtual void permission_settings_changed(Web::Permissions::PermissionName) override
      {
          Application::the().permission_settings_changed({});
-@@ -710,6 +716,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+@@ -719,6 +725,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
      m_web_content_options.cache_path = profile().paths().cache;
  
      m_content_blocker_lists_directory = LexicalPath::join(profile().paths().data, "ContentBlocking/Lists"sv).string();
@@ -60,7 +60,7 @@ index 61b4753e4..b85fc8501 100644
      rebuild_content_blocker_list_paths();
  
      if (!m_settings->first_run_complete() && !m_browser_options.headless_mode.has_value()
-@@ -758,11 +765,14 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+@@ -767,11 +774,14 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
      TRY(launch_services());
  
      if (m_browser_options.enable_content_blocker == EnableContentBlocker::Yes) {
@@ -79,7 +79,7 @@ index 61b4753e4..b85fc8501 100644
      }
  
  #if defined(LADYBIRD_HAS_UPDATE_CHECK)
-@@ -871,6 +881,11 @@ ByteString Application::content_blocker_list_path(StringView identifier) const
+@@ -880,6 +890,11 @@ ByteString Application::content_blocker_list_path(StringView identifier) const
      return LexicalPath::join(m_content_blocker_lists_directory, ByteString::formatted("{}.txt", identifier)).string();
  }
  
@@ -91,7 +91,7 @@ index 61b4753e4..b85fc8501 100644
  Optional<UnixDateTime> Application::content_blocker_list_last_updated_at(StringView identifier) const
  {
      if (auto file_status = Core::File::stat(content_blocker_list_path(identifier)); !file_status.is_error())
-@@ -882,7 +897,10 @@ void Application::rebuild_content_blocker_list_paths()
+@@ -891,7 +906,10 @@ void Application::rebuild_content_blocker_list_paths()
  {
      m_browser_options.content_blocker_list_paths = m_explicit_content_blocker_list_paths;
  
@@ -102,7 +102,7 @@ index 61b4753e4..b85fc8501 100644
          auto path = content_blocker_list_path(list.identifier);
          if (list.enabled && FileSystem::is_regular_file(path))
              m_browser_options.content_blocker_list_paths.append(move(path));
-@@ -892,40 +910,81 @@ void Application::rebuild_content_blocker_list_paths()
+@@ -901,40 +919,81 @@ void Application::rebuild_content_blocker_list_paths()
  ErrorOr<bool> Application::load_content_blocker_lists()
  {
      auto custom_filters = m_settings->custom_content_blocker_filters();
@@ -210,7 +210,7 @@ index 61b4753e4..b85fc8501 100644
  
      if (m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->bytes() == blocker_list_buffer.bytes())
          return false;
-@@ -941,17 +1000,51 @@ void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrig
+@@ -950,17 +1009,51 @@ void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrig
      if (content_blocker_list_update_in_progress() && !requested_identifier.has_value())
          return;
  
@@ -264,7 +264,7 @@ index 61b4753e4..b85fc8501 100644
      }
  
      if (!m_active_content_blocker_list_update.has_value())
-@@ -961,6 +1054,8 @@ void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrig
+@@ -970,6 +1063,8 @@ void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrig
  void Application::start_next_content_blocker_list_update()
  {
      m_pending_content_blocker_list_updates.remove_all_matching([&](auto const& update) {
@@ -273,7 +273,7 @@ index 61b4753e4..b85fc8501 100644
          auto list = m_settings->content_blocker_list(update.identifier);
          return !list.has_value() || !list->enabled;
      });
-@@ -1094,7 +1189,7 @@ void Application::finish_current_content_blocker_list_update()
+@@ -1103,7 +1198,7 @@ void Application::finish_current_content_blocker_list_update()
  
  ErrorOr<void> Application::save_content_blocker_list(ByteString const& path, ReadonlyBytes contents)
  {
@@ -282,7 +282,7 @@ index 61b4753e4..b85fc8501 100644
      auto temporary_path = ByteString::formatted("{}.tmp", path);
      {
          auto file = TRY(Core::File::open(temporary_path, Core::File::OpenMode::Write));
-@@ -3279,6 +3374,17 @@ void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObse
+@@ -3293,6 +3388,17 @@ void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObse
      apply_content_blocker_settings();
  }
  
@@ -301,10 +301,10 @@ index 61b4753e4..b85fc8501 100644
  {
      rebuild_content_blocker_list_paths();
 diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
-index 6d2da3c6e..51350c862 100644
+index c266fb560..988f12502 100644
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
-@@ -210,6 +210,7 @@ public:
+@@ -204,6 +204,7 @@ public:
      bool has_content_blocking_rules() const;
      void apply_content_blocking_policy(WebContentPage&);
      void content_blocker_settings_changed(Badge<ApplicationSettingsObserver>);
@@ -312,7 +312,7 @@ index 6d2da3c6e..51350c862 100644
  
      bool content_blocker_list_update_in_progress() const;
      void update_content_blocker_lists(Badge<SettingsUI>);
-@@ -667,6 +668,8 @@ private:
+@@ -661,6 +662,8 @@ private:
      };
      Vector<ByteString> m_explicit_content_blocker_list_paths;
      ByteString m_content_blocker_lists_directory;
@@ -322,19 +322,19 @@ index 6d2da3c6e..51350c862 100644
      Optional<PendingContentBlockerListUpdate> m_active_content_blocker_list_update;
      ByteBuffer m_content_blocker_list_update_payload;
 diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
-index c22b4e1aa..097366182 100644
+index 5218c38c7..99b68b191 100644
 --- a/Libraries/LibWebView/CMakeLists.txt
 +++ b/Libraries/LibWebView/CMakeLists.txt
-@@ -79,6 +79,7 @@ set(SOURCES
+@@ -83,6 +83,7 @@ set(SOURCES
      SiteCompatibility.cpp
      StorageAreaRegistry.cpp
      StorageJar.cpp
 +    SuperbirdContentBlocking.cpp
+     SystemDescription.cpp
      SystemProbeClient.cpp
      TestSpellChecker.cpp
-     TestTranslator.cpp
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
-index 9fbeaed18..525571a95 100644
+index 5f8eaf2f5..8071501be 100644
 --- a/Libraries/LibWebView/Settings.cpp
 +++ b/Libraries/LibWebView/Settings.cpp
 @@ -21,6 +21,7 @@
@@ -345,7 +345,7 @@ index 9fbeaed18..525571a95 100644
  #include <LibWebView/Utilities.h>
  
  namespace WebView {
-@@ -883,6 +884,7 @@ void Settings::reset_to_defaults()
+@@ -894,6 +895,7 @@ void Settings::reset_to_defaults()
      add_list("listeFR"sv, "Liste FR"sv, "Blocks advertising on French websites."sv, "https://easylist-downloads.adblockplus.org/liste_fr.txt"sv, ListCategory::Language);
      add_list("roList"sv, "ROList"sv, "Blocks advertising on Romanian websites."sv, "https://zoso.ro/pages/rolist.txt"sv, ListCategory::Language);
      add_list("ruAdList"sv, "RU AdList"sv, "Blocks advertising on Russian and Ukrainian websites."sv, "https://easylist-downloads.adblockplus.org/ruadlist.txt"sv, ListCategory::Language);
@@ -354,10 +354,10 @@ index 9fbeaed18..525571a95 100644
  
  JsonValue Settings::serialize_json() const
 diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
-index d4b0630ea..51cbdf33a 100644
+index 0f189cf36..494a467ce 100644
 --- a/Libraries/LibWebView/Settings.h
 +++ b/Libraries/LibWebView/Settings.h
-@@ -278,11 +278,11 @@ struct WEBVIEW_API SettingsData {
+@@ -288,11 +288,11 @@ struct WEBVIEW_API SettingsData {
      CrashReportSending m_crash_report_sending { CrashReportSending::AskMe };
  
      bool m_background_networking_enabled { true };
@@ -480,7 +480,7 @@ index 94bf41e94..c80e75841 100644
      EXPECT(settings.content_blocker_list("local-list"sv).has_value());
      EXPECT(settings.content_blocker_list("easyList"sv)->built_in);
 diff --git a/Tests/LibWebView/test-webdriver-settings-changes.py b/Tests/LibWebView/test-webdriver-settings-changes.py
-index b093eb988..78c8d3eb2 100644
+index a8bd0d04b..46517f84f 100644
 --- a/Tests/LibWebView/test-webdriver-settings-changes.py
 +++ b/Tests/LibWebView/test-webdriver-settings-changes.py
 @@ -36,7 +36,26 @@ def run_test(webdriver_binary):

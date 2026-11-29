@@ -214,7 +214,7 @@ index 554f3dc82..acd7dbfcc 100644
  
  header h1 {
 diff --git a/Base/res/ladybird/about-pages/welcome.html b/Base/res/ladybird/about-pages/welcome.html
-index c6f317029..d8446ef9d 100644
+index c59b025a5..32b426362 100644
 --- a/Base/res/ladybird/about-pages/welcome.html
 +++ b/Base/res/ladybird/about-pages/welcome.html
 @@ -19,16 +19,11 @@ SPDX-License-Identifier: BSD-2-Clause
@@ -238,10 +238,10 @@ index c6f317029..d8446ef9d 100644
                  <h1>Welcome to Ladybird</h1>
                  <p class="muted">You can change any of this later in Settings.</p>
 diff --git a/UI/Qt/Icon.cpp b/UI/Qt/Icon.cpp
-index e8da3ec63..dc06ff611 100644
+index f5028f878..db3b1cee5 100644
 --- a/UI/Qt/Icon.cpp
 +++ b/UI/Qt/Icon.cpp
-@@ -1100,15 +1100,16 @@ QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio)
+@@ -1116,15 +1116,16 @@ QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio)
      };
  }
  
@@ -264,7 +264,7 @@ index e8da3ec63..dc06ff611 100644
      auto scale = min(rect.width() / LOGOMARK_BOUNDS.width(), rect.height() / LOGOMARK_BOUNDS.height());
  
      painter.save();
-@@ -1116,9 +1117,12 @@ void paint_logomark(QPainter& painter, QRectF const& rect, QColor const& color,
+@@ -1132,9 +1133,12 @@ void paint_logomark(QPainter& painter, QRectF const& rect, QColor const& color,
      painter.translate(rect.center());
      painter.scale(scale, scale);
      painter.translate(-LOGOMARK_BOUNDS.center());
@@ -281,10 +281,10 @@ index e8da3ec63..dc06ff611 100644
  }
  
 diff --git a/UI/Qt/Icon.h b/UI/Qt/Icon.h
-index e465ac5de..9828e8c88 100644
+index b48b9ca3f..0a893c39e 100644
 --- a/UI/Qt/Icon.h
 +++ b/UI/Qt/Icon.h
-@@ -90,8 +90,7 @@ QPixmap create_chrome_icon_pixmap(ChromeIcon, QColor, qreal device_pixel_ratio);
+@@ -94,8 +94,7 @@ QPixmap create_chrome_icon_pixmap(ChromeIcon, QColor, qreal device_pixel_ratio);
  
  QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio);
  

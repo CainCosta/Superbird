@@ -10,10 +10,10 @@ a tab comes loose from its strip and when it's let go, to show where the
 tab would land.
 
 diff --git a/UI/Qt/Tab.h b/UI/Qt/Tab.h
-index eebc5492b..4f2d56a6f 100644
+index 9b0979e6e..eb749661d 100644
 --- a/UI/Qt/Tab.h
 +++ b/UI/Qt/Tab.h
-@@ -150,6 +150,7 @@ public:
+@@ -151,6 +151,7 @@ public:
      Optional<Compositing::CompositorLayersDescription> const& compositor_layers() const { return m_compositor_layers; }
  
      void set_window(BrowserWindow&);
@@ -22,7 +22,7 @@ index eebc5492b..4f2d56a6f 100644
      // The link under the pointer, as the hover label shows it (Superbird Glance opens it on Alt/Option+click).
      QString const& hovered_link() const { return m_hover_text; }
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index 0713b3154..4863b55f6 100644
+index 85f4159eb..bcd20d446 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -19,6 +19,7 @@
@@ -75,7 +75,7 @@ index 0713b3154..4863b55f6 100644
      // NB: On Wayland, a drag dropped where no window takes it ends just as one canceled with Escape does, and the
      //     compositor keeps the Escape key to itself. A tab dropped away from every tab strip is detached, as it is
 diff --git a/UI/Qt/TabBar.h b/UI/Qt/TabBar.h
-index 6e06f17f2..b599ad94e 100644
+index a540a3f1b..7edf7e891 100644
 --- a/UI/Qt/TabBar.h
 +++ b/UI/Qt/TabBar.h
 @@ -88,6 +88,9 @@ public:

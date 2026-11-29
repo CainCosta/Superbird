@@ -11,10 +11,10 @@ interfaces. Values persist under the superbird settings key.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
-index 88bbc529d..9fbeaed18 100644
+index 2da937179..5f8eaf2f5 100644
 --- a/Libraries/LibWebView/Settings.cpp
 +++ b/Libraries/LibWebView/Settings.cpp
-@@ -71,6 +71,8 @@ static constexpr auto TAB_PROCESSES_KEY = "tabProcesses"sv;
+@@ -73,6 +73,8 @@ static constexpr auto TAB_PROCESSES_KEY = "tabProcesses"sv;
  
  static constexpr auto SUPERBIRD_SETTINGS_KEY = "superbird"sv;
  static constexpr auto SUPERBIRD_MODULES_KEY = "modules"sv;
@@ -23,7 +23,7 @@ index 88bbc529d..9fbeaed18 100644
  
  static constexpr auto BROWSING_BEHAVIOR_KEY = "browsingBehavior"sv;
  static constexpr auto ENABLE_AUTOSCROLL_KEY = "enableAutoscroll"sv;
-@@ -956,6 +958,18 @@ JsonValue Settings::serialize_json() const
+@@ -969,6 +971,18 @@ JsonValue Settings::serialize_json() const
          superbird_modules.set(module_id, enabled);
      JsonObject superbird_settings;
      superbird_settings.set(SUPERBIRD_MODULES_KEY, move(superbird_modules));
@@ -42,7 +42,7 @@ index 88bbc529d..9fbeaed18 100644
      settings.set(SUPERBIRD_SETTINGS_KEY, move(superbird_settings));
  
      JsonObject browsing_behavior;
-@@ -1424,6 +1438,24 @@ SuperbirdSettings Settings::parse_superbird_settings(JsonValue const& settings)
+@@ -1442,6 +1456,24 @@ SuperbirdSettings Settings::parse_superbird_settings(JsonValue const& settings)
                  superbird_settings.enabled_modules.set(key, value.as_bool());
          });
      }
@@ -67,7 +67,7 @@ index 88bbc529d..9fbeaed18 100644
      return superbird_settings;
  }
  
-@@ -1448,6 +1480,34 @@ void Settings::set_superbird_module_enabled(String const& module_id, bool enable
+@@ -1466,6 +1498,34 @@ void Settings::set_superbird_module_enabled(String const& module_id, bool enable
          observer.superbird_settings_changed();
  }
  
@@ -103,10 +103,10 @@ index 88bbc529d..9fbeaed18 100644
  {
      if (module.id.is_empty())
 diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
-index 27c532827..d4b0630ea 100644
+index 1e1567883..0f189cf36 100644
 --- a/Libraries/LibWebView/Settings.h
 +++ b/Libraries/LibWebView/Settings.h
-@@ -131,6 +131,10 @@ struct TabSettings {
+@@ -138,6 +138,10 @@ struct TabSettings {
  
  struct SuperbirdSettings {
      HashMap<String, bool> enabled_modules;
@@ -117,7 +117,7 @@ index 27c532827..d4b0630ea 100644
  };
  
  // A Superbird module compiled into this build, as the UI registers it for about:settings to list.
-@@ -139,6 +143,8 @@ struct SuperbirdModuleDescriptor {
+@@ -146,6 +150,8 @@ struct SuperbirdModuleDescriptor {
      String name;
      String description;
      bool enabled_by_default { true };
@@ -126,7 +126,7 @@ index 27c532827..d4b0630ea 100644
  };
  
  struct SearchEngineSettings {
-@@ -360,6 +366,9 @@ public:
+@@ -370,6 +376,9 @@ public:
      SuperbirdSettings const& superbird_settings() const { return m_superbird_settings; }
      void set_superbird_settings(SuperbirdSettings);
      void set_superbird_module_enabled(String const& module_id, bool enabled);
@@ -137,10 +137,10 @@ index 27c532827..d4b0630ea 100644
      Vector<SuperbirdModuleDescriptor> const& superbird_modules() const { return m_superbird_modules; }
  
 diff --git a/Libraries/LibWebView/WebUI/SettingsUI.cpp b/Libraries/LibWebView/WebUI/SettingsUI.cpp
-index 022239b49..2c026da24 100644
+index 4eaff1b20..fe8054dc3 100644
 --- a/Libraries/LibWebView/WebUI/SettingsUI.cpp
 +++ b/Libraries/LibWebView/WebUI/SettingsUI.cpp
-@@ -101,6 +101,12 @@ void SettingsUI::register_interfaces()
+@@ -102,6 +102,12 @@ void SettingsUI::register_interfaces()
      register_interface("setSuperbirdModuleEnabled"sv, [this](auto const& data) {
          set_superbird_module_enabled(data);
      });
@@ -153,7 +153,7 @@ index 022239b49..2c026da24 100644
      register_interface("setSearchEngineSettings"sv, [this](auto const& data) {
          set_search_engine_settings(data);
      });
-@@ -246,6 +252,10 @@ void SettingsUI::load_features()
+@@ -253,6 +259,10 @@ void SettingsUI::load_features()
          module_info.set("name"_string, module.name);
          module_info.set("description"_string, module.description);
          module_info.set("enabledByDefault"_string, module.enabled_by_default);
@@ -164,7 +164,7 @@ index 022239b49..2c026da24 100644
          superbird_modules.must_append(move(module_info));
      }
      features.set("superbirdModules"_string, move(superbird_modules));
-@@ -507,6 +517,36 @@ void SettingsUI::set_superbird_module_enabled(JsonValue const& data)
+@@ -516,6 +526,36 @@ void SettingsUI::set_superbird_module_enabled(JsonValue const& data)
      Application::settings().set_superbird_module_enabled(*id, *enabled);
  }
  
@@ -202,7 +202,7 @@ index 022239b49..2c026da24 100644
  {
      auto parsed_browsing_behavior = Settings::parse_browsing_behavior(browsing_behavior);
 diff --git a/Libraries/LibWebView/WebUI/SettingsUI.h b/Libraries/LibWebView/WebUI/SettingsUI.h
-index fdf7d508a..55623efbd 100644
+index 32320cffb..568a972ed 100644
 --- a/Libraries/LibWebView/WebUI/SettingsUI.h
 +++ b/Libraries/LibWebView/WebUI/SettingsUI.h
 @@ -81,6 +81,8 @@ private:
@@ -215,10 +215,10 @@ index fdf7d508a..55623efbd 100644
      void set_config_variable(JsonValue const&);
  
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 8d8ff36e9..8da2bbb71 100644
+index ca1055acf..45abf3611 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
-@@ -960,13 +960,14 @@ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
+@@ -984,13 +984,14 @@ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
  }
  
  // The UI compiles Superbird's modules in, and tells this process, which serves about:settings, which ones it has.
@@ -235,10 +235,10 @@ index 8d8ff36e9..8da2bbb71 100644
  }
  
 diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index 31d2f159b..e581de7e5 100644
+index eff089290..43baf32a1 100644
 --- a/Services/Hub/ConnectionFromUI.h
 +++ b/Services/Hub/ConnectionFromUI.h
-@@ -118,7 +118,7 @@ private:
+@@ -119,7 +119,7 @@ private:
      virtual void view_request_close_preflight(u64 view_id, u64 request_id) override;
      virtual void view_request_page_dumps(u64 view_id, u64 request_id) override;
      virtual void view_request_reader_document(u64 view_id, u64 request_id) override;
@@ -248,10 +248,10 @@ index 31d2f159b..e581de7e5 100644
      virtual void view_prepare_for_immediate_close(u64 view_id) override;
      virtual void view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) override;
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 25a394a19..d5656e086 100644
+index 701d5f7ea..292e8de6a 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
-@@ -243,7 +243,7 @@ endpoint HubServer
+@@ -246,7 +246,7 @@ endpoint HubServer
      answer_clipboard_item(u64 request_id, Web::Clipboard::SystemClipboardItem item) =|
      answer_download_path(u64 request_id, Optional<ByteString> path) =|
      update_settings(u64 change_id, ByteString changes_json) =|
@@ -259,4 +259,4 @@ index 25a394a19..d5656e086 100644
 +    register_superbird_module(String id, String name, String description, bool enabled_by_default, String settings_schema) =|
      view_answer(u64 view_id, u64 answer_id, bool answer) =|
      view_answer_permission_request(u64 view_id, u64 answer_id, Web::Permissions::PromptOutcome outcome) =|
-     destroy_view(u64 view_id) =|
+     view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index) =|
