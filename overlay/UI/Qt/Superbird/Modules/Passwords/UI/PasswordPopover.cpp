@@ -367,6 +367,13 @@ void PasswordPopover::fit_to_contents()
     // scrolled. It is given the height of its rows instead, up to a limit, with wrapped text measured at the width it
     // actually gets.
     if (m_list_layout) {
+        // NB: Rows added to a popover that is already showing are only shown on a later pass of the event loop, and a
+        //     layout leaves out rows that are not shown yet. Locking a vault from the popover thus measured a list of
+        //     nothing and left only the header, until the popover was opened again. The rows are shown right away.
+        for (int i = 0; i < m_list_layout->count(); ++i) {
+            if (auto* row = m_list_layout->itemAt(i)->widget(); row && row->isHidden() && !row->testAttribute(Qt::WA_WState_ExplicitShowHide))
+                row->show();
+        }
         m_list_layout->activate();
         auto list_width = POPOVER_WIDTH - 2 * CARD_MARGIN;
         auto list_height = m_list_layout->hasHeightForWidth()

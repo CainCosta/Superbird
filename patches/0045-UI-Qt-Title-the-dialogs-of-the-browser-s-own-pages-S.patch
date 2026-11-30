@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:35:25 +0000
+Subject: [PATCH] UI/Qt: Title the dialogs of the browser's own pages Superbird
+
+A confirm on about:settings was titled "about:// says" and offered to
+block further dialogs from the page, as if a site had raised it.
+
+diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
+index c4364af8f..e0df8c0c7 100644
+--- a/UI/Qt/Tab.cpp
++++ b/UI/Qt/Tab.cpp
+@@ -414,15 +414,25 @@ void Tab::initialize(Optional<u64> hub_view_id)
+         update_tab_icon();
+     };
+ 
++    // NB: The browser's own pages (about:settings and the like) are part of the browser, so their dialogs are the
++    //     browser's and do not offer to block further dialogs from the page.
++    auto is_browser_page = [this] {
++        return view().url().scheme() == "about"sv;
++    };
++
+     // A dialog from a page says which site it comes from.
+-    auto javascript_dialog_title = [this] {
++    auto javascript_dialog_title = [this, is_browser_page] {
++        if (is_browser_page())
++            return QStringLiteral("Superbird");
+         auto origin = view().url().origin();
+         if (!origin.is_opaque())
+             return qformatted("{} says", qstring_from_ak_string(origin.host().serialize()));
+         return qformatted("{}:// says", qstring_from_ak_string(view().url().scheme()));
+     };
+ 
+-    auto offer_to_block_further_dialogs = [this] {
++    auto offer_to_block_further_dialogs = [this, is_browser_page] {
++        if (is_browser_page())
++            return JavaScriptDialog::OfferToBlockFurtherDialogs::No;
+         return m_javascript_dialogs_shown_by_document++ > 0 ? JavaScriptDialog::OfferToBlockFurtherDialogs::Yes : JavaScriptDialog::OfferToBlockFurtherDialogs::No;
+     };
+ 

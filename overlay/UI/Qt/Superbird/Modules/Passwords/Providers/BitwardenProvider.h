@@ -95,7 +95,22 @@ public:
 
     // Passkeys (`login.fido2Credentials`) of the unlocked vault, with their private keys.
     std::vector<BitwardenPasskey> passkeys() const;
-    using PasskeyWriteCallback = std::function<void(bool ok, std::string error)>;
+    // Why a passkey write failed, so that the user is told what actually happened.
+    enum class PasskeyWriteFailure {
+        None,
+        VaultLocked,
+        // The session with the server ended, so the user has to sign in again.
+        SessionEnded,
+        // The server could not be reached.
+        Unreachable,
+        // The server answered with an error.
+        Refused,
+        // The server answered that it took the change, but its copy of the login shows otherwise.
+        NotApplied,
+        // Superbird could not build the change.
+        Other,
+    };
+    using PasskeyWriteCallback = std::function<void(bool ok, PasskeyWriteFailure failure, std::string error)>;
     // Puts a new passkey in the site's one matching login that has none yet, else in a new login.
     void save_passkey(BitwardenPasskey const& passkey, PasskeyWriteCallback callback);
     void remove_passkey(std::vector<uint8_t> const& credential_id, PasskeyWriteCallback callback);

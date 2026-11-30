@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:35:13 +0000
+Subject: [PATCH] Hub: Call the Hub Superbird in the macOS prompt for a passkey
+
+macOS names the process that asks for Touch ID or the user's password,
+and the Hub was called by its executable's name, ladybird-hub. An
+embedded Info.plist gives it the browser's name.
+
+diff --git a/Services/Hub/CMakeLists.txt b/Services/Hub/CMakeLists.txt
+index d71b815ba..362336033 100644
+--- a/Services/Hub/CMakeLists.txt
++++ b/Services/Hub/CMakeLists.txt
+@@ -34,3 +34,23 @@ target_link_libraries(Hub PRIVATE hubservice hubipc LibCore LibHTTP LibIPC LibMa
+ set_target_properties(Hub PROPERTIES OUTPUT_NAME ladybird-hub)
+ # The Hub listens for the Bluetooth advert of a phone that is the authenticator of a passkey ceremony.
+ ladybird_sign_helper_process(Hub ENTITLEMENTS com.apple.security.device.bluetooth)
++
++# NB: macOS names the process that asks for Touch ID or the user's password in its prompt. The Hub asks for passkeys,
++#     so it carries the browser's name in an embedded Info.plist instead of being called by its executable's name.
++#     There is no bundle identifier in it, so the code signature keeps the executable's name as its identifier.
++if (APPLE)
++    set(hub_info_plist "${CMAKE_CURRENT_BINARY_DIR}/ladybird-hub-Info.plist")
++    file(WRITE "${hub_info_plist}" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
++<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
++<plist version=\"1.0\">
++<dict>
++\t<key>CFBundleName</key>
++\t<string>Superbird</string>
++\t<key>CFBundleDisplayName</key>
++\t<string>Superbird</string>
++</dict>
++</plist>
++")
++    target_link_options(Hub PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${hub_info_plist}")
++    set_property(TARGET Hub APPEND PROPERTY LINK_DEPENDS "${hub_info_plist}")
++endif()

@@ -12,6 +12,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordsActions.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasskeyBridge.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Providers/BitwardenProvider.h>
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -38,6 +39,27 @@ static std::optional<std::vector<uint8_t>> from_base64url(QString const& text)
     if (!result)
         return std::nullopt;
     return std::vector<uint8_t>(result.decoded.begin(), result.decoded.end());
+}
+
+static QString removal_failure_text(BitwardenProvider::PasskeyWriteFailure failure)
+{
+    using Failure = BitwardenProvider::PasskeyWriteFailure;
+    switch (failure) {
+    case Failure::VaultLocked:
+        return QStringLiteral("Bitwarden locked before the passkey could be removed, so it is still in your vault. Unlock Bitwarden and try again.");
+    case Failure::SessionEnded:
+        return QStringLiteral("Your Bitwarden session ended, so the passkey is still in your vault. Unlock Bitwarden with your master password and try again.");
+    case Failure::Unreachable:
+        return QStringLiteral("Bitwarden couldn't be reached, so the passkey is still in your vault. Try again once you're back online.");
+    case Failure::Refused:
+        return QStringLiteral("Bitwarden refused the change, so the passkey is still in your vault. You can remove it in the Bitwarden app instead.");
+    case Failure::NotApplied:
+        return QStringLiteral("Bitwarden answered but kept the passkey, so it is still in your vault. You can remove it in the Bitwarden app instead.");
+    case Failure::None:
+    case Failure::Other:
+        break;
+    }
+    return QStringLiteral("Superbird couldn't prepare the change for Bitwarden, so the passkey is still in your vault.");
 }
 
 static void cleanse(QByteArray& bytes)
@@ -103,6 +125,7 @@ void PasskeyBridge::push()
     QJsonObject message;
     message["open"] = is_open;
     message["saveNew"] = is_open && saving_is_on();
+    message["name"] = QStringLiteral("Bitwarden");
     message["passkeys"] = list;
     auto json = QJsonDocument(message).toJson(QJsonDocument::Compact);
 
@@ -137,7 +160,7 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
         answer(false);
         return;
     }
-    auto finish = [answer](bool ok, std::string error) {
+    auto finish = [answer](bool ok, std::string const& error) {
         if (!ok)
             warnln("Superbird: Bitwarden did not take a passkey change: {}", StringView { error.data(), error.size() });
         answer(ok);
@@ -145,16 +168,15 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
 
     auto op = object["op"].toString();
     if (op == QLatin1String("remove")) {
-        m_service.bitwarden().remove_passkey(*credential_id, [finish = std::move(finish)](bool ok, std::string error) {
-            // NB: The Hub offers the passkey again. Say so, since the user just asked for it to go.
+        m_service.bitwarden().remove_passkey(*credential_id, [finish = std::move(finish)](bool ok, BitwardenProvider::PasskeyWriteFailure failure, std::string error) {
+            // NB: The Hub offers the passkey again. Say so, and why, since the user just asked for it to go.
             if (!ok) {
                 auto* message = new QMessageBox(QMessageBox::Warning, QStringLiteral("Passkey not removed"),
-                    QStringLiteral("Bitwarden couldn't remove the passkey, so it is still in your vault. Try again once Bitwarden is reachable."),
-                    QMessageBox::Ok, QApplication::activeWindow());
+                    removal_failure_text(failure), QMessageBox::Ok, QApplication::activeWindow());
                 message->setAttribute(Qt::WA_DeleteOnClose);
                 message->open();
             }
-            finish(ok, std::move(error));
+            finish(ok, error);
         });
         return;
     }
@@ -181,7 +203,7 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
     passkey.discoverable = credential["isResidentCredential"].toBool(true);
     if (credential.contains(QLatin1String("creationTime")))
         passkey.creation_date = QDateTime::fromMSecsSinceEpoch(credential["creationTime"].toInteger()).toUTC().toString(Qt::ISODateWithMs).toStdString();
-    m_service.bitwarden().save_passkey(passkey, [finish = std::move(finish)](bool ok, std::string error) {
+    m_service.bitwarden().save_passkey(passkey, [finish = std::move(finish)](bool ok, BitwardenProvider::PasskeyWriteFailure, std::string error) {
         // NB: The passkey still works, from the keychain of this Mac. Say so, since it will not sync like the others.
         if (!ok) {
             auto* message = new QMessageBox(QMessageBox::Information, QStringLiteral("Passkey saved on this Mac only"),
@@ -190,7 +212,7 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
             message->setAttribute(Qt::WA_DeleteOnClose);
             message->open();
         }
-        finish(ok, std::move(error));
+        finish(ok, error);
     });
     passkey.cleanse();
 }

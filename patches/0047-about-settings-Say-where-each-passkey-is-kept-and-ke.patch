@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:36:10 +0000
+Subject: [PATCH] about:settings: Say where each passkey is kept, and keep the
+ list in order
+
+The list mixed the passkeys of this device with those of a password
+manager, and took the order they were read in, which changed under the
+pointer whenever the password manager sent its passkeys again.
+
+diff --git a/Base/res/ladybird/about-pages/settings/privacy.js b/Base/res/ladybird/about-pages/settings/privacy.js
+index 6ec75d254..c884f586e 100644
+--- a/Base/res/ladybird/about-pages/settings/privacy.js
++++ b/Base/res/ladybird/about-pages/settings/privacy.js
+@@ -121,6 +121,18 @@ passkeysShow.addEventListener("click", () => {
+ });
+ 
+ const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
++const thisDevice = navigator.platform.startsWith("Mac") ? "On this Mac" : "On this device";
++
++// NB: The passkeys come in the order that they were read in, which changes whenever a password manager sends its
++//     passkeys again. A list that stays in one order keeps each row where the user is pointing.
++function comparePasskeys(a, b) {
++    return (
++        a.site.localeCompare(b.site) ||
++        (a.account || "").localeCompare(b.account || "") ||
++        (a.passwordManager || "").localeCompare(b.passwordManager || "") ||
++        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
++    );
++}
+ 
+ function updatePasskeys(data) {
+     passkeysList.replaceChildren();
+@@ -147,7 +159,7 @@ function updatePasskeys(data) {
+         return;
+     }
+ 
+-    for (const passkey of data.passkeys) {
++    for (const passkey of [...data.passkeys].sort(comparePasskeys)) {
+         const row = document.createElement("div");
+         row.className = "card-group inline-container control-row";
+ 
+@@ -158,19 +170,18 @@ function updatePasskeys(data) {
+         account.textContent = passkey.account || "No account name";
+         label.appendChild(account);
+ 
+-        const dates = [];
++        // NB: Where the passkey is kept, as one in a password manager syncs and one on this device does not.
++        const details = [passkey.passwordManager ? `In ${passkey.passwordManager}` : thisDevice];
+         if (Object.hasOwn(passkey, "created")) {
+-            dates.push(`Created ${dateFormatter.format(new Date(passkey.created))}`);
++            details.push(`Created ${dateFormatter.format(new Date(passkey.created))}`);
+         }
+         if (Object.hasOwn(passkey, "lastUsed")) {
+-            dates.push(`Last used ${dateFormatter.format(new Date(passkey.lastUsed))}`);
+-        }
+-        if (dates.length > 0) {
+-            const usage = document.createElement("p");
+-            usage.className = "description";
+-            usage.textContent = dates.join(" · ");
+-            label.appendChild(usage);
++            details.push(`Last used ${dateFormatter.format(new Date(passkey.lastUsed))}`);
+         }
++        const usage = document.createElement("p");
++        usage.className = "description";
++        usage.textContent = details.join(" · ");
++        label.appendChild(usage);
+ 
+         const remove = document.createElement("button");
+         remove.className = "secondary-button";
+diff --git a/Libraries/LibWebView/AuthenticatorManager.cpp b/Libraries/LibWebView/AuthenticatorManager.cpp
+index d343f4f19..4826ec05b 100644
+--- a/Libraries/LibWebView/AuthenticatorManager.cpp
++++ b/Libraries/LibWebView/AuthenticatorManager.cpp
+@@ -1279,7 +1279,7 @@ Optional<Vector<AuthenticatorManager::StoredPasskey>> AuthenticatorManager::plat
+             account = *credential.user_name;
+         else if (credential.user_display_name.has_value())
+             account = *credential.user_display_name;
+-        passkeys.append({ MUST(encode_base64url(credential.id, AK::OmitPadding::Yes)), credential.rp_id, move(account), credential.creation_time, credential.last_used_time });
++        passkeys.append({ MUST(encode_base64url(credential.id, AK::OmitPadding::Yes)), credential.rp_id, move(account), credential.creation_time, credential.last_used_time, SuperbirdPasskeyStore::the().password_manager_of(credential.id) });
+     }
+     return passkeys;
+ }
+diff --git a/Libraries/LibWebView/AuthenticatorManager.h b/Libraries/LibWebView/AuthenticatorManager.h
+index c06c66361..1280b253e 100644
+--- a/Libraries/LibWebView/AuthenticatorManager.h
++++ b/Libraries/LibWebView/AuthenticatorManager.h
+@@ -100,6 +100,8 @@ public:
+         Utf16String account;
+         Optional<UnixDateTime> creation_time;
+         Optional<UnixDateTime> last_used_time;
++        // NB: The password manager that keeps the passkey, for one that is not in the platform.
++        Optional<String> password_manager;
+     };
+     // Whether this platform has a built-in authenticator that keeps passkeys.
+     bool has_platform_passkeys();
+diff --git a/Libraries/LibWebView/WebUI/SettingsUI.cpp b/Libraries/LibWebView/WebUI/SettingsUI.cpp
+index 6da502126..f7e5ac274 100644
+--- a/Libraries/LibWebView/WebUI/SettingsUI.cpp
++++ b/Libraries/LibWebView/WebUI/SettingsUI.cpp
+@@ -843,6 +843,8 @@ void SettingsUI::send_passkeys()
+             entry.set("created"sv, passkey.creation_time->milliseconds_since_epoch());
+         if (passkey.last_used_time.has_value())
+             entry.set("lastUsed"sv, passkey.last_used_time->milliseconds_since_epoch());
++        if (passkey.password_manager.has_value())
++            entry.set("passwordManager"sv, *passkey.password_manager);
+         passkeys.must_append(move(entry));
+     }
+     JsonObject data;
