@@ -22,6 +22,11 @@
 #include <QMetaObject>
 #include <QPointer>
 
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
 class QAction;
 
 namespace Ladybird {
@@ -66,6 +71,22 @@ public:
     void run(PasswordsCommand);
 
 private:
+    // A login the page just signed in with, on its way to a password manager.
+    struct PendingLogin {
+        std::string host;
+        std::string origin_url;
+        std::string username;
+        std::string password;
+    };
+
+    // A save waiting for the user to unlock the vault it goes to.
+    struct UnlockWait {
+        QMetaObject::Connection connection;
+        std::function<void(bool unlocked)> on_done;
+        bool done { false };
+        void finish(bool unlocked);
+    };
+
     struct TabState {
         AK_ALLOC_WITH_KMALLOC;
 
@@ -96,6 +117,8 @@ private:
         Optional<DismissedField> dismissed_field;
 
         OwnPtr<Passwords::SaveCredentialBar> save_bar;
+        Passwords::SignInMemory sign_in_memory;
+        std::shared_ptr<UnlockWait> unlock_wait;
     };
 
     bool is_enabled() const;
@@ -128,6 +151,14 @@ private:
         URL::Origin const& origin,
         Utf16String const& username,
         Utf16String const& password);
+
+    std::vector<Passwords::SaveTarget> save_targets_for(std::string const& origin_url) const;
+    Passwords::SaveCredentialBar* save_bar_for(Ladybird::Tab&);
+    void offer_to_save(Ladybird::Tab&, PendingLogin);
+    void save_login(Ladybird::Tab&, PendingLogin, Passwords::ProviderKind);
+    void create_login(Ladybird::Tab&, PendingLogin const&, Passwords::ProviderKind);
+    void update_login(Ladybird::Tab&, PendingLogin const&, Passwords::CredentialSummary const&);
+    void wait_for_unlock(Ladybird::Tab&, Passwords::ProviderKind, std::function<void(bool unlocked)>);
 
     void fill_credential(Ladybird::Tab&, Passwords::CredentialSummary const&);
     void fill_focused_value(Ladybird::Tab&, std::string const& value);

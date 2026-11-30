@@ -209,6 +209,7 @@ fi
     "$PW_DIR/CsvTransfer.cpp" \
     "$PW_DIR/OnePasswordParser.cpp" \
     "$PW_DIR/PasswordsActions.cpp" \
+    "$PW_DIR/SavePrompt.cpp" \
     "$ROOT_DIR/overlay/UI/Qt/Superbird/Core/ModuleRegistry.cpp" \
     "$TMP_DIR/ak_stubs.cpp" \
     "${OPENSSL_LIBS[@]}" -pthread \

@@ -305,25 +305,40 @@ void PasswordManagerService::classify_submitted_credential(
         return;
 
     auto matches = match_for_url(origin_url);
-    for (auto const& match : matches) {
-        if (!username.empty() && match.username == username) {
-            // Only synchronously compare in-memory providers (LocalVault & Bitwarden); avoid spawning `op` on submit.
-            if (match.provider == ProviderKind::OnePassword) {
-                callback({ SaveMatchInfo::Kind::UpdateExisting, match });
-                return;
+
+    // A form with a password field alone (signing in again, or a site that asked for the username on an earlier
+    // page this tab didn't see) names no username. With a single login for the site, that's the one it's about.
+    std::optional<CredentialSummary> existing;
+    if (username.empty()) {
+        if (matches.size() == 1)
+            existing = matches[0];
+    } else {
+        for (auto const& match : matches) {
+            if (match.username == username) {
+                existing = match;
+                break;
             }
-            std::string pw_copy(password);
-            reveal_secret(match, [match, pw_copy, callback](std::optional<CredentialSecret> secret, std::string const&) mutable {
-                if (secret && secret->password == pw_copy) {
-                    cleanse_string(pw_copy);
-                    callback({ SaveMatchInfo::Kind::AlreadyIdentical, match });
-                    return;
-                }
-                cleanse_string(pw_copy);
-                callback({ SaveMatchInfo::Kind::UpdateExisting, match });
-            });
+        }
+    }
+
+    if (existing.has_value()) {
+        auto match = *existing;
+        // Only synchronously compare in-memory providers (LocalVault & Bitwarden); avoid spawning `op` on submit.
+        if (match.provider == ProviderKind::OnePassword) {
+            callback({ SaveMatchInfo::Kind::UpdateExisting, match });
             return;
         }
+        std::string pw_copy(password);
+        reveal_secret(match, [match, pw_copy, callback](std::optional<CredentialSecret> secret, std::string const&) mutable {
+            if (secret && secret->password == pw_copy) {
+                cleanse_string(pw_copy);
+                callback({ SaveMatchInfo::Kind::AlreadyIdentical, match });
+                return;
+            }
+            cleanse_string(pw_copy);
+            callback({ SaveMatchInfo::Kind::UpdateExisting, match });
+        });
+        return;
     }
 
     callback({ SaveMatchInfo::Kind::NewLogin, std::nullopt });

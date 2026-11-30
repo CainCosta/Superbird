@@ -28,6 +28,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QIcon>
+#include <QTimer>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -45,6 +46,7 @@ constexpr StringView OPT_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"sv;
 constexpr StringView OPT_INLINE_DROPDOWN = "inline_dropdown"sv;
 constexpr StringView OPT_SAVE_PROMPTS = "save_prompts"sv;
 constexpr StringView OPT_PRIVATE_AUTOFILL = "private_window_autofill"sv;
+constexpr StringView OPT_SAVE_TARGET = "save_target"sv;
 
 constexpr Array<ModuleChoice, 4> AUTO_LOCK_CHOICES { {
     { .value = "5m"sv, .label = "5 minutes"sv },
@@ -53,13 +55,24 @@ constexpr Array<ModuleChoice, 4> AUTO_LOCK_CHOICES { {
     { .value = "never"sv, .label = "On quit"sv },
 } };
 
-constexpr Array<ModuleOption, 7> OPTIONS { {
+constexpr Array<ModuleChoice, 4> SAVE_TARGET_CHOICES { {
+    { .value = "auto"sv, .label = "The one in use"sv },
+    { .value = "local_vault"sv, .label = "Local Vault"sv },
+    { .value = "bitwarden"sv, .label = "Bitwarden"sv },
+    { .value = "onepassword"sv, .label = "1Password"sv },
+} };
+
+// How long a save waits for the user to unlock the vault it goes to.
+constexpr int UNLOCK_WAIT_MS = 3 * 60 * 1000;
+
+constexpr Array<ModuleOption, 8> OPTIONS { {
     { .id = OPT_PROVIDER_BITWARDEN, .label = "Bitwarden / Vaultwarden"sv, .description = "Native zero-knowledge client for Bitwarden Cloud (US/EU) and self-hosted Vaultwarden."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_LOCAL_VAULT, .label = "Built-in Local Vault"sv, .description = "Encrypted local vault in Passwords.db with Argon2id + AES-256-GCM and CSV import/export."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_ONEPASSWORD, .label = "1Password (CLI v2)"sv, .description = "Connect to the running 1Password desktop app through its official command-line tool (op)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_AUTO_LOCK_TIMEOUT, .label = "Auto-lock vaults after"sv, .description = "Lock unlocked vaults and cleanse keys from memory after inactivity."sv, .kind = ModuleOption::Kind::Choice, .default_value = "15m"sv, .choices = AUTO_LOCK_CHOICES.span() },
     { .id = OPT_INLINE_DROPDOWN, .label = "Show inline autofill dropdown"sv, .description = "Anchor a matching logins menu below focused username, password, and OTP fields."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
-    { .id = OPT_SAVE_PROMPTS, .label = "Offer to save and update logins"sv, .description = "Show a bar to save new logins or update changed passwords after form submission (never in private windows)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
+    { .id = OPT_SAVE_PROMPTS, .label = "Offer to save and update logins"sv, .description = "After you sign in, show a bar to save a new login or update a changed password (never in private windows)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
+    { .id = OPT_SAVE_TARGET, .label = "Save new logins to"sv, .description = "\"The one in use\" picks the password manager you're signed in to, preferring one that already has a login for the site. A locked one asks you to unlock it when you save."sv, .kind = ModuleOption::Kind::Choice, .default_value = "auto"sv, .choices = SAVE_TARGET_CHOICES.span() },
     { .id = OPT_PRIVATE_AUTOFILL, .label = "Allow autofill in private windows"sv, .description = "Off by default. Private windows never offer to save passwords."sv, .kind = ModuleOption::Kind::Switch, .default_value = "false"sv },
 } };
 
@@ -127,6 +140,12 @@ int64_t now_epoch_seconds()
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+QString provider_display_name(Passwords::ProviderKind kind)
+{
+    auto name = Passwords::provider_kind_name(kind);
+    return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
 
 class ActiveWindowPasswordsHandler final : public PasswordsCommandHandler {
@@ -357,6 +376,8 @@ void PasswordsModule::detach(Ladybird::Tab& tab)
     QObject::disconnect(st.loaded_connection);
     if (st.save_bar)
         st.save_bar->dismiss();
+    if (st.unlock_wait)
+        st.unlock_wait->finish(false);
     if (tab.is_loaded()) {
         if (st.navigation_listener_id.has_value())
             tab.view().remove_navigation_listener(*st.navigation_listener_id);
@@ -562,83 +583,299 @@ void PasswordsModule::handle_submitted_credentials(
     if (svc.is_never_save_host(parsed_url->host))
         return;
 
-    std::vector<Passwords::ProviderKind> writable_providers;
-    for (auto* p : svc.unlocked_providers()) {
-        if (p->capabilities().can_create)
-            writable_providers.push_back(p->kind());
-    }
-    if (writable_providers.empty())
+    auto* st = state_for(&tab);
+    if (!st)
         return;
 
     auto user_utf8 = username_u16.to_utf8();
     auto pass_utf8 = password_u16.to_utf8();
-    std::string username(user_utf8.bytes_as_string_view().characters_without_null_termination(), user_utf8.bytes_as_string_view().length());
-    std::string password(pass_utf8.bytes_as_string_view().characters_without_null_termination(), pass_utf8.bytes_as_string_view().length());
-    if (password.empty())
-        return;
+    PendingLogin login;
+    login.host = parsed_url->host;
+    login.origin_url = origin_url;
+    login.username.assign(user_utf8.bytes_as_string_view().characters_without_null_termination(), user_utf8.bytes_as_string_view().length());
+    login.password.assign(pass_utf8.bytes_as_string_view().characters_without_null_termination(), pass_utf8.bytes_as_string_view().length());
 
-    std::string host = parsed_url->host;
+    auto now = now_epoch_seconds();
+
+    // The username step of a two-step sign-in. Keep the name for the password step that follows.
+    if (login.password.empty()) {
+        st->sign_in_memory.remember_username(login.host, login.username, now);
+        return;
+    }
+    if (login.username.empty()) {
+        if (auto remembered = st->sign_in_memory.username_for(login.host, now); remembered.has_value())
+            login.username = *remembered;
+    }
+
+    if (st->sign_in_memory.is_repeat(login.host, login.username, login.password, now)) {
+        Passwords::cleanse_string(login.password);
+        return;
+    }
+
+    offer_to_save(tab, std::move(login));
+}
+
+std::vector<Passwords::SaveTarget> PasswordsModule::save_targets_for(std::string const& origin_url) const
+{
+    auto& svc = Passwords::PasswordManagerService::the();
+    std::vector<Passwords::SaveProviderSnapshot> snapshots;
+    for (auto* p : svc.enabled_providers()) {
+        Passwords::SaveProviderSnapshot snapshot;
+        snapshot.kind = p->kind();
+        snapshot.state = p->status();
+        snapshot.can_create = p->capabilities().can_create;
+        snapshot.has_site_login = snapshot.state == Passwords::ProviderState::Unlocked && !p->match_for_url(origin_url).empty();
+        snapshots.push_back(snapshot);
+    }
+    auto option = WindowHost::module_option(MODULE_ID, OPT_SAVE_TARGET);
+    auto option_view = option.bytes_as_string_view();
+    auto preference = Passwords::parse_save_target_preference(
+        std::string_view { option_view.characters_without_null_termination(), option_view.length() });
+    return Passwords::save_targets(preference, snapshots);
+}
+
+Passwords::SaveCredentialBar* PasswordsModule::save_bar_for(Ladybird::Tab& tab)
+{
+    auto* st = state_for(&tab);
+    if (!st)
+        return nullptr;
+    if (!st->save_bar)
+        st->save_bar = make<Passwords::SaveCredentialBar>();
+    return st->save_bar.ptr();
+}
+
+void PasswordsModule::offer_to_save(Ladybird::Tab& tab, PendingLogin login)
+{
+    auto targets = save_targets_for(login.origin_url);
+    if (targets.empty()) {
+        Passwords::cleanse_string(login.password);
+        return;
+    }
+
+    auto show_save_bar = [this, targets](Ladybird::Tab& tab, PendingLogin const& login) {
+        auto* bar = save_bar_for(tab);
+        if (!bar)
+            return;
+        bar->show_save_prompt(
+            tab,
+            login.host,
+            login.username,
+            targets,
+            [this, tab_ptr = QPointer(&tab), login](Passwords::ProviderKind chosen) {
+                if (tab_ptr)
+                    save_login(*tab_ptr, login, chosen);
+            },
+            [host = login.host]() {
+                Passwords::PasswordManagerService::the().add_never_save_host(host);
+            },
+            [] {});
+    };
+
+    // Only open vaults can say whether they already have this login. With every vault locked this is a new login,
+    // and once the user unlocks one to save it, save_login() checks again.
+    auto& svc = Passwords::PasswordManagerService::the();
+    auto origin_url = login.origin_url;
+    auto username = login.username;
+    auto password = login.password;
+    Passwords::cleanse_string(login.password);
     svc.classify_submitted_credential(
         origin_url,
         username,
         password,
-        [this, tab_ptr = QPointer(&tab), origin_url, host, username, password, writable_providers](Passwords::PasswordManagerService::SaveMatchInfo match_info) mutable {
+        [this, tab_ptr = QPointer(&tab), login = PendingLogin { login.host, origin_url, username, password }, show_save_bar](Passwords::PasswordManagerService::SaveMatchInfo match_info) mutable {
             if (!tab_ptr || !is_enabled()) {
-                Passwords::cleanse_string(password);
+                Passwords::cleanse_string(login.password);
                 return;
             }
-            if (match_info.kind == Passwords::PasswordManagerService::SaveMatchInfo::Kind::AlreadyIdentical) {
-                Passwords::cleanse_string(password);
+            using Kind = Passwords::PasswordManagerService::SaveMatchInfo::Kind;
+            if (match_info.kind == Kind::AlreadyIdentical) {
+                Passwords::cleanse_string(login.password);
                 return;
             }
-            auto* st = state_for(tab_ptr.data());
-            if (!st) {
-                Passwords::cleanse_string(password);
-                return;
-            }
-            if (!st->save_bar)
-                st->save_bar = make<Passwords::SaveCredentialBar>();
-
-            auto make_new_login = [host, origin_url, username, password]() -> Passwords::NewLogin {
-                Passwords::NewLogin nl;
-                nl.name = host;
-                nl.username = username;
-                nl.password = password;
-                nl.uris.push_back({ origin_url, Passwords::UriMatchType::BaseDomain });
-                return nl;
-            };
-
-            if (match_info.kind == Passwords::PasswordManagerService::SaveMatchInfo::Kind::UpdateExisting && match_info.existing.has_value()) {
+            if (match_info.kind == Kind::UpdateExisting && match_info.existing.has_value()) {
+                auto* bar = save_bar_for(*tab_ptr);
+                if (!bar) {
+                    Passwords::cleanse_string(login.password);
+                    return;
+                }
                 auto existing = *match_info.existing;
-                st->save_bar->show_update_prompt(
+                bar->show_update_prompt(
                     *tab_ptr,
-                    host,
+                    login.host,
                     existing,
-                    [existing, password]() {
-                        Passwords::UpdatedLogin upd;
-                        upd.password = password;
-                        Passwords::PasswordManagerService::the().update_login(existing, upd, {});
+                    [this, tab_ptr, login, existing]() {
+                        if (tab_ptr)
+                            update_login(*tab_ptr, login, existing);
                     },
-                    [primary = writable_providers[0], make_new_login]() {
-                        Passwords::PasswordManagerService::the().create_login(primary, make_new_login(), {});
+                    [this, tab_ptr, login, existing]() {
+                        if (tab_ptr)
+                            create_login(*tab_ptr, login, existing.provider);
                     },
                     [] {});
             } else {
-                st->save_bar->show_save_prompt(
-                    *tab_ptr,
-                    host,
-                    username,
-                    writable_providers,
-                    [make_new_login](Passwords::ProviderKind chosen) {
-                        Passwords::PasswordManagerService::the().create_login(chosen, make_new_login(), {});
-                    },
-                    [host]() {
-                        Passwords::PasswordManagerService::the().add_never_save_host(host);
-                    },
-                    [] {});
+                show_save_bar(*tab_ptr, login);
             }
-            Passwords::cleanse_string(password);
+            Passwords::cleanse_string(login.password);
         });
+    Passwords::cleanse_string(password);
+}
+
+void PasswordsModule::save_login(Ladybird::Tab& tab, PendingLogin login, Passwords::ProviderKind kind)
+{
+    auto& svc = Passwords::PasswordManagerService::the();
+    auto* provider = svc.provider(kind);
+    if (!provider)
+        return;
+
+    if (provider->status() == Passwords::ProviderState::Unlocked) {
+        create_login(tab, login, kind);
+        return;
+    }
+
+    wait_for_unlock(tab, kind, [this, tab_ptr = QPointer(&tab), login, kind](bool unlocked) mutable {
+        if (!tab_ptr || !unlocked) {
+            Passwords::cleanse_string(login.password);
+            return;
+        }
+        // Now that the vault is open, it may turn out to have this login already, or this username with an older
+        // password. The user asked to save, so bring that login up to date instead of adding a second one.
+        auto origin_url = login.origin_url;
+        auto username = login.username;
+        auto password = login.password;
+        Passwords::PasswordManagerService::the().classify_submitted_credential(
+            origin_url,
+            username,
+            password,
+            [this, tab_ptr, login, kind](Passwords::PasswordManagerService::SaveMatchInfo match_info) mutable {
+                using Kind = Passwords::PasswordManagerService::SaveMatchInfo::Kind;
+                if (!tab_ptr) {
+                    Passwords::cleanse_string(login.password);
+                    return;
+                }
+                if (match_info.existing.has_value() && match_info.existing->provider == kind) {
+                    if (match_info.kind == Kind::AlreadyIdentical) {
+                        if (auto* bar = save_bar_for(*tab_ptr))
+                            bar->show_saved_notice(*tab_ptr, QString("%1 already has this login.").arg(provider_display_name(kind)));
+                    } else {
+                        update_login(*tab_ptr, login, *match_info.existing);
+                    }
+                } else {
+                    create_login(*tab_ptr, login, kind);
+                }
+                Passwords::cleanse_string(login.password);
+            });
+        Passwords::cleanse_string(password);
+        Passwords::cleanse_string(login.password);
+    });
+}
+
+void PasswordsModule::create_login(Ladybird::Tab& tab, PendingLogin const& login, Passwords::ProviderKind kind)
+{
+    Passwords::NewLogin new_login;
+    new_login.name = login.host;
+    new_login.username = login.username;
+    new_login.password = login.password;
+    new_login.uris.push_back({ login.origin_url, Passwords::UriMatchType::BaseDomain });
+
+    Passwords::PasswordManagerService::the().create_login(
+        kind,
+        new_login,
+        [this, tab_ptr = QPointer(&tab), login, kind](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
+            if (tab_ptr) {
+                if (auto* bar = save_bar_for(*tab_ptr)) {
+                    if (saved.has_value()) {
+                        bar->show_saved_notice(*tab_ptr, QString("Saved the login for %1 to %2.").arg(QString::fromStdString(login.host), provider_display_name(kind)));
+                    } else {
+                        bar->show_error(
+                            *tab_ptr,
+                            QString("Couldn't save the login to %1. %2").arg(provider_display_name(kind), QString::fromStdString(error)),
+                            [this, tab_ptr, login, kind] {
+                                if (tab_ptr)
+                                    save_login(*tab_ptr, login, kind);
+                            });
+                    }
+                }
+            }
+            Passwords::cleanse_string(login.password);
+        });
+    Passwords::cleanse_string(new_login.password);
+}
+
+void PasswordsModule::update_login(Ladybird::Tab& tab, PendingLogin const& login, Passwords::CredentialSummary const& existing)
+{
+    Passwords::UpdatedLogin update;
+    update.password = login.password;
+    // A login saved without a username (a password-only form) picks up the one the user just signed in with.
+    if (existing.username.empty() && !login.username.empty())
+        update.username = login.username;
+
+    Passwords::PasswordManagerService::the().update_login(
+        existing,
+        update,
+        [this, tab_ptr = QPointer(&tab), login, existing](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
+            if (tab_ptr) {
+                if (auto* bar = save_bar_for(*tab_ptr)) {
+                    if (saved.has_value()) {
+                        bar->show_saved_notice(*tab_ptr, QString("Updated the password for %1 in %2.").arg(QString::fromStdString(login.host), provider_display_name(existing.provider)));
+                    } else {
+                        bar->show_error(
+                            *tab_ptr,
+                            QString("Couldn't update the password in %1. %2").arg(provider_display_name(existing.provider), QString::fromStdString(error)),
+                            [this, tab_ptr, login, existing] {
+                                if (tab_ptr)
+                                    update_login(*tab_ptr, login, existing);
+                            });
+                    }
+                }
+            }
+            Passwords::cleanse_string(login.password);
+        });
+    if (update.password)
+        Passwords::cleanse_string(*update.password);
+}
+
+void PasswordsModule::wait_for_unlock(Ladybird::Tab& tab, Passwords::ProviderKind kind, std::function<void(bool)> on_done)
+{
+    auto* st = state_for(&tab);
+    if (!st) {
+        on_done(false);
+        return;
+    }
+
+    // One wait per tab: a newer save replaces an older one that is still waiting.
+    if (st->unlock_wait)
+        st->unlock_wait->finish(false);
+
+    auto wait = std::make_shared<UnlockWait>();
+    wait->on_done = std::move(on_done);
+    st->unlock_wait = wait;
+
+    auto& svc = Passwords::PasswordManagerService::the();
+    wait->connection = QObject::connect(&svc, &Passwords::PasswordManagerService::stateChanged, &tab, [this, wait, kind] {
+        auto* provider = Passwords::PasswordManagerService::the().provider(kind);
+        if (!provider || provider->status() != Passwords::ProviderState::Unlocked)
+            return;
+        if (m_popover)
+            m_popover->hide();
+        wait->finish(true);
+    });
+    QTimer::singleShot(UNLOCK_WAIT_MS, &tab, [wait] { wait->finish(false); });
+
+    // The popover lists the locked vaults with their unlock fields (and Touch ID, where it's set up). A vault that's
+    // already unlocking or syncing needs nothing from the user.
+    auto* provider = svc.provider(kind);
+    if (provider && (provider->status() == Passwords::ProviderState::Locked || provider->status() == Passwords::ProviderState::Error))
+        open_popover(tab);
+}
+
+void PasswordsModule::UnlockWait::finish(bool unlocked)
+{
+    if (done)
+        return;
+    done = true;
+    QObject::disconnect(connection);
+    if (auto callback = std::move(on_done))
+        callback(unlocked);
 }
 
 void PasswordsModule::fill_credential(Ladybird::Tab& tab, Passwords::CredentialSummary const& summary)

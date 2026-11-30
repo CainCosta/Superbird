@@ -364,27 +364,115 @@ bool fill_focused_field(
     return true;
 }
 
+namespace {
+
+bool is_password_kind(HTML::HTMLInputElement const& input)
+{
+    auto kind = classify_input(input);
+    return kind == AutofillFieldKind::Password || kind == AutofillFieldKind::NewPassword;
+}
+
+// Picks the password a sign-in, sign-up or change-password form is about to send. A form with a field marked
+// autocomplete="new-password" sends that one. Otherwise, with two filled password fields that differ, the second
+// is the new password ("current" then "new"); with three, the middle one is ("current", "new", "confirm"). Two
+// equal fields are "password" then "confirm", so the first one is the password.
+GC::Ptr<HTML::HTMLInputElement> pick_submitted_password(GC::RootVector<GC::Ref<HTML::HTMLInputElement>> const& inputs)
+{
+    Vector<HTML::HTMLInputElement*> filled;
+    for (auto const& input : inputs) {
+        if (is_password_kind(*input) && !input->value().is_empty())
+            filled.append(input.ptr());
+    }
+    if (filled.is_empty())
+        return nullptr;
+
+    for (auto* input : filled) {
+        if (classify_input(*input) == AutofillFieldKind::NewPassword)
+            return input;
+    }
+    if (filled.size() == 2 && filled[0]->value() != filled[1]->value())
+        return filled[1];
+    if (filled.size() >= 3)
+        return filled[1];
+    return filled[0];
+}
+
+Optional<SubmittedCredentials> credentials_in_scope(DOM::Document& document, GC::RootVector<GC::Ref<HTML::HTMLInputElement>> const& inputs)
+{
+    if (auto password_input = pick_submitted_password(inputs)) {
+        // The username is the one that goes with this password field, not with an empty one earlier in the page.
+        auto pair = find_login_pair(inputs, password_input.ptr());
+        Utf16String username;
+        if (pair.username)
+            username = pair.username->value();
+        return SubmittedCredentials {
+            .origin = document.origin(),
+            .username = move(username),
+            .password = password_input->value(),
+        };
+    }
+
+    // The first step of a two-step sign-in (an email or username page, then a password page) has no password
+    // field. Report the username alone so the browser can pair it with the password the next step sends. Only an
+    // input that reads as a username counts, so a search box or a comment field never does.
+    auto pair = find_login_pair(inputs, nullptr);
+    bool has_password_field = false;
+    for (auto const& input : inputs) {
+        if (is_password_kind(*input))
+            has_password_field = true;
+    }
+    if (!has_password_field && pair.username && classify_input(*pair.username) == AutofillFieldKind::Username) {
+        auto username = pair.username->value();
+        if (!username.is_empty()) {
+            return SubmittedCredentials {
+                .origin = document.origin(),
+                .username = move(username),
+                .password = {},
+            };
+        }
+    }
+    return {};
+}
+
+}
+
 Optional<SubmittedCredentials> extract_submitted_credentials(HTML::HTMLFormElement& form)
 {
     auto& document = form.document();
     auto inputs = collect_scope_inputs(document, &form);
-    auto pair = find_login_pair(inputs, nullptr);
-    if (!pair.password)
+    return credentials_in_scope(document, inputs);
+}
+
+Optional<SubmittedCredentials> extract_pending_credentials(DOM::Document& document)
+{
+    if (!document.is_fully_active())
         return {};
 
-    auto password = pair.password->value();
-    if (password.is_empty())
+    // A page that signs in with script (no form submission) leaves the filled password field behind when it moves
+    // on. Only a password the user (or autofill) put there counts: a value that differs from the field's markup.
+    auto inputs = collect_scope_inputs(document, nullptr);
+    bool has_entered_password = false;
+    for (auto const& input : inputs) {
+        if (!is_password_kind(*input))
+            continue;
+        auto value = input->value();
+        auto default_value = input->attribute(HTML::AttributeNames::value).value_or({});
+        if (!value.is_empty() && value != default_value)
+            has_entered_password = true;
+    }
+    if (!has_entered_password)
         return {};
 
-    Utf16String username;
-    if (pair.username)
-        username = pair.username->value();
+    auto credentials = credentials_in_scope(document, inputs);
+    if (!credentials.has_value() || credentials->password.is_empty())
+        return {};
+    return credentials;
+}
 
-    return SubmittedCredentials {
-        .origin = document.origin(),
-        .username = move(username),
-        .password = move(password),
-    };
+void report_pending_credentials(DOM::Document& document)
+{
+    if (auto credentials = extract_pending_credentials(document); credentials.has_value())
+        document.page().client().page_did_submit_credentials(credentials->origin, credentials->username, credentials->password);
 }
 
 }
