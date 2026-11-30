@@ -8,14 +8,17 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceGlyphs.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceSwitcher.h>
+#include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceSwitcherAccessible.h>
 #include <UI/Qt/Theme.h>
 
+#include <QAccessible>
 #include <QContextMenuEvent>
 #include <QHelpEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QToolTip>
 
 namespace Superbird {
@@ -92,6 +95,12 @@ WorkspaceSwitcher::WorkspaceSwitcher(QWidget* parent)
 {
     setObjectName("SuperbirdWorkspaceSwitcher");
     setAccessibleName("Workspaces");
+
+    static bool accessibility_factory_installed = false;
+    if (!accessibility_factory_installed) {
+        QAccessible::installFactory(workspace_switcher_accessibility_factory);
+        accessibility_factory_installed = true;
+    }
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
@@ -103,6 +112,41 @@ void WorkspaceSwitcher::set_workspaces(std::vector<Workspaces::Workspace> worksp
     m_hovered_slot = -1;
     updateGeometry();
     update();
+    notify_accessibility_of_slots();
+}
+
+// The slots may be others now, or have other names, and a workspace may have become or stopped being the current one.
+void WorkspaceSwitcher::notify_accessibility_of_slots()
+{
+    m_accessible_slots_compact = is_compact();
+    if (!QAccessible::isActive())
+        return;
+    QAccessibleEvent reorder(this, QAccessible::ObjectReorder);
+    QAccessible::updateAccessibility(&reorder);
+
+    auto* interface = QAccessible::queryAccessibleInterface(this);
+    if (!interface)
+        return;
+    QAccessible::State changed;
+    changed.checked = true;
+    changed.selected = true;
+    for (int slot = 0; slot < interface->childCount(); ++slot) {
+        auto* child = interface->child(slot);
+        if (!child)
+            continue;
+        QAccessibleEvent name_changed(child, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&name_changed);
+        QAccessibleStateChangeEvent state_changed(child, changed);
+        QAccessible::updateAccessibility(&state_changed);
+    }
+}
+
+void WorkspaceSwitcher::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    // Narrower than its badges, the switcher shows the one button for them all instead.
+    if (is_compact() != m_accessible_slots_compact)
+        notify_accessibility_of_slots();
 }
 
 QSize WorkspaceSwitcher::sizeHint() const
@@ -128,9 +172,15 @@ QRect WorkspaceSwitcher::slot_rect(int slot) const
     return { HORIZONTAL_PADDING + (slot * (SLOT_SIZE + SLOT_GAP)), VERTICAL_PADDING, SLOT_SIZE, SLOT_SIZE };
 }
 
+int WorkspaceSwitcher::slot_count() const
+{
+    return is_compact() ? 1 : static_cast<int>(m_workspaces.size()) + 1;
+}
+
+// -1 for none, workspaces().size() for the "+" button.
 int WorkspaceSwitcher::slot_at(QPoint point) const
 {
-    auto slot_count = is_compact() ? 1 : static_cast<int>(m_workspaces.size()) + 1;
+    auto slot_count = this->slot_count();
     for (int slot = 0; slot < slot_count; ++slot) {
         if (slot_rect(slot).contains(point))
             return slot;
@@ -206,8 +256,12 @@ void WorkspaceSwitcher::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton)
         return;
-    auto slot = slot_at(event->position().toPoint());
-    if (slot < 0)
+    press_slot(slot_at(event->position().toPoint()));
+}
+
+void WorkspaceSwitcher::press_slot(int slot)
+{
+    if (slot < 0 || slot >= slot_count())
         return;
     if (is_compact()) {
         QMenu menu(this);
@@ -225,9 +279,24 @@ void WorkspaceSwitcher::mousePressEvent(QMouseEvent* event)
         on_activate(m_workspaces[static_cast<size_t>(slot)].id);
 }
 
+QString WorkspaceSwitcher::slot_name(int slot) const
+{
+    if (is_compact())
+        return slot == 0 ? QStringLiteral("Workspaces") : QString {};
+    if (slot >= 0 && slot < static_cast<int>(m_workspaces.size()))
+        return QString::fromUtf8(m_workspaces[static_cast<size_t>(slot)].name.c_str());
+    if (slot == static_cast<int>(m_workspaces.size()))
+        return QStringLiteral("New Workspace");
+    return {};
+}
+
 void WorkspaceSwitcher::contextMenuEvent(QContextMenuEvent* event)
 {
-    auto slot = slot_at(event->pos());
+    show_menu_for_slot(slot_at(event->pos()), event->globalPos());
+}
+
+void WorkspaceSwitcher::show_menu_for_slot(int slot, QPoint const& global_position)
+{
     QMenu menu(this);
     if (is_compact() || slot < 0 || slot >= static_cast<int>(m_workspaces.size())) {
         if (on_build_overview_menu)
@@ -236,21 +305,14 @@ void WorkspaceSwitcher::contextMenuEvent(QContextMenuEvent* event)
         on_build_menu(menu, m_workspaces[static_cast<size_t>(slot)].id);
     }
     if (!menu.isEmpty())
-        menu.exec(event->globalPos());
+        menu.exec(global_position);
 }
 
 bool WorkspaceSwitcher::event(QEvent* event)
 {
     if (event->type() == QEvent::ToolTip) {
         auto* help = static_cast<QHelpEvent*>(event);
-        auto slot = slot_at(help->pos());
-        QString text;
-        if (is_compact() && slot == 0)
-            text = "Workspaces";
-        else if (slot >= 0 && slot < static_cast<int>(m_workspaces.size()))
-            text = QString::fromUtf8(m_workspaces[static_cast<size_t>(slot)].name.c_str());
-        else if (slot == static_cast<int>(m_workspaces.size()))
-            text = "New Workspace";
+        auto text = slot_name(slot_at(help->pos()));
         if (text.isEmpty())
             QToolTip::hideText();
         else
