@@ -9,12 +9,14 @@
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordsActions.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
 
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QEvent>
 
 #include <openssl/sha.h>
 
@@ -50,7 +52,12 @@ PasswordManagerService::PasswordManagerService(QObject* parent)
     m_bitwarden = new BitwardenProvider(store, this);
     m_one_password = new OnePasswordProvider(this);
 
-    auto notify = [this] { emit stateChanged(); };
+    auto notify = [this] {
+        // Start the idle clock as soon as something unlocks, not at its first use.
+        if (!m_auto_lock_timer->isActive())
+            touch_activity();
+        emit stateChanged();
+    };
     m_local_vault->on_changed = notify;
     m_bitwarden->on_changed = notify;
     m_one_password->on_changed = notify;
@@ -75,6 +82,9 @@ PasswordManagerService::PasswordManagerService(QObject* parent)
     });
 
     if (auto* app = QCoreApplication::instance()) {
+        // Auto-lock counts idle time in the browser as a whole, like Bitwarden's own timeout,
+        // rather than time since the vault was last used.
+        app->installEventFilter(this);
         connect(app, &QCoreApplication::aboutToQuit, this, [this] {
             lock_all();
         });
@@ -215,6 +225,32 @@ void PasswordManagerService::sync_all()
     }
 }
 
+void PasswordManagerService::begin_duo_wait(BitwardenEndpoints endpoints, std::function<void(std::string token)> on_token)
+{
+    m_duo_endpoints = std::move(endpoints);
+    m_duo_on_token = std::move(on_token);
+}
+
+void PasswordManagerService::cancel_duo_wait()
+{
+    m_duo_endpoints.reset();
+    m_duo_on_token = nullptr;
+}
+
+bool PasswordManagerService::offer_navigation(std::string_view url)
+{
+    if (!m_duo_endpoints || !m_duo_on_token)
+        return false;
+    auto token = BitwardenProtocol::duo_token_from_redirect(url, *m_duo_endpoints);
+    if (!token)
+        return false;
+    // One redirect, one sign-in: drop the wait before the callback can start another.
+    auto on_token = std::move(m_duo_on_token);
+    cancel_duo_wait();
+    on_token(std::move(*token));
+    return true;
+}
+
 void PasswordManagerService::lock_all()
 {
     m_auto_lock_timer->stop();
@@ -233,6 +269,10 @@ void PasswordManagerService::refresh_settings()
         m_auto_lock_minutes = 15;
     else if (timeout == "60m"sv)
         m_auto_lock_minutes = 60;
+    else if (timeout == "4h"sv)
+        m_auto_lock_minutes = 4 * 60;
+    else if (timeout == "24h"sv)
+        m_auto_lock_minutes = 24 * 60;
     else
         m_auto_lock_minutes = 0; // On quit
 
@@ -254,6 +294,90 @@ void PasswordManagerService::touch_activity()
         return;
     }
     m_auto_lock_timer->start(m_auto_lock_minutes * 60 * 1000);
+    m_since_activity_restart.start();
+}
+
+bool PasswordManagerService::eventFilter(QObject* watched, QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::MouseButtonPress:
+    case QEvent::Wheel:
+    case QEvent::TouchBegin:
+        // Every widget sees the event on its way, so restart the clock at most every few seconds.
+        if (m_auto_lock_timer->isActive() && (!m_since_activity_restart.isValid() || m_since_activity_restart.elapsed() > 5000))
+            touch_activity();
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+namespace {
+
+constexpr std::string_view UI_NS = "passwords_ui";
+
+}
+
+std::string PasswordManagerService::biometric_offer_key(ProviderKind kind)
+{
+    // Per account or vault: declining for one doesn't silence the offer for the next.
+    if (kind == ProviderKind::Bitwarden)
+        return "touch_id_offer_declined:bitwarden:" + m_bitwarden->endpoints().identity_url + "|" + m_bitwarden->email();
+    // A Local Vault set up again gets a new wrapped key, and so a new answer.
+    auto wrapped = PasswordsStore::the().get_meta_string("local_vault", "wrapped_dek").value_or(std::string {});
+    auto digest = sha256_bytes(wrapped);
+    static constexpr char HEX[] = "0123456789abcdef";
+    std::string id;
+    for (size_t i = 0; i < 8; ++i) {
+        id.push_back(HEX[digest[i] >> 4]);
+        id.push_back(HEX[digest[i] & 0x0F]);
+    }
+    return "touch_id_offer_declined:local_vault:" + id;
+}
+
+bool PasswordManagerService::can_offer_biometric(ProviderKind kind)
+{
+    if (!Keyring::is_available())
+        return false;
+    bool enabled_already = false;
+    switch (kind) {
+    case ProviderKind::Bitwarden:
+        if (m_bitwarden->status() != ProviderState::Unlocked)
+            return false;
+        enabled_already = m_bitwarden->biometric_unlock_enabled();
+        break;
+    case ProviderKind::LocalVault:
+        if (m_local_vault->status() != ProviderState::Unlocked)
+            return false;
+        enabled_already = m_local_vault->biometric_unlock_enabled();
+        break;
+    case ProviderKind::OnePassword:
+        return false;
+    }
+    if (enabled_already)
+        return false;
+    return PasswordsStore::the().get_meta_string(UI_NS, biometric_offer_key(kind)) != "1";
+}
+
+bool PasswordManagerService::enable_biometric(ProviderKind kind)
+{
+    switch (kind) {
+    case ProviderKind::Bitwarden:
+        return m_bitwarden->enable_biometric_unlock(true);
+    case ProviderKind::LocalVault:
+        return m_local_vault->enable_biometric_unlock(true);
+    case ProviderKind::OnePassword:
+        return false;
+    }
+    return false;
+}
+
+void PasswordManagerService::decline_biometric_offer(ProviderKind kind)
+{
+    if (kind != ProviderKind::OnePassword)
+        PasswordsStore::the().set_meta_string(UI_NS, biometric_offer_key(kind), "1");
 }
 
 std::array<uint8_t, 32> PasswordManagerService::sha256_bytes(std::string_view data)

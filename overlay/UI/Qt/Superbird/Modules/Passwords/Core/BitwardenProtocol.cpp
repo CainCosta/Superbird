@@ -14,6 +14,8 @@
 #include <map>
 #include <variant>
 
+#include <openssl/sha.h>
+
 namespace Superbird::Passwords {
 
 namespace {
@@ -440,21 +442,169 @@ std::optional<std::string> build_encrypted_cipher_json(
     return json;
 }
 
+void append_json(std::string& out, BwJson const& node)
+{
+    if (node.is_null()) {
+        out += "null";
+    } else if (auto const* b = std::get_if<bool>(&node.val)) {
+        out += *b ? "true" : "false";
+    } else if (auto const* d = std::get_if<double>(&node.val)) {
+        if (std::isfinite(*d) && std::floor(*d) == *d && std::fabs(*d) < 9.0e15) {
+            out += std::to_string(static_cast<long long>(*d));
+        } else {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.17g", *d);
+            out += buf;
+        }
+    } else if (auto const* str = node.as_string()) {
+        out += "\"" + BitwardenProtocol::json_escape(*str) + "\"";
+    } else if (auto const* arr = node.as_array()) {
+        out += "[";
+        for (size_t i = 0; i < arr->size(); ++i) {
+            if (i > 0)
+                out += ",";
+            append_json(out, (*arr)[i]);
+        }
+        out += "]";
+    } else if (auto const* obj = node.as_object()) {
+        out += "{";
+        bool first = true;
+        for (auto const& [k, v] : *obj) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += "\"" + BitwardenProtocol::json_escape(k) + "\":";
+            append_json(out, v);
+        }
+        out += "}";
+    }
+}
+
+std::string serialize_json(BwJson const& node)
+{
+    std::string out;
+    append_json(out, node);
+    return out;
+}
+
+std::string percent_decode(std::string_view in)
+{
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
+        return -1;
+    };
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '+') {
+            out.push_back(' ');
+        } else if (in[i] == '%' && i + 2 < in.size() && hex(in[i + 1]) >= 0 && hex(in[i + 2]) >= 0) {
+            out.push_back(static_cast<char>(hex(in[i + 1]) * 16 + hex(in[i + 2])));
+            i += 2;
+        } else {
+            out.push_back(in[i]);
+        }
+    }
+    return out;
+}
+
+// Splits "scheme://host[:port]/path?query#frag" into lowercase origin, path, and query.
+struct SplitUrl {
+    std::string origin;
+    std::string path;
+    std::string query;
+};
+
+std::optional<SplitUrl> split_url(std::string_view url)
+{
+    auto scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos)
+        return std::nullopt;
+    auto authority_start = scheme_end + 3;
+    auto path_start = url.find_first_of("/?#", authority_start);
+    SplitUrl out;
+    out.origin = std::string(url.substr(0, path_start == std::string_view::npos ? url.size() : path_start));
+    std::transform(out.origin.begin(), out.origin.end(), out.origin.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (path_start == std::string_view::npos)
+        return out;
+    auto rest = url.substr(path_start);
+    if (auto hash = rest.find('#'); hash != std::string_view::npos)
+        rest = rest.substr(0, hash);
+    auto q = rest.find('?');
+    out.path = std::string(rest.substr(0, q));
+    if (q != std::string_view::npos)
+        out.query = std::string(rest.substr(q + 1));
+    return out;
+}
+
+std::optional<std::string> query_param(std::string_view query, std::string_view name)
+{
+    size_t pos = 0;
+    while (pos <= query.size()) {
+        auto amp = query.find('&', pos);
+        auto part = query.substr(pos, amp == std::string_view::npos ? std::string_view::npos : amp - pos);
+        auto eq = part.find('=');
+        if (eq != std::string_view::npos && part.substr(0, eq) == name)
+            return percent_decode(part.substr(eq + 1));
+        if (amp == std::string_view::npos)
+            break;
+        pos = amp + 1;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::pair<std::string, std::string>> anonymous_api_headers(std::string_view device_identifier)
+{
+    return {
+        { "Content-Type", "application/json; charset=utf-8" },
+        { "Accept", "application/json" },
+        { "Bitwarden-Client-Name", std::string(BitwardenProtocol::CLIENT_NAME) },
+        { "Bitwarden-Client-Version", std::string(BitwardenProtocol::CLIENT_VERSION) },
+        { "Device-Type", BitwardenProtocol::device_type_code() },
+        // The server scopes emailed codes to the device that asks for them.
+        { "Device-Identifier", std::string(device_identifier) },
+    };
+}
+
 } // namespace
 
 BitwardenEndpoints BitwardenEndpoints::for_region(BitwardenRegion region, std::string_view custom_base_url)
 {
     switch (region) {
     case BitwardenRegion::US:
-        return { "https://identity.bitwarden.com", "https://api.bitwarden.com" };
+        return { "https://identity.bitwarden.com", "https://api.bitwarden.com", "https://vault.bitwarden.com" };
     case BitwardenRegion::EU:
-        return { "https://identity.bitwarden.eu", "https://api.bitwarden.eu" };
+        return { "https://identity.bitwarden.eu", "https://api.bitwarden.eu", "https://vault.bitwarden.eu" };
     case BitwardenRegion::Custom: {
         auto base = trim_trailing_slash(custom_base_url);
-        return { base + "/identity", base + "/api" };
+        return { base + "/identity", base + "/api", base };
     }
     }
-    return { "https://identity.bitwarden.com", "https://api.bitwarden.com" };
+    return { "https://identity.bitwarden.com", "https://api.bitwarden.com", "https://vault.bitwarden.com" };
+}
+
+bool BitwardenTwoFactorChallenge::has_provider(BitwardenTwoFactorProvider p) const
+{
+    return std::find(available_providers.begin(), available_providers.end(), static_cast<int>(p)) != available_providers.end();
+}
+
+std::optional<BitwardenTwoFactorProvider> BitwardenTwoFactorChallenge::preferred_provider(bool webauthn_supported) const
+{
+    // Bitwarden's clients rank the methods this way: an organization's Duo, then a security key,
+    // YubiKey OTP, Duo, an authenticator app, and email last.
+    using P = BitwardenTwoFactorProvider;
+    for (auto p : { P::OrganizationDuo, P::WebAuthn, P::YubiKey, P::Duo, P::Authenticator, P::Email }) {
+        if (p == P::WebAuthn && !webauthn_supported)
+            continue;
+        if (has_provider(p))
+            return p;
+    }
+    return std::nullopt;
 }
 
 std::string BitwardenProtocol::device_type_code()
@@ -580,7 +730,8 @@ BitwardenHttpRequest BitwardenProtocol::build_password_token_request(
     std::string_view device_name,
     std::optional<int> two_factor_provider,
     std::optional<std::string_view> two_factor_token,
-    std::optional<std::string_view> new_device_otp)
+    std::optional<std::string_view> new_device_otp,
+    bool remember_two_factor)
 {
     auto norm = BitwardenCrypto::normalize_email(email);
     BitwardenHttpRequest req;
@@ -607,13 +758,186 @@ BitwardenHttpRequest BitwardenProtocol::build_password_token_request(
     if (two_factor_provider.has_value() && two_factor_token.has_value()) {
         body += "&twoFactorProvider=" + std::to_string(*two_factor_provider);
         body += "&twoFactorToken=" + url_encode(*two_factor_token);
-        body += "&twoFactorRemember=0";
+        // A remember token is itself the second factor, so it never asks for another one.
+        bool remember = remember_two_factor && *two_factor_provider != static_cast<int>(BitwardenTwoFactorProvider::Remember);
+        body += remember ? "&twoFactorRemember=1" : "&twoFactorRemember=0";
     }
     if (new_device_otp.has_value() && !new_device_otp->empty()) {
         body += "&newDeviceOtp=" + url_encode(*new_device_otp);
     }
     req.body = std::move(body);
     return req;
+}
+
+BitwardenHttpRequest BitwardenProtocol::build_send_email_login_request(
+    BitwardenEndpoints const& endpoints,
+    std::string_view email,
+    std::string_view master_password_hash,
+    std::string_view device_identifier,
+    std::string_view sso_email_2fa_session_token)
+{
+    BitwardenHttpRequest req;
+    req.method = "POST";
+    req.url = trim_trailing_slash(endpoints.api_url) + "/two-factor/send-email-login";
+    req.headers = anonymous_api_headers(device_identifier);
+    std::string body = "{";
+    body += "\"email\":\"" + json_escape(BitwardenCrypto::normalize_email(email)) + "\",";
+    body += "\"masterPasswordHash\":\"" + json_escape(master_password_hash) + "\",";
+    body += "\"deviceIdentifier\":\"" + json_escape(device_identifier) + "\"";
+    if (!sso_email_2fa_session_token.empty())
+        body += ",\"ssoEmail2FaSessionToken\":\"" + json_escape(sso_email_2fa_session_token) + "\"";
+    body += "}";
+    req.body = std::move(body);
+    return req;
+}
+
+BitwardenHttpRequest BitwardenProtocol::build_resend_new_device_otp_request(
+    BitwardenEndpoints const& endpoints,
+    std::string_view email,
+    std::string_view master_password_hash,
+    std::string_view device_identifier)
+{
+    BitwardenHttpRequest req;
+    req.method = "POST";
+    req.url = trim_trailing_slash(endpoints.api_url) + "/accounts/resend-new-device-otp";
+    req.headers = anonymous_api_headers(device_identifier);
+    req.body = "{\"email\":\"" + json_escape(BitwardenCrypto::normalize_email(email)) + "\",\"masterPasswordHash\":\"" + json_escape(master_password_hash) + "\"}";
+    return req;
+}
+
+std::optional<std::vector<uint8_t>> BitwardenProtocol::base64url_decode(std::string_view input)
+{
+    std::string b64(input);
+    for (auto& c : b64) {
+        if (c == '-')
+            c = '+';
+        else if (c == '_')
+            c = '/';
+    }
+    while (b64.size() % 4 != 0)
+        b64.push_back('=');
+    return base64_decode(b64);
+}
+
+std::optional<BitwardenWebAuthnRequest> BitwardenProtocol::parse_webauthn_options(std::string_view options_json)
+{
+    BwJsonParser parser(options_json);
+    auto root = parser.parse();
+    if (!root || !root->is_object())
+        return std::nullopt;
+    BitwardenWebAuthnRequest req;
+    req.challenge = root->get_string("challenge");
+    req.rp_id = root->get_string("rpId");
+    if (req.challenge.empty() || req.rp_id.empty() || !base64url_decode(req.challenge))
+        return std::nullopt;
+    if (auto uv = root->get_string("userVerification"); !uv.empty())
+        req.user_verification = uv;
+    if (auto const* ext = root->get_ci("extensions"); ext && ext->is_object())
+        req.app_id = ext->get_string("appid");
+    if (auto const* allow = root->get_ci("allowCredentials"); allow && allow->is_array()) {
+        for (auto const& cred : *allow->as_array()) {
+            if (!cred.is_object())
+                continue;
+            if (auto id = base64url_decode(cred.get_string("id")); id && !id->empty())
+                req.allow_credential_ids.push_back(std::move(*id));
+        }
+    }
+    // Bitwarden only asks for keys the account registered, so an empty list means there's nothing to use.
+    if (req.allow_credential_ids.empty())
+        return std::nullopt;
+    return req;
+}
+
+std::string BitwardenProtocol::webauthn_origin(BitwardenEndpoints const& endpoints)
+{
+    auto parts = split_url(trim_trailing_slash(endpoints.vault_url) + "/");
+    return parts ? parts->origin : std::string {};
+}
+
+std::string BitwardenProtocol::build_webauthn_client_data(std::string_view challenge_b64url, std::string_view origin)
+{
+    return "{\"type\":\"webauthn.get\",\"challenge\":\"" + json_escape(challenge_b64url)
+        + "\",\"origin\":\"" + json_escape(origin) + "\",\"crossOrigin\":false}";
+}
+
+std::vector<uint8_t> BitwardenProtocol::sha256(std::string_view data)
+{
+    std::vector<uint8_t> out(SHA256_DIGEST_LENGTH);
+    SHA256(reinterpret_cast<unsigned char const*>(data.data()), data.size(), out.data());
+    return out;
+}
+
+std::string BitwardenProtocol::build_webauthn_token(
+    std::span<uint8_t const> credential_id,
+    std::span<uint8_t const> authenticator_data,
+    std::string_view client_data_json,
+    std::span<uint8_t const> signature,
+    bool used_app_id)
+{
+    auto id = base64url_encode(credential_id);
+    std::span<uint8_t const> client_data { reinterpret_cast<uint8_t const*>(client_data_json.data()), client_data_json.size() };
+    std::string json = "{";
+    json += "\"id\":\"" + id + "\",";
+    json += "\"rawId\":\"" + id + "\",";
+    json += "\"type\":\"public-key\",";
+    json += used_app_id ? "\"extensions\":{\"appid\":true}," : "\"extensions\":{},";
+    json += "\"response\":{";
+    json += "\"authenticatorData\":\"" + base64url_encode(authenticator_data) + "\",";
+    json += "\"clientDataJson\":\"" + base64url_encode(client_data) + "\",";
+    json += "\"signature\":\"" + base64url_encode(signature) + "\"";
+    json += "}}";
+    return json;
+}
+
+std::optional<std::string> BitwardenProtocol::duo_token_from_redirect(std::string_view url, BitwardenEndpoints const& endpoints)
+{
+    auto parts = split_url(url);
+    auto vault = split_url(trim_trailing_slash(endpoints.vault_url) + "/");
+    if (!parts || !vault)
+        return std::nullopt;
+    // The connector page then hands off to bitwarden://duo-callback, which a page load may show first.
+    bool is_app_callback = parts->origin == "bitwarden://duo-callback" && (parts->path.empty() || parts->path == "/");
+    if (!is_app_callback) {
+        if (parts->origin != vault->origin)
+            return std::nullopt;
+        // A self-hosted vault can live under a path, e.g. https://example.com/bitwarden.
+        auto expected_path = trim_trailing_slash(vault->path) + "/duo-redirect-connector.html";
+        if (parts->path != expected_path)
+            return std::nullopt;
+    }
+    auto code = query_param(parts->query, "code");
+    auto state = query_param(parts->query, "state");
+    if (!code || !state || code->empty() || state->empty())
+        return std::nullopt;
+    return *code + "|" + *state;
+}
+
+bool BitwardenProtocol::is_valid_duo_auth_url(std::string_view url)
+{
+    // Same rule as Bitwarden's duo-redirect connector: https, no credentials or odd port, and a
+    // host of the form api-<letters/digits>.duosecurity.com or .duofederal.com.
+    auto parts = split_url(url);
+    if (!parts || !parts->origin.starts_with("https://"))
+        return false;
+    std::string_view host = std::string_view(parts->origin).substr(8);
+    if (host.find('@') != std::string_view::npos)
+        return false;
+    if (auto colon = host.find(':'); colon != std::string_view::npos) {
+        if (host.substr(colon + 1) != "443")
+            return false;
+        host = host.substr(0, colon);
+    }
+    if (!host.starts_with("api-"))
+        return false;
+    auto dot = host.find('.');
+    if (dot == std::string_view::npos || dot <= 4)
+        return false;
+    for (char c : host.substr(4, dot - 4)) {
+        if (!std::isalnum(static_cast<unsigned char>(c)))
+            return false;
+    }
+    auto domain = host.substr(dot + 1);
+    return domain == "duosecurity.com" || domain == "duofederal.com";
 }
 
 BitwardenHttpRequest BitwardenProtocol::build_api_key_token_request(
@@ -680,6 +1004,7 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
         res.expires_in = root->get_int("expires_in").value_or(3600);
         res.protected_symmetric_key = root->get_string("Key");
         res.private_key = root->get_string("PrivateKey");
+        res.two_factor_remember_token = root->get_string("TwoFactorToken");
         if (auto kdf = root->get_int("Kdf")) {
             res.kdf.type = (*kdf == 1) ? BitwardenKdfType::Argon2id : BitwardenKdfType::Pbkdf2Sha256;
             res.kdf.iterations = static_cast<uint32_t>(root->get_int("KdfIterations").value_or(600000));
@@ -705,15 +1030,34 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
     if (auto const* two_fa = root->get_ci("TwoFactorProviders2"); two_fa && two_fa->is_object()) {
         BitwardenTwoFactorChallenge challenge;
         challenge.message = err_desc.empty() ? "Two-step login required" : err_desc;
-        for (auto const& [provider_key, _] : *two_fa->as_object()) {
+        for (auto const& [provider_key, data] : *two_fa->as_object()) {
             if (provider_key.empty())
                 continue;
             char* end_ptr = nullptr;
             long val = std::strtol(provider_key.c_str(), &end_ptr, 10);
-            if (end_ptr == provider_key.c_str() + provider_key.size())
-                challenge.available_providers.push_back(static_cast<int>(val));
+            if (end_ptr != provider_key.c_str() + provider_key.size())
+                continue;
+            challenge.available_providers.push_back(static_cast<int>(val));
+            switch (static_cast<BitwardenTwoFactorProvider>(val)) {
+            case BitwardenTwoFactorProvider::Email:
+                challenge.email_hint = data.get_string("Email");
+                break;
+            case BitwardenTwoFactorProvider::Duo:
+            case BitwardenTwoFactorProvider::OrganizationDuo:
+                // An organization's Duo wins over the member's own, as it does in Bitwarden's apps.
+                if (challenge.duo_auth_url.empty() || val == static_cast<long>(BitwardenTwoFactorProvider::OrganizationDuo))
+                    challenge.duo_auth_url = data.get_string("AuthUrl");
+                break;
+            case BitwardenTwoFactorProvider::WebAuthn:
+                if (data.is_object())
+                    challenge.webauthn_options_json = serialize_json(data);
+                break;
+            default:
+                break;
+            }
         }
         std::sort(challenge.available_providers.begin(), challenge.available_providers.end());
+        challenge.sso_email_2fa_session_token = root->get_string("SsoEmail2faSessionToken");
         res.challenge = std::move(challenge);
         res.error = "Two-step login required";
         return res;
@@ -724,12 +1068,16 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
     if (err_desc_lower.find("new device verification") != std::string::npos || err == "device_error") {
         BitwardenTwoFactorChallenge challenge;
         challenge.is_new_device_verification = true;
-        challenge.message = err_desc.empty() ? "New device verification required. Check your email for the code." : err_desc;
-        res.challenge = std::move(challenge);
+        // The server has already emailed the code by the time it says this.
+        challenge.message = "Bitwarden doesn't know this device yet. Enter the verification code it just emailed you.";
         res.error = challenge.message;
+        res.challenge = std::move(challenge);
         return res;
     }
 
+    // `invalid_grant` on a refresh or API-key request means the credential itself is no good
+    // (expired, revoked, or the password changed), so retrying it will never work.
+    res.credentials_rejected = err == "invalid_grant" || err == "invalid_client";
     res.error = !err_desc.empty() ? err_desc : (!err.empty() ? err : ("Authentication failed (HTTP " + std::to_string(http_status) + ")"));
     return res;
 }

@@ -12,9 +12,12 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/OnePasswordProvider.h>
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include <array>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -55,6 +58,18 @@ public:
     void refresh_settings();
     void touch_activity();
 
+    // After a master password unlock, offer to turn on Touch ID / keyring unlock for next time.
+    bool can_offer_biometric(ProviderKind kind);
+    bool enable_biometric(ProviderKind kind);
+    void decline_biometric_offer(ProviderKind kind);
+
+    // Duo two-step login runs in a browser window. While a sign-in waits on it, every tab's
+    // navigations are offered here, and the Duo redirect back to Bitwarden finishes the sign-in.
+    void begin_duo_wait(BitwardenEndpoints endpoints, std::function<void(std::string token)> on_token);
+    void cancel_duo_wait();
+    // True when `url` was the awaited Duo redirect (the caller then closes that tab).
+    bool offer_navigation(std::string_view url);
+
     // Copies a sensitive value (password or TOTP) to the system clipboard and schedules
     // an automatic clear after `clear_after_ms` (default 30s) if the clipboard still holds it.
     void copy_secret_to_clipboard(std::string_view secret, int clear_after_ms = 30000);
@@ -93,7 +108,13 @@ private:
     BitwardenProvider* m_bitwarden { nullptr };
     OnePasswordProvider* m_one_password { nullptr };
 
+    virtual bool eventFilter(QObject* watched, QEvent* event) override;
+    std::string biometric_offer_key(ProviderKind kind);
+
     QTimer* m_auto_lock_timer { nullptr };
+    QElapsedTimer m_since_activity_restart;
+    std::optional<BitwardenEndpoints> m_duo_endpoints;
+    std::function<void(std::string)> m_duo_on_token;
     QTimer* m_clipboard_clear_timer { nullptr };
     std::optional<std::array<uint8_t, 32>> m_copied_secret_hash;
     int m_auto_lock_minutes { 15 };

@@ -7,6 +7,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordPopover.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
@@ -18,12 +19,14 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <chrono>
 
 namespace Superbird::Passwords {
@@ -392,6 +395,8 @@ void PasswordPopover::rebuild_logins_content()
     auto& svc = PasswordManagerService::the();
     auto providers = svc.enabled_providers();
 
+    add_account_notices();
+
     // 1. Unlocked credentials (matching site or search query)
     auto query = m_search_edit->text().trimmed().toStdString();
     std::vector<CredentialSummary> items;
@@ -560,7 +565,10 @@ void PasswordPopover::rebuild_logins_content()
             } else {
                 // Locked provider
                 if (p->capabilities().supports_biometric_unlock) {
-                    auto* bio_btn = new QPushButton(p->kind() == ProviderKind::OnePassword ? "Unlock via 1Password" : "Touch ID / Keyring", box);
+                    auto* bio_btn = new QPushButton(p->kind() == ProviderKind::OnePassword ? QStringLiteral("Unlock via 1Password")
+                                                  : Keyring::supports_biometrics()               ? QStringLiteral("Unlock with Touch ID")
+                                                                                                 : QStringLiteral("Unlock with Keyring"),
+                        box);
                     bio_btn->setObjectName("SuperbirdPwPrimaryBtn");
                     bio_btn->setCursor(Qt::PointingHandCursor);
                     auto kind = p->kind();
@@ -604,12 +612,15 @@ void PasswordPopover::rebuild_logins_content()
                         req.method = UnlockMethod::MasterPassword;
                         req.master_password = pw_edit->text().toStdString();
                         pw_edit->clear();
-                        prov->unlock(req, [this](bool ok, std::string err) {
+                        prov->unlock(req, [this, kind](bool ok, std::string err) {
                             if (!ok) {
                                 m_feedback_label->setText(QString::fromStdString(err));
                                 m_feedback_label->show();
                             } else {
                                 m_feedback_label->hide();
+                                if (PasswordManagerService::the().can_offer_biometric(kind)
+                                    && std::find(m_biometric_offers.begin(), m_biometric_offers.end(), kind) == m_biometric_offers.end())
+                                    m_biometric_offers.push_back(kind);
                             }
                             refresh();
                         });
@@ -630,6 +641,95 @@ void PasswordPopover::rebuild_logins_content()
     m_list_layout->addStretch(1);
     update_totp_countdowns();
     fit_to_contents();
+}
+
+void PasswordPopover::add_account_notices()
+{
+    auto& svc = PasswordManagerService::the();
+    auto biometric_name = Keyring::supports_biometrics() ? QStringLiteral("Touch ID") : QStringLiteral("your system keyring");
+
+    auto make_box = [this](QString const& text) {
+        auto* box = new QFrame(m_list_container);
+        box->setObjectName("SuperbirdPwRow");
+        auto* layout = new QVBoxLayout(box);
+        layout->setContentsMargins(8, 8, 8, 8);
+        layout->setSpacing(6);
+        auto* label = new QLabel(text, box);
+        label->setObjectName("SuperbirdPwSub");
+        label->setWordWrap(true);
+        layout->addWidget(label);
+        return box;
+    };
+
+    // Offer Touch ID right after a password unlock, once per vault unless declined.
+    std::erase_if(m_biometric_offers, [&](ProviderKind kind) { return !svc.can_offer_biometric(kind); });
+    for (auto kind : m_biometric_offers) {
+        auto* prov = svc.provider(kind);
+        if (!prov)
+            continue;
+        auto vault_name = kind == ProviderKind::Bitwarden ? QStringLiteral("Bitwarden") : QStringLiteral("your Local Vault");
+        auto* box = make_box(QString("Unlock %1 with %2 next time?").arg(vault_name, biometric_name));
+        auto* buttons = new QHBoxLayout;
+        auto* yes = new QPushButton("Turn On", box);
+        yes->setObjectName("SuperbirdPwPrimaryBtn");
+        yes->setCursor(Qt::PointingHandCursor);
+        auto* no = new QPushButton("Not Now", box);
+        no->setObjectName("SuperbirdPwSmallBtn");
+        no->setCursor(Qt::PointingHandCursor);
+        buttons->addStretch(1);
+        buttons->addWidget(no);
+        buttons->addWidget(yes);
+        qobject_cast<QVBoxLayout*>(box->layout())->addLayout(buttons);
+        connect(yes, &QPushButton::clicked, this, [this, kind, biometric_name] {
+            std::erase(m_biometric_offers, kind);
+            bool ok = PasswordManagerService::the().enable_biometric(kind);
+            m_feedback_label->setText(ok ? QString("%1 is on. You can turn it off in Passwords setup.").arg(biometric_name)
+                                         : QString("Couldn't turn on %1.").arg(biometric_name));
+            m_feedback_label->show();
+            refresh();
+        });
+        connect(no, &QPushButton::clicked, this, [this, kind] {
+            std::erase(m_biometric_offers, kind);
+            PasswordManagerService::the().decline_biometric_offer(kind);
+            refresh();
+        });
+        m_list_layout->addWidget(box);
+    }
+
+    // Bitwarden's server session ended while the vault stayed unlocked (e.g. via Touch ID):
+    // the cached logins still work, and the master password reconnects it.
+    auto& bw = svc.bitwarden();
+    if (svc.is_provider_enabled(ProviderKind::Bitwarden) && bw.status() == ProviderState::Unlocked && bw.session_expired()) {
+        auto* box = make_box("Bitwarden's session ended, so it can't sync. Enter your master password to reconnect.");
+        auto* row = new QHBoxLayout;
+        auto* pw_edit = new QLineEdit(box);
+        pw_edit->setEchoMode(QLineEdit::Password);
+        pw_edit->setPlaceholderText("Master password…");
+        pw_edit->setAttribute(Qt::WA_MacShowFocusRect, false);
+        auto* go = new QPushButton("Reconnect", box);
+        go->setObjectName("SuperbirdPwSmallBtn");
+        go->setCursor(Qt::PointingHandCursor);
+        row->addWidget(pw_edit, 1);
+        row->addWidget(go);
+        qobject_cast<QVBoxLayout*>(box->layout())->addLayout(row);
+        auto reconnect = [this, pw_edit] {
+            auto pw = pw_edit->text().toStdString();
+            pw_edit->clear();
+            m_feedback_label->setText("Reconnecting to Bitwarden…");
+            m_feedback_label->show();
+            PasswordManagerService::the().bitwarden().reconnect_with_password(pw, [this, guard = QPointer(this)](bool ok, std::string err) {
+                if (!guard)
+                    return;
+                m_feedback_label->setText(ok ? QStringLiteral("Reconnected and synced.") : QString::fromStdString(err));
+                m_feedback_label->show();
+                refresh();
+            });
+            cleanse_string(pw);
+        };
+        connect(pw_edit, &QLineEdit::returnPressed, this, reconnect);
+        connect(go, &QPushButton::clicked, this, reconnect);
+        m_list_layout->addWidget(box);
+    }
 }
 
 void PasswordPopover::update_totp_countdowns()

@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -28,14 +29,47 @@ enum class BitwardenRegion : uint8_t {
 struct BitwardenEndpoints {
     std::string identity_url;
     std::string api_url;
+    std::string vault_url;
 
     static BitwardenEndpoints for_region(BitwardenRegion region, std::string_view custom_base_url = {});
 };
 
+// Bitwarden's TwoFactorProviderType values.
+enum class BitwardenTwoFactorProvider : int {
+    Authenticator = 0,
+    Email = 1,
+    Duo = 2,
+    YubiKey = 3,
+    U2f = 4,
+    Remember = 5,
+    OrganizationDuo = 6,
+    WebAuthn = 7,
+    RecoveryCode = 8,
+};
+
 struct BitwardenTwoFactorChallenge {
     bool is_new_device_verification { false };
-    std::vector<int> available_providers; // 0=Authenticator, 1=Email, 3=YubiKey
+    std::vector<int> available_providers; // BitwardenTwoFactorProvider values the account has turned on
     std::string message;
+
+    // Per-provider details the server sends with the challenge.
+    std::string email_hint;              // Email: the masked address the code goes to
+    std::string duo_auth_url;            // Duo / OrganizationDuo: the Universal Prompt to open
+    std::string webauthn_options_json;   // WebAuthn: the assertion options, as JSON
+    std::string sso_email_2fa_session_token;
+
+    bool has_provider(BitwardenTwoFactorProvider p) const;
+    // The method to show first: the strongest one Superbird can do, like Bitwarden's own apps.
+    std::optional<BitwardenTwoFactorProvider> preferred_provider(bool webauthn_supported) const;
+};
+
+// A security key (WebAuthn) two-step login request, from the challenge's options.
+struct BitwardenWebAuthnRequest {
+    std::string challenge;                              // base64url, as the server sent it
+    std::string rp_id;                                  // e.g. "bitwarden.com"
+    std::string app_id;                                 // FIDO U2F AppID for keys registered before WebAuthn, if any
+    std::vector<std::vector<uint8_t>> allow_credential_ids;
+    std::string user_verification { "discouraged" };    // "required", "preferred" or "discouraged"
 };
 
 struct BitwardenTokenResponse {
@@ -47,6 +81,10 @@ struct BitwardenTokenResponse {
     std::string private_key;             // `PrivateKey`
     BitwardenKdfConfig kdf;
     std::optional<BitwardenTwoFactorChallenge> challenge;
+    // `TwoFactorToken`: issued when the request asked the server to remember this device.
+    std::string two_factor_remember_token;
+    // The server turned down a refresh token or API key for good (not a network or server hiccup).
+    bool credentials_rejected { false };
     std::string error;
 };
 
@@ -116,7 +154,44 @@ public:
         std::string_view device_name,
         std::optional<int> two_factor_provider = std::nullopt,
         std::optional<std::string_view> two_factor_token = std::nullopt,
-        std::optional<std::string_view> new_device_otp = std::nullopt);
+        std::optional<std::string_view> new_device_otp = std::nullopt,
+        bool remember_two_factor = false);
+
+    // Asks the server to email a two-step login code to the account (it no longer sends one by itself).
+    static BitwardenHttpRequest build_send_email_login_request(
+        BitwardenEndpoints const& endpoints,
+        std::string_view email,
+        std::string_view master_password_hash,
+        std::string_view device_identifier,
+        std::string_view sso_email_2fa_session_token = {});
+
+    // Asks the server for a fresh new-device verification code.
+    static BitwardenHttpRequest build_resend_new_device_otp_request(
+        BitwardenEndpoints const& endpoints,
+        std::string_view email,
+        std::string_view master_password_hash,
+        std::string_view device_identifier);
+
+    static std::optional<BitwardenWebAuthnRequest> parse_webauthn_options(std::string_view options_json);
+    // The web vault's origin: the server only accepts security key answers made for it.
+    static std::string webauthn_origin(BitwardenEndpoints const& endpoints);
+    // `{"type":"webauthn.get","challenge":...,"origin":...,"crossOrigin":false}`. Its SHA-256 goes to the key.
+    static std::string build_webauthn_client_data(std::string_view challenge_b64url, std::string_view origin);
+    static std::vector<uint8_t> sha256(std::string_view data);
+    // The two-step token Bitwarden expects for provider 7, as its web connector builds it.
+    static std::string build_webauthn_token(
+        std::span<uint8_t const> credential_id,
+        std::span<uint8_t const> authenticator_data,
+        std::string_view client_data_json,
+        std::span<uint8_t const> signature,
+        bool used_app_id);
+    static std::optional<std::vector<uint8_t>> base64url_decode(std::string_view input);
+
+    // Duo's Universal Prompt ends on the web vault's duo-redirect-connector page with `code` and
+    // `state` in the query. Returns the two-step token ("code|state") when `url` is that page.
+    static std::optional<std::string> duo_token_from_redirect(std::string_view url, BitwardenEndpoints const& endpoints);
+    // Only Duo's own prompt pages (https://api-XXXX.duosecurity.com or duofederal.com) get opened.
+    static bool is_valid_duo_auth_url(std::string_view url);
 
     static BitwardenHttpRequest build_api_key_token_request(
         BitwardenEndpoints const& endpoints,
