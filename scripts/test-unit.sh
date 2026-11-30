@@ -162,6 +162,13 @@ CC_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/CompactChrome"
     -o "$TMP_DIR/test_compact_chrome"
 "$TMP_DIR/test_compact_chrome"
 
+"$CXX" "${COMMON_FLAGS[@]}" \
+    "$ROOT_DIR/tests/TestSwipeNavigation.cpp" \
+    "$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/SwipeNavigation/SwipeNavigationModel.cpp" \
+    "$TMP_DIR/ak_stubs.cpp" \
+    -o "$TMP_DIR/test_swipe_navigation"
+"$TMP_DIR/test_swipe_navigation"
+
 CB_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ContentBlocking"
 "$CXX" "${COMMON_FLAGS[@]}" \
     "$ROOT_DIR/tests/TestContentBlocking.cpp" \

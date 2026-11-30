@@ -1,0 +1,253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:14:33 +0000
+Subject: [PATCH] LibWebView+Compositor: Tell the UI when a wheel step moved
+ nothing
+
+The compositor takes every step of a wheel gesture it latched to a
+scroller, and WebContent reports such a step as handled, even when the
+scroller is already at its edge and nothing moves. So the UI can't tell
+a step at a page's edge from one that scrolled, which a sideways swipe
+needs to go back or forward.
+
+The compositor now says when a step it took moved nothing (only an
+elastic overscroll counts as nothing), and the view reports such a
+wheel event as accepted rather than handled.
+
+diff --git a/Libraries/LibCompositing/Types.ipc b/Libraries/LibCompositing/Types.ipc
+index 1427bc8a5..2abb08625 100644
+--- a/Libraries/LibCompositing/Types.ipc
++++ b/Libraries/LibCompositing/Types.ipc
+@@ -203,6 +203,8 @@ struct Compositing::ScrollRequest {
+ [RustDerive=Default]
+ struct Compositing::WheelEventAnswer {
+     bool performed_default_action;
++    // The compositor took the event, but moved nothing by it: the scroller was already at its edge.
++    bool found_nothing_to_scroll;
+     Optional<Web::WheelGestureMark> wheel_gesture_mark;
+     // The operation the event started, whose end the scroll updates of the context report.
+     Optional<u64> operation_id;
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index d3289d5de..988d530bf 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -1377,7 +1377,8 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
+     // The compositor scrolled by the step a moment ago.
+     m_navigable->adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::FromCompositor);
+     settle_gesture_if_it_ended();
+-    return answer.performed_default_action ? EventResult::Handled : EventResult::Accepted;
++    // A step the compositor moved nothing by, as at a scroller's edge, is not handled, so the UI may act on it.
++    return answer.performed_default_action && !answer.found_nothing_to_scroll ? EventResult::Handled : EventResult::Accepted;
+ }
+ 
+ EventResult EventHandler::dispatch_wheel_event(Layout::BegunRead const& read, Layout::Node& hit_layout_node, CSSPixelPoint visual_viewport_position, CSSPixelPoint screen_position, u32 button, u32 buttons, u32 modifiers, double wheel_delta_x, double wheel_delta_y, double wheel_tick_120ths_x, double wheel_tick_120ths_y, bool is_cancelable)
+diff --git a/Libraries/LibWebView/CompositorPresentationClient.cpp b/Libraries/LibWebView/CompositorPresentationClient.cpp
+index 162b30459..9909c1ab0 100644
+--- a/Libraries/LibWebView/CompositorPresentationClient.cpp
++++ b/Libraries/LibWebView/CompositorPresentationClient.cpp
+@@ -129,6 +129,12 @@ void CompositorPresentationClient::did_consume_input_event(Web::CompositorContex
+         page->did_consume_input_event_in_compositor(event_id);
+ }
+ 
++void CompositorPresentationClient::did_find_nothing_to_scroll_for_wheel_event(Web::CompositorContextId context_id, u64 event_id)
++{
++    if (auto* page = page_for_compositor_context_id(context_id))
++        page->did_find_nothing_to_scroll_for_wheel_event_in_compositor(event_id);
++}
++
+ void CompositorPresentationClient::did_update_compositor_layers(Web::CompositorContextId context_id, Compositing::CompositorLayersDescription layers)
+ {
+     if (auto* page = page_for_compositor_context_id(context_id))
+diff --git a/Libraries/LibWebView/CompositorPresentationClient.h b/Libraries/LibWebView/CompositorPresentationClient.h
+index 93374bc39..8f21ccd29 100644
+--- a/Libraries/LibWebView/CompositorPresentationClient.h
++++ b/Libraries/LibWebView/CompositorPresentationClient.h
+@@ -45,6 +45,7 @@ private:
+     virtual void did_present_frame(Web::CompositorContextId, Gfx::IntRect content_rect, Gfx::IntRect damage_rect, i32 bitmap_id, double device_pixel_ratio) override;
+     virtual void did_present_frame_in_remote_layer(Web::CompositorContextId, Gfx::IntRect content_rect, Gfx::IntRect damage_rect, double device_pixel_ratio) override;
+     virtual void did_consume_input_event(Web::CompositorContextId, u64 event_id) override;
++    virtual void did_find_nothing_to_scroll_for_wheel_event(Web::CompositorContextId, u64 event_id) override;
+     virtual void did_update_compositor_layers(Web::CompositorContextId, Compositing::CompositorLayersDescription) override;
+     virtual void did_not_dispatch_input_event(Web::CompositorContextId, u64 event_id) override;
+     virtual void did_dispatch_input_event(Web::CompositorContextId, u64 event_id, bool performed_default_action) override;
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index f69d91415..83eb753bf 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1747,6 +1747,10 @@ void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>,
+     if (auto const* mouse_event = event.get_pointer<Web::MouseEvent>()) {
+         if (mouse_event->pointer_data.ptr())
+             return;
++        // A wheel event that moved nothing, as at a scroller's edge, was not handled, so the view may act on it (such as
++        // going back or forward by a sideways swipe).
++        if (mouse_event->type == Web::MouseEvent::Type::MouseWheel && event_result == Web::EventResult::Handled && pending.compositor_found_nothing_to_scroll)
++            event_result = Web::EventResult::Accepted;
+         if (on_finish_handling_mouse_event)
+             on_finish_handling_mouse_event(*mouse_event, event_result);
+ 
+@@ -1883,6 +1887,13 @@ void ViewImplementation::did_consume_input_event_in_compositor(Badge<WebContentP
+     send_queued_input_events();
+ }
+ 
++void ViewImplementation::did_find_nothing_to_scroll_for_wheel_event_in_compositor(Badge<WebContentPage>, u64 event_id)
++{
++    auto index = m_pending_input_events.find_first_index_if([&](auto const& pending) { return Web::input_event_id(pending.event) == event_id; });
++    if (index.has_value())
++        m_pending_input_events[*index].compositor_found_nothing_to_scroll = true;
++}
++
+ void ViewImplementation::did_not_dispatch_input_event_through_compositor(Badge<WebContentPage>, u64 event_id)
+ {
+     auto index = m_pending_input_events.find_first_index_if([&](auto const& pending) { return Web::input_event_id(pending.event) == event_id; });
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 055adb1af..b5d13e2f2 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -404,6 +404,7 @@ public:
+     bool take_input_to_open_link_in_new_tab(Badge<WebContentPage>, WebContentPage const&);
+     void did_lose_input_event_endpoint(Badge<WebContentPage>, WebContentPage&);
+     void did_consume_input_event_in_compositor(Badge<WebContentPage>, u64 event_id);
++    void did_find_nothing_to_scroll_for_wheel_event_in_compositor(Badge<WebContentPage>, u64 event_id);
+     void did_update_compositor_layers(Badge<WebContentPage>, Compositing::CompositorLayersDescription const&);
+     void did_describe_owners_of_visual_context_nodes(Badge<WebContentPage>, u64 structural_epoch, Vector<u32> const& spatial_node_indices, Vector<u32> const& effect_node_indices, Vector<String> const& owners);
+     void did_not_dispatch_input_event_through_compositor(Badge<WebContentPage>, u64 event_id);
+@@ -1112,6 +1113,9 @@ protected:
+         // Set while an answer of the compositor is still to come for a trip through it that WebContent already finished.
+         bool expects_stale_compositor_answer { false };
+ 
++        // Set once the compositor took a wheel event but moved nothing by it, which WebContent reports as handled.
++        bool compositor_found_nothing_to_scroll { false };
++
+         // A key event stays routed through the compositor until it forwards the event or hands it back. Later input
+         // waits until then.
+         bool awaits_compositor_dispatch() const { return routed_through_compositor && event.has<Web::KeyEvent>(); }
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index 5fe8058da..5ed0c7599 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -557,6 +557,19 @@ void WebContentPage::did_consume_input_event_in_compositor(u64 event_id)
+     }
+ }
+ 
++void WebContentPage::did_find_nothing_to_scroll_for_wheel_event_in_compositor(u64 event_id)
++{
++    if (displays_tab()) {
++        view().did_find_nothing_to_scroll_for_wheel_event_in_compositor({}, event_id);
++        return;
++    }
++
++    if (auto display_page = traversable().display_page(); display_page) {
++        if (display_page->is_open() && display_page.ptr() != this)
++            display_page->did_find_nothing_to_scroll_for_wheel_event_in_compositor(event_id);
++    }
++}
++
+ void WebContentPage::did_update_compositor_layers(Compositing::CompositorLayersDescription const& layers)
+ {
+     if (displays_tab())
+diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
+index 5531e38a2..5621dac31 100644
+--- a/Libraries/LibWebView/WebContentPage.h
++++ b/Libraries/LibWebView/WebContentPage.h
+@@ -179,6 +179,7 @@ public:
+     // Returns whether the event was posted; a page without a compositor sends it to WebContent itself.
+     bool handle_and_dispatch_mouse_event_in_compositor(Web::MouseEvent const&);
+     void did_consume_input_event_in_compositor(u64 event_id);
++    void did_find_nothing_to_scroll_for_wheel_event_in_compositor(u64 event_id);
+     void did_update_compositor_layers(Compositing::CompositorLayersDescription const&);
+     void did_not_dispatch_input_event_through_compositor(u64 event_id);
+     void did_dispatch_input_event_through_compositor(u64 event_id, bool performed_default_action);
+diff --git a/Services/Compositor/CompositorPresentationClient.ipc b/Services/Compositor/CompositorPresentationClient.ipc
+index 338c732fa..14f76fb75 100644
+--- a/Services/Compositor/CompositorPresentationClient.ipc
++++ b/Services/Compositor/CompositorPresentationClient.ipc
+@@ -17,5 +17,6 @@ endpoint CompositorPresentationClient
+     [RustSender] did_consume_input_event(Web::CompositorContextId context_id, u64 event_id) =|
+     [RustSender] did_not_dispatch_input_event(Web::CompositorContextId context_id, u64 event_id) =|
+     [RustSender] did_dispatch_input_event(Web::CompositorContextId context_id, u64 event_id, bool performed_default_action) =|
++    [RustSender] did_find_nothing_to_scroll_for_wheel_event(Web::CompositorContextId context_id, u64 event_id) =|
+     [RustSender] did_update_compositor_layers(Web::CompositorContextId context_id, Compositing::CompositorLayersDescription layers) =|
+ }
+diff --git a/Services/Compositor/Rust/src/context_state/mod.rs b/Services/Compositor/Rust/src/context_state/mod.rs
+index 719e90f26..0955088c5 100644
+--- a/Services/Compositor/Rust/src/context_state/mod.rs
++++ b/Services/Compositor/Rust/src/context_state/mod.rs
+@@ -72,6 +72,9 @@ pub struct ContextUpdateResult {
+     pub should_request_rendering_update: bool,
+     /// Whether a key event found nothing to scroll by the compositor's scroll range, which may lag behind the page's.
+     pub key_found_nothing_to_scroll: bool,
++    /// Whether a wheel step the compositor took moved nothing: there was nothing to scroll, or the scroller it went to
++    /// was already at its edge. Stretching a scroller past its edge moves nothing.
++    pub wheel_step_moved_nothing: bool,
+     pub scrollbar_dragged_by_compositor: Option<ScrollbarDraggedByCompositor>,
+     /// Why a wheel or mouse event was taken or turned away, and the scroller it was routed to.
+     pub routing_decision: Option<InputRoutingDecision>,
+diff --git a/Services/Compositor/Rust/src/context_state/wheel.rs b/Services/Compositor/Rust/src/context_state/wheel.rs
+index 58df8749f..7336b0423 100644
+--- a/Services/Compositor/Rust/src/context_state/wheel.rs
++++ b/Services/Compositor/Rust/src/context_state/wheel.rs
+@@ -33,6 +33,7 @@ fn result_of_step_that_finds_nothing_to_scroll(
+         return ContextUpdateResult {
+             accepted: true,
+             routing_decision: Some(decision),
++            wheel_step_moved_nothing: true,
+             ..Default::default()
+         };
+     }
+@@ -593,6 +594,7 @@ impl ContextState {
+             routing_decision: Some(routing_decision),
+             routed_scroller: self.wheel_gesture_routing.latched_scroller(),
+             tracked_scroll_operation: self.tracked_scroll_operation(step.operation_tracking, outcome.operation_id),
++            wheel_step_moved_nothing: outcome.viewport_rect_to_present.is_none() || outcome.only_elastic_overscroll_changed,
+             ..Default::default()
+         }
+     }
+@@ -895,6 +897,7 @@ impl ContextState {
+             routing_decision: Some(decision),
+             routed_scroller: self.wheel_gesture_routing.latched_scroller(),
+             tracked_scroll_operation: self.tracked_scroll_operation(step.operation_tracking, outcome.operation_id),
++            wheel_step_moved_nothing: outcome.viewport_rect_to_present.is_none() || outcome.only_elastic_overscroll_changed,
+             ..Default::default()
+         }
+     }
+diff --git a/Services/Compositor/Rust/src/core/input.rs b/Services/Compositor/Rust/src/core/input.rs
+index 53cb5b2eb..6c0704d6c 100644
+--- a/Services/Compositor/Rust/src/core/input.rs
++++ b/Services/Compositor/Rust/src/core/input.rs
+@@ -190,6 +190,16 @@ impl CompositorCore {
+             event.async_scroll_performed_default_action = handled;
+             if !handled {
+                 context.borrow_mut().note_wheel_event_left_to_the_page(&event);
++            } else if result.wheel_step_moved_nothing {
++                // The UI can tell a step that moved nothing from one that scrolled, as at a page's edge, where a sideways
++                // swipe goes back or forward instead.
++                self.host.post_to_presentation(
++                    presentation_id,
++                    compositor_presentation_client::messages::DidFindNothingToScrollForWheelEvent {
++                        context_id,
++                        event_id: event.id,
++                    },
++                );
+             }
+         } else if handled {
+             // The page still sees the events of a drag the compositor scrolls for a scrollbar the display list paints.
+diff --git a/Services/Compositor/Rust/src/core/wheel.rs b/Services/Compositor/Rust/src/core/wheel.rs
+index c87dd5c0a..91df54eac 100644
+--- a/Services/Compositor/Rust/src/core/wheel.rs
++++ b/Services/Compositor/Rust/src/core/wheel.rs
+@@ -141,6 +141,7 @@ impl CompositorCore {
+         AppliedWheelStep {
+             result: ContextUpdateResult {
+                 accepted: result.accepted,
++                wheel_step_moved_nothing: result.wheel_step_moved_nothing,
+                 routing_decision: result.routing_decision,
+                 routed_scroller: if ids_are_of_reporting_process {
+                     result.routed_scroller
+@@ -528,6 +529,7 @@ impl CompositorCore {
+         let tracked_scroll_operation = &applied_step.result.tracked_scroll_operation;
+         WheelEventAnswer {
+             performed_default_action: applied_step.result.accepted,
++            found_nothing_to_scroll: applied_step.result.accepted && applied_step.result.wheel_step_moved_nothing,
+             wheel_gesture_mark,
+             operation_id: tracked_scroll_operation
+                 .as_ref()

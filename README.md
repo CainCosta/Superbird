@@ -36,6 +36,9 @@ Read articles as clean, script-free text without changing or losing your place o
 
 ![Glance floating sheet previewing a linked Wikipedia article over Hacker News](docs/screenshots/glance.png)
 
+### Swipe Navigation
+Swipe sideways on a Mac trackpad to go back or forward, the way **System Settings → Trackpad → More Gestures → Swipe between pages** is set. An arrow slides in from the edge of the page as you swipe and fills in once letting go will navigate. Pages that scroll sideways (carousels, maps, code blocks) keep the gesture until they reach their edge.
+
 ### uBO-Compatible Content Blocking
 Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's default lists plus EasyList and EasyPrivacy), auto-refreshing subscriptions, scriptlets, cosmetic filtering, and a live switch between the uBO-compatible blocker and Ladybird's default engine.
 
