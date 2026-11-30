@@ -126,13 +126,23 @@ bool BitwardenProvider::store_user_key_in_keyring(BitwardenSymmetricKey const& k
     if (!Keyring::store_secret(KEYRING_SERVICE, *account, key_bytes.span(), true))
         return false;
     m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    delete_retired_user_key();
     return true;
+}
+
+void BitwardenProvider::delete_retired_user_key()
+{
+    if (m_email.empty())
+        return;
+    if (auto retired = m_store.retired_keyring_scope())
+        Keyring::delete_secret(KEYRING_SERVICE, scoped_keyring_account(*retired, m_email));
 }
 
 void BitwardenProvider::delete_user_key_from_keyring()
 {
     if (auto account = keyring_account())
         Keyring::delete_secret(KEYRING_SERVICE, *account);
+    delete_retired_user_key();
     // Same as Local Vault: a profile that had Touch ID on before scoping and hasn't stored a
     // scoped item since may be relying on the bare-email item, so signing out or turning Touch ID
     // off removes it as well. Another profile on the same account just needs its password once.

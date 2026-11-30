@@ -162,10 +162,32 @@ std::optional<std::string> PasswordsStore::keyring_scope()
     auto fresh = generate_keyring_scope();
     if (!fresh)
         return std::nullopt;
+
+    // Moved profile (its old directory no longer holds a Passwords.db): the old scope belongs to
+    // nobody now, so remember it for cleanup. Copied profile (the original is still there): the
+    // old scope is still the original's, so it must not be touched.
+    auto old_directory = get_meta_string(SETTINGS_NS, "keyring_scope_directory");
+    if (scope && !scope->empty() && old_directory && !old_directory->empty()) {
+        std::error_code ec;
+        auto old_db = std::filesystem::path(*old_directory) / "Passwords.db";
+        if (!std::filesystem::exists(old_db, ec) && !ec)
+            set_meta_string(SETTINGS_NS, "keyring_retired_scope", *scope);
+    }
+
     if (!set_meta_string(SETTINGS_NS, "keyring_scope", *fresh)
         || !set_meta_string(SETTINGS_NS, "keyring_scope_directory", m_data_directory))
         return std::nullopt;
     return fresh;
+}
+
+std::optional<std::string> PasswordsStore::retired_keyring_scope()
+{
+    if (!m_database)
+        return std::nullopt;
+    auto scope = get_meta_string(SETTINGS_NS, "keyring_retired_scope");
+    if (!scope || scope->empty())
+        return std::nullopt;
+    return scope;
 }
 
 PasswordsStore& PasswordsStore::the()

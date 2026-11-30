@@ -65,6 +65,11 @@ public:
     // so the OS keyring isn't used at all.
     std::optional<std::string> keyring_scope();
 
+    // The scope this profile used before it was moved, if any. Keyring items under it are
+    // unreachable through keyring_scope(), so providers delete their own item under this scope
+    // whenever they store or delete under the current one.
+    std::optional<std::string> retired_keyring_scope();
+
     // Local Vault encrypted rows.
     std::vector<StoredLocalVaultRow> load_local_vault_items();
     bool upsert_local_vault_item(StoredLocalVaultRow const& row);

@@ -132,13 +132,21 @@ bool LocalVaultProvider::store_dek_in_keyring()
     if (!account || !Keyring::store_secret(KEYRING_SERVICE, *account, m_dek.span(), true))
         return false;
     m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    delete_retired_dek();
     return true;
+}
+
+void LocalVaultProvider::delete_retired_dek()
+{
+    if (auto retired = m_store.retired_keyring_scope())
+        Keyring::delete_secret(KEYRING_SERVICE, scoped_keyring_account(*retired, KEYRING_ACCOUNT));
 }
 
 void LocalVaultProvider::delete_dek_from_keyring()
 {
     if (auto account = keyring_account())
         Keyring::delete_secret(KEYRING_SERVICE, *account);
+    delete_retired_dek();
     // A profile that had Touch ID on before per-profile scoping, and hasn't stored a scoped item
     // since, may still be unlocking from the shared legacy item. When the user turns Touch ID off
     // or resets the vault, that copy has to go too. If it actually was another profile's, that
