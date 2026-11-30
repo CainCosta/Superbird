@@ -264,7 +264,8 @@ bool GlanceOverlay::eventFilter(QObject* watched, QEvent* event)
             sync_geometry();
         // A click on the dimmed page closes the Glance, and the page doesn't see it.
         if (event->type() == QEvent::MouseButtonPress && isVisible()) {
-            auto position = m_tab->view().mapTo(this, static_cast<QMouseEvent*>(event)->position().toPoint());
+            // NB: This lies beside the page view rather than above it, so the click comes over by way of the screen.
+            auto position = mapFromGlobal(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
             if (!m_sheet->geometry().contains(position) && on_dismiss) {
                 on_dismiss();
                 return true;
