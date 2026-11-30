@@ -1747,7 +1747,12 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
                 return std::nullopt;
             credentials.push_back(std::move(*node));
         }
-        credentials_node = BwJson { std::move(credentials) };
+        // NB: Bitwarden's own clients send null for a login without passkeys, and the server may keep the old list
+        //     when it gets an empty one.
+        if (credentials.empty())
+            credentials_node = BwJson {};
+        else
+            credentials_node = BwJson { std::move(credentials) };
     }
 
     // The server turns down the update when someone changed the cipher since we read it.

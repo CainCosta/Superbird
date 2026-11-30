@@ -149,7 +149,7 @@ private:
     void remember_cipher(BitwardenRawCipher const& raw);
     void clear_passkeys();
     std::optional<std::string> login_for_new_passkey(BitwardenPasskey const& passkey) const;
-    void send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback);
+    void send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback, std::vector<uint8_t> credential_id, bool expect_passkey);
     void apply_sync_result(BitwardenSyncResult const& sync_result);
     void clear_decrypted_memory();
     void save_tokens_encrypted();

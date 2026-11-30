@@ -1261,7 +1261,14 @@ void test_bitwarden_passkeys()
     BitwardenCipherEdit removal;
     removal.remove_passkey_id = uuid_id;
     auto removed = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, removal, *user_key, no_org_keys);
-    assert(removed && removed->body.find("\"fido2Credentials\":[]") != std::string::npos);
+    // NB: Sent as null, like Bitwarden's own clients do; the server may keep the old list for an empty one.
+    assert(removed && removed->body.find("\"fido2Credentials\":null") != std::string::npos);
+    assert(BitwardenProtocol::stored_passkey_count(*BitwardenProtocol::parse_single_cipher_response(200, removed->body)) == 0);
+    // An ID that matches nothing leaves the list as it was.
+    BitwardenCipherEdit miss;
+    miss.remove_passkey_id = long_id;
+    auto missed = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, miss, *user_key, no_org_keys);
+    assert(missed && BitwardenProtocol::stored_passkey_count(*BitwardenProtocol::parse_single_cipher_response(200, missed->body)) == 1);
     auto removed_raw = BitwardenProtocol::parse_single_cipher_response(200, removed->body);
     assert(removed_raw && BitwardenProtocol::decrypt_passkeys(*removed_raw, *user_key, no_org_keys).empty());
     auto removed_login = BitwardenProtocol::decrypt_cipher(*removed_raw, *user_key, no_org_keys, "ana@example.com");
