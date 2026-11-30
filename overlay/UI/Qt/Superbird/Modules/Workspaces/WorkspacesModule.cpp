@@ -268,6 +268,9 @@ void WorkspacesModule::load_restored_state()
         return;
     m_loaded = true;
 
+    // Restored tabs never pass through on_tab_added(), so give each its key now.
+    strip_order();
+
     auto rows = WorkspaceStore::the(m_window.is_private() == WebView::IsPrivate::Yes).load_window(*window_id);
     if (rows.workspaces.empty())
         return;
@@ -462,9 +465,14 @@ bool WorkspacesModule::is_tab_hidden(Ladybird::Tab& tab) const
 {
     if (!is_enabled())
         return false;
+    // NB: Restored tabs never pass through on_tab_added(), so a tab may have no key yet; its session id is the key
+    //     key_for() would give it, and without one the model can't know it either.
     auto key = m_keys.get(&tab);
-    if (!key.has_value())
-        return false;
+    if (!key.has_value()) {
+        if (!tab.session_tab_id().has_value())
+            return false;
+        key = *tab.session_tab_id();
+    }
     return !m_model.is_visible(*key, tab.is_pinned());
 }
 

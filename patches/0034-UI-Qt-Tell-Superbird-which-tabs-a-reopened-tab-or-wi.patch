@@ -80,6 +80,19 @@ index e2ff086b7..a0f91213b 100644
  
      update_reopen_recently_closed_actions();
  }
+diff --git a/UI/Qt/BrowserWindow.h b/UI/Qt/BrowserWindow.h
+index 9382d7e00..06f59d9e4 100644
+--- a/UI/Qt/BrowserWindow.h
++++ b/UI/Qt/BrowserWindow.h
+@@ -220,6 +220,8 @@ public:
+     Tab* tab_for_view(RemoteView const&) const;
+     Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id);
+     bool is_window_close_approved() const { return m_window_close_approved; }
++    // While the close check runs, it shows each tab in turn to ask its page, so the current tab changes without the user.
++    bool is_window_close_check_running() const { return m_window_close_coordinator.is_running(); }
+     void report_activation_to_session_store();
+     void cancel_window_close_preflight();
+     void on_tab_load_start(Tab&);
 diff --git a/UI/Qt/SessionStore.cpp b/UI/Qt/SessionStore.cpp
 index 61a8c0e03..8882630f3 100644
 --- a/UI/Qt/SessionStore.cpp

@@ -148,10 +148,10 @@ void TreeTabController::on_tab_pinned_changed(Tab& tab)
 
 void TreeTabController::on_active_tab_changed(Tab* tab)
 {
-    // While a closing window tears its tabs down, the current tab hops onto whatever is left, which can be a
-    // tab inside a collapsed branch. Revealing it then would expand the branch and save that, so a reopened
-    // window would come back with the branch open.
-    if (m_window.is_window_close_approved())
+    // A window's close check (for a close or a quit) shows each tab in turn to ask its page, and once the close is
+    // approved the current tab hops across the tabs as they go. Either can land on a tab inside a collapsed branch,
+    // and revealing it would expand the branch and save that, so the window would come back with the branch open.
+    if (m_window.is_window_close_check_running() || m_window.is_window_close_approved())
         return;
 
     if (tab && !tab->is_pinned()) {
