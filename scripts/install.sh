@@ -19,7 +19,7 @@ if [[ "${SUPERBIRD_NO_BUILD:-0}" != "1" ]]; then
 fi
 
 # A test build that can skip passkey user verification must never become someone's browser.
-if grep -q '^SUPERBIRD_QA_PASSKEYS:BOOL=ON' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
+if grep -Eiq '^SUPERBIRD_QA_PASSKEYS(:[A-Z]+)?=(ON|TRUE|1|YES|Y)$' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
     echo "[superbird] This build has SUPERBIRD_QA_PASSKEYS=ON (test passkeys). Refusing to install it." >&2
     echo "[superbird] Reconfigure with -DSUPERBIRD_QA_PASSKEYS=OFF, or make a test bundle with scripts/macos-bundle.py." >&2
     exit 1
