@@ -455,7 +455,7 @@ void PasswordsModule::handle_focused_field_changed(
 
     Optional<TabState::DismissedField> field;
     if (kind != Passwords::AutofillFieldKind::None && input_rect.has_value())
-        field = TabState::DismissedField { frame_id, kind, input_rect->x().value(), input_rect->width().value() };
+        field = TabState::DismissedField { frame_id, kind, input_rect->x().value(), input_rect->y().value(), input_rect->width().value() };
     if (state->dismissed_field.has_value() && state->dismissed_field == field) {
         hide_inline_popover();
         return;
@@ -497,7 +497,7 @@ void PasswordsModule::handle_focused_field_changed(
                 return;
             auto const& rect = *current_state->focused_input_rect;
             current_state->dismissed_field = TabState::DismissedField {
-                current_state->focused_frame_id, current_state->focused_field_kind, rect.x().value(), rect.width().value()
+                current_state->focused_frame_id, current_state->focused_field_kind, rect.x().value(), rect.y().value(), rect.width().value()
             };
         };
         m_inline_popover->on_pick_credential = [this](Passwords::CredentialSummary const& cred) {

@@ -83,11 +83,13 @@ private:
 
         // The field whose inline dropdown was dismissed with Escape, or used to fill it. The page reports the focused
         // field again after every key and change of value, and the dropdown stays away for that field until focus
-        // moves to another one.
+        // moves to another one. The page reports no identity for the input, so it is told apart by its frame, kind
+        // and place: stacked fields such as a new password and its confirmation differ in their vertical position.
         struct DismissedField {
             Web::HTML::CrossProcessId frame_id {};
             Passwords::AutofillFieldKind kind { Passwords::AutofillFieldKind::None };
             int x { 0 };
+            int y { 0 };
             int width { 0 };
             bool operator==(DismissedField const&) const = default;
         };
