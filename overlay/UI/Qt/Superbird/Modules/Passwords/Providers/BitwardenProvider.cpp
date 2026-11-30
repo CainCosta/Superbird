@@ -123,14 +123,21 @@ bool BitwardenProvider::store_user_key_in_keyring(BitwardenSymmetricKey const& k
     if (!account || !key.is_valid())
         return false;
     auto key_bytes = key.to_bytes();
-    return Keyring::store_secret(KEYRING_SERVICE, *account, key_bytes.span(), true);
+    if (!Keyring::store_secret(KEYRING_SERVICE, *account, key_bytes.span(), true))
+        return false;
+    m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    return true;
 }
 
 void BitwardenProvider::delete_user_key_from_keyring()
 {
-    // Only this profile's own item. The legacy bare-email item may belong to another profile.
     if (auto account = keyring_account())
         Keyring::delete_secret(KEYRING_SERVICE, *account);
+    // Same as Local Vault: a profile that had Touch ID on before scoping and hasn't stored a
+    // scoped item since may be relying on the bare-email item, so signing out or turning Touch ID
+    // off removes it as well. Another profile on the same account just needs its password once.
+    if (m_biometric_enabled && !m_email.empty() && m_store.get_meta_string(STORE_NS, "keyring_scoped") != "1")
+        Keyring::delete_secret(KEYRING_SERVICE, m_email);
 }
 
 bool BitwardenProvider::key_fits_account(BitwardenSymmetricKey const& key, bool from_legacy) const
@@ -487,8 +494,8 @@ void BitwardenProvider::login_with_password(
             if (enable_biometric && Keyring::is_available()) {
                 m_biometric_enabled = store_user_key_in_keyring(m_user_key);
             } else {
-                m_biometric_enabled = false;
                 delete_user_key_from_keyring();
+                m_biometric_enabled = false;
             }
 
             save_persisted_account_config();
@@ -603,8 +610,8 @@ void BitwardenProvider::login_with_api_key(
         if (enable_biometric && Keyring::is_available()) {
             m_biometric_enabled = store_user_key_in_keyring(m_user_key);
         } else {
-            m_biometric_enabled = false;
             delete_user_key_from_keyring();
+            m_biometric_enabled = false;
         }
 
         save_persisted_account_config();

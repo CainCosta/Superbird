@@ -129,14 +129,22 @@ bool LocalVaultProvider::has_biometric_unlock() const
 bool LocalVaultProvider::store_dek_in_keyring()
 {
     auto account = keyring_account();
-    return account && Keyring::store_secret(KEYRING_SERVICE, *account, m_dek.span(), true);
+    if (!account || !Keyring::store_secret(KEYRING_SERVICE, *account, m_dek.span(), true))
+        return false;
+    m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    return true;
 }
 
 void LocalVaultProvider::delete_dek_from_keyring()
 {
-    // Only this profile's own item. The legacy shared item may belong to another profile.
     if (auto account = keyring_account())
         Keyring::delete_secret(KEYRING_SERVICE, *account);
+    // A profile that had Touch ID on before per-profile scoping, and hasn't stored a scoped item
+    // since, may still be unlocking from the shared legacy item. When the user turns Touch ID off
+    // or resets the vault, that copy has to go too. If it actually was another profile's, that
+    // profile only loses its Touch ID shortcut: its passphrase still unlocks it and re-stores it.
+    if (biometric_enabled_in_store() && m_store.get_meta_string(STORE_NS, "keyring_scoped") != "1")
+        Keyring::delete_secret(KEYRING_SERVICE, LEGACY_KEYRING_ACCOUNT);
 }
 
 void LocalVaultProvider::ensure_dek_check()
@@ -217,8 +225,8 @@ bool LocalVaultProvider::setup_vault(std::string_view master_passphrase, bool en
         else
             m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
     } else {
-        m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
         delete_dek_from_keyring();
+        m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
     }
 
     if (on_changed)
