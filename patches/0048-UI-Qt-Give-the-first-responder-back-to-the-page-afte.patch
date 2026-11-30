@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:26:20 +0000
+Subject: [PATCH] UI/Qt: Give the first responder back to the page after a
+ dialog on macOS
+
+Hiding the dialog, a native view, left the NSWindow as the first
+responder. Cmd+R then bounced between Qt's menu delegate and the window
+until the main thread ran out of stack.
+
+diff --git a/UI/Qt/JavaScriptDialog.cpp b/UI/Qt/JavaScriptDialog.cpp
+index bab63db18..2eff0dbc6 100644
+--- a/UI/Qt/JavaScriptDialog.cpp
++++ b/UI/Qt/JavaScriptDialog.cpp
+@@ -28,6 +28,7 @@
+ #include <QGraphicsOpacityEffect>
+ #include <QHBoxLayout>
+ #include <QIcon>
++#include <QWindow>
+ #include <QKeyEvent>
+ #include <QLabel>
+ #include <QLineEdit>
+@@ -303,6 +304,18 @@ void JavaScriptDialog::restore_focus_after_close()
+             parentWidget()->setFocus();
+     }
+     hide();
++
++#if defined(AK_OS_MACOS)
++    // NB: The dialog is a native view. Hiding it while it is the first responder leaves the NSWindow itself as the
++    //     first responder, while Qt has given the focus back to the page. A menu shortcut such as Cmd+R then went from
++    //     Qt's menu delegate to the window, which sent it back to the menu, until the stack ran out. The native view
++    //     of the widget with the focus is made the first responder again.
++    if (auto* focus_widget = QApplication::focusWidget(); focus_widget && focus_widget->window() == window() && window()->isActiveWindow()) {
++        auto* native_widget = focus_widget->internalWinId() ? focus_widget : focus_widget->nativeParentWidget();
++        if (native_widget && native_widget->windowHandle())
++            native_widget->windowHandle()->requestActivate();
++    }
++#endif
+ }
+ 
+ bool JavaScriptDialog::event(QEvent* event)

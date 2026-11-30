@@ -10,6 +10,7 @@
 #include <AK/Function.h>
 #include <AK/HashMap.h>
 #include <AK/OwnPtr.h>
+#include <AK/String.h>
 #include <AK/Vector.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/PlatformAuthenticatorBackend.h>
@@ -30,10 +31,14 @@ public:
     // passkeys and does not ask for new ones.
     static OwnPtr<PlatformAuthenticatorBackend> wrap(OwnPtr<PlatformAuthenticatorBackend>);
 
-    // From the UI: `{"open": bool, "saveNew": bool, "passkeys": [{"id": base64url, ...the platform's credential JSON}]}`.
+    // From the UI: `{"open": bool, "saveNew": bool, "name": "Bitwarden", "passkeys": [{"id": base64url, ...the
+    // platform's credential JSON}]}`.
     void set_external_passkeys(ReadonlyBytes serialized);
     // From the UI: the answer to a write that this store asked for.
     void did_write_external_passkey(u64 request_id, bool ok);
+
+    // The name of the password manager that keeps the passkey, if one does, for the settings page.
+    Optional<String> password_manager_of(ReadonlyBytes credential_id) const;
 
     // To the UI: `{"op": "store" | "remove", "id": base64url, "credential": {...}}`.
     Function<void(u64 request_id, ByteBuffer request)> send_write;
@@ -57,6 +62,7 @@ private:
     PlatformAuthenticatorBackend* m_platform { nullptr };
     Vector<PublicKeyCredentialSource> m_external;
     bool m_is_external_open { false };
+    String m_external_name;
     bool m_save_new { false };
     u64 m_next_request_id { 1 };
     HashMap<u64, PendingWrite> m_pending_writes;

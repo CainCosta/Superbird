@@ -1156,6 +1156,7 @@ void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, st
     }
 
     send_http(*req, [this, using_api_key, finish = std::move(finish)](int status, std::string body, std::string net_err) {
+        m_token_renewal_was_unreachable = !net_err.empty();
         if (!net_err.empty()) {
             finish(false, net_err);
             return;
@@ -1348,11 +1349,20 @@ std::optional<std::string> BitwardenProvider::login_for_new_passkey(BitwardenPas
     return found;
 }
 
+// NB: A token that could not be renewed is a session that ended, a server that could not be reached, or a server
+//     that answered with an error.
+BitwardenProvider::PasskeyWriteFailure BitwardenProvider::token_failure(std::string const& error) const
+{
+    if (error == SESSION_EXPIRED_MESSAGE)
+        return PasskeyWriteFailure::SessionEnded;
+    return m_token_renewal_was_unreachable ? PasskeyWriteFailure::Unreachable : PasskeyWriteFailure::Refused;
+}
+
 void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWriteCallback callback)
 {
     if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
         if (callback)
-            callback(false, "Bitwarden vault is locked.");
+            callback(false, PasskeyWriteFailure::VaultLocked, "Bitwarden vault is locked.");
         return;
     }
     auto target = login_for_new_passkey(passkey);
@@ -1361,7 +1371,7 @@ void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWri
         if (!ok) {
             copy.cleanse();
             if (callback)
-                callback(false, err);
+                callback(false, token_failure(err), err);
             return;
         }
         auto endpoints = BitwardenEndpoints::for_region(m_region, m_custom_server_url);
@@ -1381,7 +1391,7 @@ void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWri
         copy.cleanse();
         if (!req) {
             if (callback)
-                callback(false, "Failed to encrypt the passkey for Bitwarden.");
+                callback(false, PasskeyWriteFailure::Other, "Failed to encrypt the passkey for Bitwarden.");
             return;
         }
         send_cipher_write(*req, std::move(callback), std::move(credential_id), true);
@@ -1392,26 +1402,26 @@ void BitwardenProvider::remove_passkey(std::vector<uint8_t> const& credential_id
 {
     if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
         if (callback)
-            callback(false, "Bitwarden vault is locked.");
+            callback(false, PasskeyWriteFailure::VaultLocked, "Bitwarden vault is locked.");
         return;
     }
     auto it = std::find_if(m_passkeys.begin(), m_passkeys.end(), [&](auto const& passkey) { return passkey.credential_id == credential_id; });
     if (it == m_passkeys.end()) {
         if (callback)
-            callback(true, {});
+            callback(true, PasskeyWriteFailure::None, {});
         return;
     }
     auto cipher_id = it->cipher_id;
     ensure_valid_access_token([this, cipher_id = std::move(cipher_id), credential_id, callback = std::move(callback)](bool ok, std::string err) {
         if (!ok) {
             if (callback)
-                callback(false, err);
+                callback(false, token_failure(err), err);
             return;
         }
         auto raw_it = m_raw_ciphers.find(cipher_id);
         if (raw_it == m_raw_ciphers.end() || raw_it->second.raw_json.empty()) {
             if (callback)
-                callback(false, "Bitwarden login not found.");
+                callback(false, PasskeyWriteFailure::Other, "Bitwarden login not found.");
             return;
         }
         BitwardenCipherEdit edit;
@@ -1420,7 +1430,7 @@ void BitwardenProvider::remove_passkey(std::vector<uint8_t> const& credential_id
         auto req = BitwardenProtocol::build_edit_cipher_request(endpoints, m_access_token, raw_it->second, edit, m_user_key, m_org_keys);
         if (!req) {
             if (callback)
-                callback(false, "Failed to encrypt the Bitwarden login.");
+                callback(false, PasskeyWriteFailure::Other, "Failed to encrypt the Bitwarden login.");
             return;
         }
         send_cipher_write(*req, std::move(callback), credential_id, false);
@@ -1432,13 +1442,13 @@ void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, Passk
     send_http(req, [this, callback = std::move(callback), credential_id = std::move(credential_id), expect_passkey](int status, std::string body, std::string net_err) {
         if (!net_err.empty()) {
             if (callback)
-                callback(false, net_err);
+                callback(false, PasskeyWriteFailure::Unreachable, net_err);
             return;
         }
         auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
         if (!raw) {
             if (callback)
-                callback(false, "Bitwarden rejected the change (HTTP " + std::to_string(status) + ").");
+                callback(false, PasskeyWriteFailure::Refused, "Bitwarden rejected the change (HTTP " + std::to_string(status) + ").");
             return;
         }
         remember_cipher(*raw);
@@ -1450,17 +1460,17 @@ void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, Passk
         //     meanwhile cannot read the answer, so the server's word for it stands.
         if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
             if (callback)
-                callback(true, {});
+                callback(true, PasskeyWriteFailure::None, {});
             return;
         }
         bool has_passkey = std::any_of(m_passkeys.begin(), m_passkeys.end(), [&](auto const& passkey) { return passkey.credential_id == credential_id; });
         if (has_passkey != expect_passkey) {
             if (callback)
-                callback(false, expect_passkey ? "Bitwarden did not keep the passkey." : "Bitwarden kept the passkey.");
+                callback(false, PasskeyWriteFailure::NotApplied, expect_passkey ? "Bitwarden did not keep the passkey." : "Bitwarden kept the passkey.");
             return;
         }
         if (callback)
-            callback(true, {});
+            callback(true, PasskeyWriteFailure::None, {});
     });
 }
 

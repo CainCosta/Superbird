@@ -263,6 +263,13 @@ Optional<PublicKeyCredentialSource const&> SuperbirdPasskeyStore::external_passk
     return {};
 }
 
+Optional<String> SuperbirdPasskeyStore::password_manager_of(ReadonlyBytes credential_id) const
+{
+    if (!external_passkey(credential_id).has_value())
+        return {};
+    return m_external_name;
+}
+
 u64 SuperbirdPasskeyStore::request_write(PendingWrite::Kind kind, PublicKeyCredentialSource const& credential)
 {
     auto id = m_next_request_id++;
@@ -289,12 +296,15 @@ void SuperbirdPasskeyStore::set_external_passkeys(ReadonlyBytes serialized)
     Vector<PublicKeyCredentialSource> passkeys;
     bool is_open = false;
     bool save_new = false;
+    String name;
 
     auto value = JsonValue::from_string(StringView { serialized });
     if (!value.is_error() && value.value().is_object()) {
         auto const& object = value.value().as_object();
         is_open = object.get_bool("open"sv).value_or(false);
         save_new = object.get_bool("saveNew"sv).value_or(false);
+        if (auto given_name = object.get_string("name"sv); given_name.has_value())
+            name = *given_name;
         if (auto list = object.get_array("passkeys"sv); list.has_value()) {
             list->for_each([&](JsonValue const& item) {
                 if (!item.is_object())
@@ -349,6 +359,7 @@ void SuperbirdPasskeyStore::set_external_passkeys(ReadonlyBytes serialized)
     m_external = move(passkeys);
     m_is_external_open = is_open;
     m_save_new = save_new;
+    m_external_name = name.is_empty() ? "your password manager"_string : move(name);
 
     // NB: The platform's copy of a passkey that the password manager now has goes away, now that it is safe there.
     if (m_platform) {

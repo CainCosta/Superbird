@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:36:09 +0000
+Subject: [PATCH] about:settings: Search again the settings that a section
+ renders anew
+
+Turning a Superbird module on or off while the search box held text put
+back the whole list, unfiltered, while the box kept its text.
+
+diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
+index 8a88995ed..51181efb6 100644
+--- a/Base/res/ladybird/about-pages/settings.html
++++ b/Base/res/ladybird/about-pages/settings.html
+@@ -1946,6 +1946,15 @@
+             }
+ 
+             searchInput.addEventListener("input", search);
++
++            // NB: A section that renders its settings again (a module turned on or off, passkeys that were loaded) puts
++            //     in rows that the search has not seen. They are searched too, so that the list keeps matching the box.
++            //     The search only changes classes, so it does not wake the observer again.
++            new MutationObserver(() => {
++                if (searchInput.value.trim().length !== 0) {
++                    search();
++                }
++            }).observe(document.querySelector("main") ?? document.body, { childList: true, subtree: true });
+             searchInput.addEventListener("keydown", event => {
+                 if (event.key === "Escape" && searchInput.value.length !== 0) {
+                     event.preventDefault();
