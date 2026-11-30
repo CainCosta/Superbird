@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/BitwardenProvider.h>
@@ -95,10 +96,67 @@ bool BitwardenProvider::is_configured() const
     return !m_email.empty() && !m_protected_symmetric_key.empty();
 }
 
+std::optional<std::string> BitwardenProvider::keyring_account() const
+{
+    if (m_email.empty())
+        return std::nullopt;
+    auto scope = m_store.keyring_scope();
+    if (!scope)
+        return std::nullopt;
+    return scoped_keyring_account(*scope, m_email);
+}
+
 bool BitwardenProvider::has_biometric_unlock() const
 {
-    return is_configured() && m_biometric_enabled && Keyring::is_available()
-        && Keyring::has_secret(KEYRING_SERVICE, m_email);
+    if (!is_configured() || !m_biometric_enabled || !Keyring::is_available())
+        return false;
+    auto account = keyring_account();
+    if (!account)
+        return false;
+    // Builds before per-profile scoping used the bare email as the account name.
+    return Keyring::has_secret(KEYRING_SERVICE, *account) || Keyring::has_secret(KEYRING_SERVICE, m_email);
+}
+
+bool BitwardenProvider::store_user_key_in_keyring(BitwardenSymmetricKey const& key)
+{
+    auto account = keyring_account();
+    if (!account || !key.is_valid())
+        return false;
+    auto key_bytes = key.to_bytes();
+    if (!Keyring::store_secret(KEYRING_SERVICE, *account, key_bytes.span(), true))
+        return false;
+    m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    delete_retired_user_key();
+    return true;
+}
+
+void BitwardenProvider::delete_retired_user_key()
+{
+    if (m_email.empty())
+        return;
+    if (auto retired = m_store.retired_keyring_scope())
+        Keyring::delete_secret(KEYRING_SERVICE, scoped_keyring_account(*retired, m_email));
+}
+
+void BitwardenProvider::delete_user_key_from_keyring()
+{
+    if (auto account = keyring_account())
+        Keyring::delete_secret(KEYRING_SERVICE, *account);
+    delete_retired_user_key();
+    // Same as Local Vault: a profile that had Touch ID on before scoping and hasn't stored a
+    // scoped item since may be relying on the bare-email item, so signing out or turning Touch ID
+    // off removes it as well. Another profile on the same account just needs its password once.
+    if (m_biometric_enabled && !m_email.empty() && m_store.get_meta_string(STORE_NS, "keyring_scoped") != "1")
+        Keyring::delete_secret(KEYRING_SERVICE, m_email);
+}
+
+bool BitwardenProvider::key_fits_account(BitwardenSymmetricKey const& key, bool from_legacy) const
+{
+    // The private key is a MAC'd EncString under the user key, so it decrypting proves the key.
+    if (!m_encrypted_private_key.empty())
+        return BitwardenCrypto::decrypt_bytes(m_encrypted_private_key, key).has_value();
+    // Nothing to check against: trust this profile's own item, never the shared legacy one.
+    return !from_legacy;
 }
 
 std::string BitwardenProvider::ensure_device_identifier()
@@ -444,11 +502,10 @@ void BitwardenProvider::login_with_password(
             m_access_token_expiry = now_epoch() + tok.expires_in - 60;
 
             if (enable_biometric && Keyring::is_available()) {
-                auto key_bytes = m_user_key.to_bytes();
-                m_biometric_enabled = Keyring::store_secret(KEYRING_SERVICE, m_email, key_bytes.span(), true);
+                m_biometric_enabled = store_user_key_in_keyring(m_user_key);
             } else {
+                delete_user_key_from_keyring();
                 m_biometric_enabled = false;
-                Keyring::delete_secret(KEYRING_SERVICE, m_email);
             }
 
             save_persisted_account_config();
@@ -561,11 +618,10 @@ void BitwardenProvider::login_with_api_key(
         cleanse_string(csec_copy);
 
         if (enable_biometric && Keyring::is_available()) {
-            auto key_bytes = m_user_key.to_bytes();
-            m_biometric_enabled = Keyring::store_secret(KEYRING_SERVICE, m_email, key_bytes.span(), true);
+            m_biometric_enabled = store_user_key_in_keyring(m_user_key);
         } else {
+            delete_user_key_from_keyring();
             m_biometric_enabled = false;
-            Keyring::delete_secret(KEYRING_SERVICE, m_email);
         }
 
         save_persisted_account_config();
@@ -611,24 +667,42 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
     };
 
     if (request.method == UnlockMethod::Biometric) {
+        auto account = keyring_account();
+        if (!account) {
+            m_last_error = "Touch ID / Keyring unlock isn't available for this profile.";
+            if (callback)
+                callback(false, m_last_error);
+            return;
+        }
+        // Prefer this profile's own item; fall back to the pre-scoping bare-email item only if
+        // this profile has none yet, and only use it once it's proven to fit this account.
+        bool from_legacy = !Keyring::has_secret(KEYRING_SERVICE, *account)
+            && Keyring::has_secret(KEYRING_SERVICE, m_email);
+
         m_state = ProviderState::Unlocking;
         if (on_changed)
             on_changed();
         Keyring::load_secret_async(
             KEYRING_SERVICE,
-            m_email,
+            from_legacy ? m_email : *account,
             "Unlock Bitwarden (" + m_email + ")",
-            [this, finish_unlock = std::move(finish_unlock), callback](std::optional<SecureBytes> secret, std::string error) mutable {
+            [this, from_legacy, finish_unlock = std::move(finish_unlock), callback](std::optional<SecureBytes> secret, std::string error) mutable {
                 auto key = secret ? BitwardenSymmetricKey::from_bytes(secret->span()) : std::nullopt;
-                if (!key) {
+                if (!key || !key_fits_account(*key, from_legacy)) {
                     m_state = ProviderState::Locked;
-                    m_last_error = error.empty() ? "Biometric unlock failed." : error;
+                    if (key)
+                        m_last_error = "The Touch ID / Keyring key doesn't match this Bitwarden account. "
+                                       "Unlock with your master password once to turn it back on.";
+                    else
+                        m_last_error = error.empty() ? "Biometric unlock failed." : error;
                     if (on_changed)
                         on_changed();
                     if (callback)
                         callback(false, m_last_error);
                     return;
                 }
+                if (from_legacy && store_user_key_in_keyring(*key))
+                    Keyring::delete_secret(KEYRING_SERVICE, m_email);
                 finish_unlock(std::move(*key));
             });
         return;
@@ -652,6 +726,11 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
         return;
     }
 
+    // The master password proves the key, so (re)write this profile's keyring item here. Always
+    // overwrite: an existing item may hold a stale key, which would otherwise keep Touch ID failing.
+    if (m_biometric_enabled && Keyring::is_available())
+        store_user_key_in_keyring(*user_key);
+
     finish_unlock(std::move(*user_key));
 }
 
@@ -669,7 +748,7 @@ void BitwardenProvider::sign_out()
 {
     m_periodic_sync_timer->stop();
     if (!m_email.empty()) {
-        Keyring::delete_secret(KEYRING_SERVICE, m_email);
+        delete_user_key_from_keyring();
         m_store.clear_bitwarden_ciphers(m_email);
     }
     m_store.delete_namespace(STORE_NS);

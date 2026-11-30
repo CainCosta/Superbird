@@ -60,6 +60,16 @@ public:
     bool delete_meta(std::string_view ns, std::string_view key);
     bool delete_namespace(std::string_view ns);
 
+    // Random per-profile prefix for OS keyring account names (see Core/KeyringScope.h).
+    // Empty for a transient store: with no profile on disk there's nothing stable to scope by,
+    // so the OS keyring isn't used at all.
+    std::optional<std::string> keyring_scope();
+
+    // The scope this profile used before it was moved, if any. Keyring items under it are
+    // unreachable through keyring_scope(), so providers delete their own item under this scope
+    // whenever they store or delete under the current one.
+    std::optional<std::string> retired_keyring_scope();
+
     // Local Vault encrypted rows.
     std::vector<StoredLocalVaultRow> load_local_vault_items();
     bool upsert_local_vault_item(StoredLocalVaultRow const& row);
@@ -98,9 +108,10 @@ private:
     };
 
     PasswordsStore() = default;
-    PasswordsStore(NonnullRefPtr<Database::Database>, Statements);
+    PasswordsStore(NonnullRefPtr<Database::Database>, Statements, std::string data_directory);
 
     RefPtr<Database::Database> m_database;
+    std::string m_data_directory;
     Statements m_statements {};
 
     // In-memory fallback when running transiently (no persistent profile dir).

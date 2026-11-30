@@ -96,6 +96,11 @@ private:
     void load_persisted_account_config();
     void save_persisted_account_config();
     std::string ensure_device_identifier();
+    std::optional<std::string> keyring_account() const;
+    bool store_user_key_in_keyring(BitwardenSymmetricKey const& key);
+    void delete_user_key_from_keyring();
+    void delete_retired_user_key();
+    bool key_fits_account(BitwardenSymmetricKey const& key, bool from_legacy) const;
     void send_http(BitwardenHttpRequest const& req, std::function<void(int status, std::string body, std::string net_error)> callback);
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
     void decrypt_cached_ciphers();

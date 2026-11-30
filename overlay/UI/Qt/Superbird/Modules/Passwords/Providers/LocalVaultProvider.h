@@ -73,6 +73,13 @@ private:
     };
 
     bool load_and_decrypt_all_items();
+    std::optional<std::string> keyring_account() const;
+    bool biometric_enabled_in_store() const;
+    bool store_dek_in_keyring();
+    void delete_dek_from_keyring();
+    void delete_retired_dek();
+    void ensure_dek_check();
+    bool keyring_dek_fits_vault();
     bool persist_item(DecryptedItem const& item);
     void clear_decrypted_memory();
     static std::string serialize_item_json(DecryptedItem const& item);

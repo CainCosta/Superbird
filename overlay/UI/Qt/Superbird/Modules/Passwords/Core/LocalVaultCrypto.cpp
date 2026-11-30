@@ -189,4 +189,22 @@ std::optional<std::string> LocalVaultCrypto::decrypt_item(
     return std::string(reinterpret_cast<char const*>(bytes->data()), bytes->size());
 }
 
+std::optional<LocalVaultSealedBlob> LocalVaultCrypto::seal_dek_check(std::span<uint8_t const> dek32)
+{
+    if (dek32.size() != KEY_LENGTH)
+        return std::nullopt;
+    static constexpr std::string_view PLAINTEXT = "superbird-vault-dek-check";
+    return seal_aes_gcm(
+        dek32,
+        { reinterpret_cast<uint8_t const*>(PLAINTEXT.data()), PLAINTEXT.size() },
+        DEK_CHECK_AAD);
+}
+
+bool LocalVaultCrypto::verify_dek_check(std::span<uint8_t const> dek32, LocalVaultSealedBlob const& check)
+{
+    if (dek32.size() != KEY_LENGTH)
+        return false;
+    return open_aes_gcm(dek32, check, DEK_CHECK_AAD).has_value();
+}
+
 }

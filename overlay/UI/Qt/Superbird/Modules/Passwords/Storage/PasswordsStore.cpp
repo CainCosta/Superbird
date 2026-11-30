@@ -10,11 +10,14 @@
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 namespace Superbird::Passwords {
 
@@ -35,6 +38,18 @@ std::string to_std_string(String const& s)
     return std::string(v.characters_without_null_termination(), v.length());
 }
 
+constexpr std::string_view SETTINGS_NS = "settings";
+
+std::string normalized_directory(ByteString const& directory)
+{
+    std::string raw(directory.characters(), directory.length());
+    std::error_code ec;
+    auto canonical = std::filesystem::weakly_canonical(std::filesystem::path(raw), ec);
+    if (ec)
+        return raw;
+    return canonical.string();
+}
+
 int64_t now_epoch_seconds()
 {
     return std::chrono::duration_cast<std::chrono::seconds>(
@@ -44,8 +59,9 @@ int64_t now_epoch_seconds()
 
 } // namespace
 
-PasswordsStore::PasswordsStore(NonnullRefPtr<Database::Database> database, Statements statements)
+PasswordsStore::PasswordsStore(NonnullRefPtr<Database::Database> database, Statements statements, std::string data_directory)
     : m_database(move(database))
+    , m_data_directory(std::move(data_directory))
     , m_statements(statements)
 {
 }
@@ -131,7 +147,47 @@ ErrorOr<NonnullOwnPtr<PasswordsStore>> PasswordsStore::create(ByteString const& 
     st.delete_never_host = TRY(database->prepare_statement("DELETE FROM never_save_hosts WHERE host = :host;"sv));
     st.list_never_hosts = TRY(database->prepare_statement("SELECT host FROM never_save_hosts ORDER BY host ASC;"sv));
 
-    return adopt_own(*new PasswordsStore(move(database), st));
+    return adopt_own(*new PasswordsStore(move(database), st, normalized_directory(data_directory)));
+}
+
+std::optional<std::string> PasswordsStore::keyring_scope()
+{
+    if (!m_database || m_data_directory.empty())
+        return std::nullopt;
+
+    auto scope = get_meta_string(SETTINGS_NS, "keyring_scope");
+    if (keyring_scope_is_current(scope, get_meta_string(SETTINGS_NS, "keyring_scope_directory"), m_data_directory))
+        return scope;
+
+    auto fresh = generate_keyring_scope();
+    if (!fresh)
+        return std::nullopt;
+
+    // Moved profile (its old directory no longer holds a Passwords.db): the old scope belongs to
+    // nobody now, so remember it for cleanup. Copied profile (the original is still there): the
+    // old scope is still the original's, so it must not be touched.
+    auto old_directory = get_meta_string(SETTINGS_NS, "keyring_scope_directory");
+    if (scope && !scope->empty() && old_directory && !old_directory->empty()) {
+        std::error_code ec;
+        auto old_db = std::filesystem::path(*old_directory) / "Passwords.db";
+        if (!std::filesystem::exists(old_db, ec) && !ec)
+            set_meta_string(SETTINGS_NS, "keyring_retired_scope", *scope);
+    }
+
+    if (!set_meta_string(SETTINGS_NS, "keyring_scope", *fresh)
+        || !set_meta_string(SETTINGS_NS, "keyring_scope_directory", m_data_directory))
+        return std::nullopt;
+    return fresh;
+}
+
+std::optional<std::string> PasswordsStore::retired_keyring_scope()
+{
+    if (!m_database)
+        return std::nullopt;
+    auto scope = get_meta_string(SETTINGS_NS, "keyring_retired_scope");
+    if (!scope || scope->empty())
+        return std::nullopt;
+    return scope;
 }
 
 PasswordsStore& PasswordsStore::the()

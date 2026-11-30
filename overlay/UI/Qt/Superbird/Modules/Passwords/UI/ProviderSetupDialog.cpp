@@ -178,7 +178,8 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     layout->addWidget(m_bw_new_device_row);
 
     m_bw_biometric = new QCheckBox("Enable Touch ID / OS Keyring unlock", page);
-    m_bw_biometric->setChecked(Keyring::supports_biometrics());
+    // Opt-in: keeping the vault key in the OS keyring trades the master password for a login session.
+    m_bw_biometric->setChecked(false);
     m_bw_biometric->setEnabled(Keyring::is_available());
     layout->addWidget(m_bw_biometric);
 
@@ -305,7 +306,8 @@ QWidget* ProviderSetupDialog::build_local_vault_tab()
     layout->addLayout(form);
 
     m_lv_biometric = new QCheckBox("Enable Touch ID / OS Keyring unlock", page);
-    m_lv_biometric->setChecked(Keyring::supports_biometrics());
+    // Opt-in: keeping the vault key in the OS keyring trades the passphrase for a login session.
+    m_lv_biometric->setChecked(false);
     m_lv_biometric->setEnabled(Keyring::is_available());
     layout->addWidget(m_lv_biometric);
 

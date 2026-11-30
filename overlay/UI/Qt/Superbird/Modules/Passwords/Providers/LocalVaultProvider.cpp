@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/LocalVaultProvider.h>
@@ -22,6 +23,11 @@ namespace {
 constexpr std::string_view STORE_NS = "local_vault";
 constexpr std::string_view KEYRING_SERVICE = "org.superbird.Superbird.LocalVault";
 constexpr std::string_view KEYRING_ACCOUNT = "vault-dek";
+// Builds before per-profile scoping stored every profile's DEK under this one account name.
+// It is only ever read (and then migrated) after the DEK inside it is proven to fit this vault.
+constexpr std::string_view LEGACY_KEYRING_ACCOUNT = KEYRING_ACCOUNT;
+constexpr std::string_view WRONG_PROFILE_KEY_ERROR = "The Touch ID / Keyring key doesn't match this vault. "
+                                                     "Unlock with your master passphrase once to turn it back on.";
 
 int64_t now_epoch()
 {
@@ -39,6 +45,30 @@ std::string from_qstr(QString const& s)
 {
     auto utf8 = s.toUtf8();
     return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
+}
+
+QJsonObject sealed_blob_to_json(LocalVaultSealedBlob const& blob)
+{
+    QJsonObject obj;
+    obj["nonce"] = to_qstr(base64_encode(blob.nonce));
+    obj["ciphertext"] = to_qstr(base64_encode(blob.ciphertext));
+    obj["tag"] = to_qstr(base64_encode(blob.tag));
+    return obj;
+}
+
+std::optional<LocalVaultSealedBlob> sealed_blob_from_json(std::string_view json)
+{
+    auto obj = QJsonDocument::fromJson(QByteArray(json.data(), static_cast<qsizetype>(json.size()))).object();
+    auto nonce = base64_decode(from_qstr(obj["nonce"].toString()));
+    auto ct = base64_decode(from_qstr(obj["ciphertext"].toString()));
+    auto tag = base64_decode(from_qstr(obj["tag"].toString()));
+    if (!nonce || nonce->size() != 12 || !ct || !tag || tag->size() != 16)
+        return std::nullopt;
+    LocalVaultSealedBlob blob;
+    std::memcpy(blob.nonce.data(), nonce->data(), 12);
+    blob.ciphertext = std::move(*ct);
+    std::memcpy(blob.tag.data(), tag->data(), 16);
+    return blob;
 }
 
 } // namespace
@@ -72,12 +102,76 @@ bool LocalVaultProvider::is_configured() const
         && m_store.get_meta_string(STORE_NS, "wrapped_dek").has_value();
 }
 
+std::optional<std::string> LocalVaultProvider::keyring_account() const
+{
+    auto scope = m_store.keyring_scope();
+    if (!scope)
+        return std::nullopt;
+    return scoped_keyring_account(*scope, KEYRING_ACCOUNT);
+}
+
+bool LocalVaultProvider::biometric_enabled_in_store() const
+{
+    auto enabled = m_store.get_meta_string(STORE_NS, "biometric_enabled");
+    return enabled.has_value() && *enabled == "1";
+}
+
 bool LocalVaultProvider::has_biometric_unlock() const
 {
-    if (!is_configured() || !Keyring::is_available())
+    if (!is_configured() || !Keyring::is_available() || !biometric_enabled_in_store())
         return false;
-    auto enabled = m_store.get_meta_string(STORE_NS, "biometric_enabled");
-    return enabled.has_value() && *enabled == "1" && Keyring::has_secret(KEYRING_SERVICE, KEYRING_ACCOUNT);
+    auto account = keyring_account();
+    if (!account)
+        return false;
+    return Keyring::has_secret(KEYRING_SERVICE, *account) || Keyring::has_secret(KEYRING_SERVICE, LEGACY_KEYRING_ACCOUNT);
+}
+
+bool LocalVaultProvider::store_dek_in_keyring()
+{
+    auto account = keyring_account();
+    if (!account || !Keyring::store_secret(KEYRING_SERVICE, *account, m_dek.span(), true))
+        return false;
+    m_store.set_meta_string(STORE_NS, "keyring_scoped", "1");
+    delete_retired_dek();
+    return true;
+}
+
+void LocalVaultProvider::delete_retired_dek()
+{
+    if (auto retired = m_store.retired_keyring_scope())
+        Keyring::delete_secret(KEYRING_SERVICE, scoped_keyring_account(*retired, KEYRING_ACCOUNT));
+}
+
+void LocalVaultProvider::delete_dek_from_keyring()
+{
+    if (auto account = keyring_account())
+        Keyring::delete_secret(KEYRING_SERVICE, *account);
+    delete_retired_dek();
+    // A profile that had Touch ID on before per-profile scoping, and hasn't stored a scoped item
+    // since, may still be unlocking from the shared legacy item. When the user turns Touch ID off
+    // or resets the vault, that copy has to go too. If it actually was another profile's, that
+    // profile only loses its Touch ID shortcut: its passphrase still unlocks it and re-stores it.
+    if (biometric_enabled_in_store() && m_store.get_meta_string(STORE_NS, "keyring_scoped") != "1")
+        Keyring::delete_secret(KEYRING_SERVICE, LEGACY_KEYRING_ACCOUNT);
+}
+
+void LocalVaultProvider::ensure_dek_check()
+{
+    if (m_dek.size() != LocalVaultCrypto::KEY_LENGTH || m_store.get_meta_string(STORE_NS, "dek_check").has_value())
+        return;
+    if (auto check = LocalVaultCrypto::seal_dek_check(m_dek.span()))
+        m_store.set_meta_string(STORE_NS, "dek_check", QJsonDocument(sealed_blob_to_json(*check)).toJson(QJsonDocument::Compact).toStdString());
+}
+
+bool LocalVaultProvider::keyring_dek_fits_vault()
+{
+    if (auto check_str = m_store.get_meta_string(STORE_NS, "dek_check")) {
+        auto check = sealed_blob_from_json(*check_str);
+        return check && LocalVaultCrypto::verify_dek_check(m_dek.span(), *check) && load_and_decrypt_all_items();
+    }
+    // Vaults from before the key check: an item that decrypts (AES-GCM is authenticated) is the
+    // only proof available. An empty vault can't prove anything, so it needs the passphrase once.
+    return load_and_decrypt_all_items() && !m_items.empty();
 }
 
 bool LocalVaultProvider::setup_vault(std::string_view master_passphrase, bool enable_biometric, std::string& error_out)
@@ -119,6 +213,7 @@ bool LocalVaultProvider::setup_vault(std::string_view master_passphrase, bool en
     wrap_obj["tag"] = to_qstr(base64_encode(wrapped->tag));
 
     m_store.clear_local_vault_items();
+    m_store.delete_meta(STORE_NS, "dek_check");
     bool ok = m_store.set_meta_string(STORE_NS, "kdf_meta", QJsonDocument(kdf_obj).toJson(QJsonDocument::Compact).toStdString())
         && m_store.set_meta_string(STORE_NS, "wrapped_dek", QJsonDocument(wrap_obj).toJson(QJsonDocument::Compact).toStdString());
     if (!ok) {
@@ -130,15 +225,16 @@ bool LocalVaultProvider::setup_vault(std::string_view master_passphrase, bool en
     m_dek = std::move(*dek);
     m_state = ProviderState::Unlocked;
     m_last_error.clear();
+    ensure_dek_check();
 
     if (enable_biometric && Keyring::is_available()) {
-        if (Keyring::store_secret(KEYRING_SERVICE, KEYRING_ACCOUNT, m_dek.span(), true))
+        if (store_dek_in_keyring())
             m_store.set_meta_string(STORE_NS, "biometric_enabled", "1");
         else
             m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
     } else {
+        delete_dek_from_keyring();
         m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
-        Keyring::delete_secret(KEYRING_SERVICE, KEYRING_ACCOUNT);
     }
 
     if (on_changed)
@@ -151,11 +247,12 @@ bool LocalVaultProvider::enable_biometric_unlock(bool enable)
     if (m_state != ProviderState::Unlocked || m_dek.size() != LocalVaultCrypto::KEY_LENGTH)
         return false;
     if (enable) {
-        if (!Keyring::store_secret(KEYRING_SERVICE, KEYRING_ACCOUNT, m_dek.span(), true))
+        ensure_dek_check();
+        if (!store_dek_in_keyring())
             return false;
         m_store.set_meta_string(STORE_NS, "biometric_enabled", "1");
     } else {
-        Keyring::delete_secret(KEYRING_SERVICE, KEYRING_ACCOUNT);
+        delete_dek_from_keyring();
         m_store.set_meta_string(STORE_NS, "biometric_enabled", "0");
     }
     if (on_changed)
@@ -173,14 +270,26 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
     }
 
     if (request.method == UnlockMethod::Biometric) {
+        auto account = keyring_account();
+        if (!account) {
+            m_last_error = "Touch ID / Keyring unlock isn't available for this profile.";
+            if (callback)
+                callback(false, m_last_error);
+            return;
+        }
+        // Prefer this profile's own item. Fall back to the pre-scoping shared item only if this
+        // profile has none yet; the key check below decides whether it really is ours.
+        bool from_legacy = !Keyring::has_secret(KEYRING_SERVICE, *account)
+            && Keyring::has_secret(KEYRING_SERVICE, LEGACY_KEYRING_ACCOUNT);
+
         m_state = ProviderState::Unlocking;
         if (on_changed)
             on_changed();
         Keyring::load_secret_async(
             KEYRING_SERVICE,
-            KEYRING_ACCOUNT,
+            from_legacy ? std::string(LEGACY_KEYRING_ACCOUNT) : *account,
             "Unlock Superbird Local Vault",
-            [this, callback = std::move(callback)](std::optional<SecureBytes> secret, std::string error) {
+            [this, from_legacy, callback = std::move(callback)](std::optional<SecureBytes> secret, std::string error) {
                 if (!secret || secret->size() != LocalVaultCrypto::KEY_LENGTH) {
                     m_state = ProviderState::Locked;
                     m_last_error = error.empty() ? "Biometric unlock failed." : error;
@@ -191,16 +300,19 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
                     return;
                 }
                 m_dek = std::move(*secret);
-                if (!load_and_decrypt_all_items()) {
+                if (!keyring_dek_fits_vault()) {
                     clear_decrypted_memory();
                     m_state = ProviderState::Locked;
-                    m_last_error = "Failed to decrypt local vault items.";
+                    m_last_error = std::string(WRONG_PROFILE_KEY_ERROR);
                     if (on_changed)
                         on_changed();
                     if (callback)
                         callback(false, m_last_error);
                     return;
                 }
+                ensure_dek_check();
+                if (from_legacy && store_dek_in_keyring())
+                    Keyring::delete_secret(KEYRING_SERVICE, LEGACY_KEYRING_ACCOUNT);
                 m_state = ProviderState::Unlocked;
                 m_last_error.clear();
                 if (on_changed)
@@ -277,6 +389,14 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
             callback(false, m_last_error);
         return;
     }
+
+    // The passphrase proves this DEK is right, so this is where older vaults pick up their key
+    // check and where the per-profile keyring item is (re)written. Always overwrite rather than
+    // only filling a gap: an existing item can hold a stale key (e.g. Passwords.db restored from
+    // a backup), and leaving it would keep Touch ID failing after the user did what it asked.
+    ensure_dek_check();
+    if (biometric_enabled_in_store() && Keyring::is_available())
+        store_dek_in_keyring();
 
     m_state = ProviderState::Unlocked;
     m_last_error.clear();
@@ -461,7 +581,7 @@ bool LocalVaultProvider::delete_login(std::string_view id)
 bool LocalVaultProvider::reset_vault()
 {
     clear_decrypted_memory();
-    Keyring::delete_secret(KEYRING_SERVICE, KEYRING_ACCOUNT);
+    delete_dek_from_keyring();
     m_store.clear_local_vault_items();
     m_store.delete_namespace(STORE_NS);
     m_state = ProviderState::Unconfigured;

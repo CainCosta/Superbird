@@ -36,6 +36,7 @@ public:
     static constexpr size_t KEY_LENGTH = 32;
     static constexpr std::string_view DEK_WRAP_AAD = "superbird-vault-dek-v1";
     static constexpr std::string_view ITEM_AAD_PREFIX = "superbird-vault-v1|";
+    static constexpr std::string_view DEK_CHECK_AAD = "superbird-vault-dek-check-v1";
 
     static std::optional<SecureBytes> generate_dek();
     static std::optional<LocalVaultKdfParams> create_default_kdf_params(
@@ -74,6 +75,11 @@ public:
         std::span<uint8_t const> dek32,
         std::string_view item_id,
         LocalVaultSealedBlob const& blob);
+
+    // Key-check value stored next to the vault, so a DEK read back from the OS keyring can be
+    // proven to belong to this vault before anything is decrypted or written with it.
+    static std::optional<LocalVaultSealedBlob> seal_dek_check(std::span<uint8_t const> dek32);
+    static bool verify_dek_check(std::span<uint8_t const> dek32, LocalVaultSealedBlob const& check);
 };
 
 }
