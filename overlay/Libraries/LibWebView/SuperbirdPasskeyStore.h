@@ -62,6 +62,8 @@ private:
     HashMap<u64, PendingWrite> m_pending_writes;
     // The passkeys that the vault was asked to remove, by the ID of the request, until it answers.
     HashMap<u64, PublicKeyCredentialSource> m_pending_removals;
+    // The IDs of the passkeys in the vault's last push, including those hidden by a pending removal.
+    Vector<ByteBuffer> m_vault_ids;
 };
 
 }

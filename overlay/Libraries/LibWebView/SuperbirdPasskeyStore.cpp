@@ -235,6 +235,22 @@ void SuperbirdPasskeyStore::set_external_passkeys(ReadonlyBytes serialized)
         }
     }
 
+    // NB: A closed vault keeps nothing here, not even the passkeys whose removal it has not answered yet. A late
+    //     answer then finds nothing to restore, whichever vault is open by then.
+    if (!is_open) {
+        for (auto& passkey : passkeys)
+            secure_zero(passkey.private_key.data(), passkey.private_key.size());
+        passkeys.clear();
+        for (auto& [request_id, removed] : m_pending_removals)
+            secure_zero(removed.private_key.data(), removed.private_key.size());
+        m_pending_removals.clear();
+    }
+
+    // NB: What the vault holds right now, so that a failed removal only brings back a passkey that is still in it.
+    m_vault_ids.clear();
+    for (auto const& passkey : passkeys)
+        m_vault_ids.append(MUST(ByteBuffer::copy(passkey.id)));
+
     // NB: A passkey whose removal the vault has not answered yet stays out.
     passkeys.remove_all_matching([&](auto& credential) {
         for (auto const& [request_id, removed] : m_pending_removals) {
@@ -274,7 +290,8 @@ void SuperbirdPasskeyStore::did_write_external_passkey(u64 request_id, bool ok)
         auto removed = m_pending_removals.take(request_id);
         if (!removed.has_value())
             return;
-        if (ok || !m_is_external_open) {
+        bool still_in_vault = m_vault_ids.contains_slow(removed->id);
+        if (ok || !m_is_external_open || !still_in_vault) {
             secure_zero(removed->private_key.data(), removed->private_key.size());
             return;
         }
