@@ -16,6 +16,7 @@
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabController.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabFilter.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabView.h>
+#include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabViewAccessible.h>
 
 #include <QAction>
 #include <QApplication>
@@ -152,6 +153,13 @@ TreeTabView::TreeTabView(TreeTabController& controller, QWidget* parent)
     , m_controller(controller)
 {
     setObjectName("LadybirdTreeTabView");
+    setAccessibleName("Tabs");
+
+    static bool accessibility_factory_installed = false;
+    if (!accessibility_factory_installed) {
+        QAccessible::installFactory(tree_tab_accessibility_factory);
+        accessibility_factory_installed = true;
+    }
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -195,7 +203,10 @@ TreeTabView::TreeTabView(TreeTabController& controller, QWidget* parent)
     update_chrome_style();
 }
 
-TreeTabView::~TreeTabView() = default;
+TreeTabView::~TreeTabView()
+{
+    forget_accessible_items(true);
+}
 
 void TreeTabView::rebuild_rows()
 {
@@ -206,6 +217,130 @@ void TreeTabView::rebuild_rows()
     // NB: The hovered row is an index, which now may name another tab, or none.
     update_hover_from_cursor();
     viewport()->update();
+    notify_accessibility_of_new_rows();
+}
+
+Vector<TreeTabView::ShownTab> TreeTabView::shown_tabs() const
+{
+    Vector<ShownTab> tabs;
+    auto pinned = m_controller.pinned_tabs();
+    for (size_t i = 0; i < pinned.size(); ++i) {
+        if (pinned[i])
+            tabs.append({ .tab = pinned[i], .is_pinned = true, .index = static_cast<int>(i) });
+    }
+    for (size_t i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i].tab)
+            tabs.append({ .tab = m_rows[i].tab, .is_pinned = false, .index = static_cast<int>(i) });
+    }
+    return tabs;
+}
+
+Optional<TreeTabView::ShownTab> TreeTabView::shown_tab_for(Tab const* tab) const
+{
+    if (!tab)
+        return {};
+    for (auto const& shown : shown_tabs()) {
+        if (shown.tab == tab)
+            return shown;
+    }
+    return {};
+}
+
+Optional<TreeTabView::ShownTab> TreeTabView::shown_tab_at(QPoint const& viewport_pos) const
+{
+    auto hit = hit_test(viewport_pos);
+    if (hit.index < 0)
+        return {};
+    if (hit.is_pinned) {
+        auto pinned = m_controller.pinned_tabs();
+        if (hit.index >= static_cast<int>(pinned.size()) || !pinned[static_cast<size_t>(hit.index)])
+            return {};
+        return ShownTab { .tab = pinned[static_cast<size_t>(hit.index)], .is_pinned = true, .index = hit.index };
+    }
+    if (hit.index >= static_cast<int>(m_rows.size()) || !m_rows[static_cast<size_t>(hit.index)].tab)
+        return {};
+    return ShownTab { .tab = m_rows[static_cast<size_t>(hit.index)].tab, .is_pinned = false, .index = hit.index };
+}
+
+QRect TreeTabView::shown_tab_rect(ShownTab const& shown) const
+{
+    auto pinned = compute_pinned_layout();
+    if (shown.is_pinned)
+        return pinned_tile_rect(pinned, shown.index);
+    return tree_row_rect(shown.index, pinned.total_height);
+}
+
+VisibleTreeRow const* TreeTabView::row_for(ShownTab const& shown) const
+{
+    if (shown.is_pinned || shown.index < 0 || shown.index >= static_cast<int>(m_rows.size()))
+        return nullptr;
+    return &m_rows[static_cast<size_t>(shown.index)];
+}
+
+void TreeTabView::show_context_menu_for(ShownTab const& shown, QPoint const& global_position)
+{
+    if (shown.is_pinned) {
+        if (auto* menu = shown.tab->context_menu())
+            execute_context_menu(*menu, global_position);
+        return;
+    }
+    if (auto const* row = row_for(shown))
+        m_controller.show_context_menu_for_node(row->node_id, global_position);
+}
+
+QAccessibleInterface* TreeTabView::accessible_item_for(Tab& tab) const
+{
+    if (auto id = m_accessible_item_ids.get(&tab); id.has_value()) {
+        if (auto* item = QAccessible::accessibleInterface(*id))
+            return item;
+    }
+    auto* item = new TreeTabItemAccessible(const_cast<TreeTabView*>(this), &tab);
+    m_accessible_item_ids.set(&tab, QAccessible::registerAccessibleInterface(item));
+    return item;
+}
+
+// An item of a tab the view no longer shows would point at nothing, or at another tab at the same address.
+void TreeTabView::forget_accessible_items(bool all)
+{
+    Vector<Tab const*> gone;
+    for (auto const& [tab, id] : m_accessible_item_ids) {
+        if (all || !shown_tab_for(tab).has_value())
+            gone.append(tab);
+    }
+    for (auto const* tab : gone) {
+        if (auto id = m_accessible_item_ids.take(tab); id.has_value())
+            QAccessible::deleteAccessibleInterface(*id);
+    }
+}
+
+void TreeTabView::notify_accessibility_of_tab_changes()
+{
+    if (!QAccessible::isActive())
+        return;
+    for (auto const& [tab, id] : m_accessible_item_ids) {
+        auto* item = QAccessible::accessibleInterface(id);
+        if (!item || !item->isValid())
+            continue;
+        QAccessibleEvent name_changed(item, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&name_changed);
+        QAccessibleEvent description_changed(item, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&description_changed);
+    }
+}
+
+QRect TreeTabView::visible_tree_area() const
+{
+    auto top = TREE_TOP_PADDING + compute_pinned_layout().total_height;
+    return { 0, top, viewport()->width(), max(0, viewport()->height() - top) };
+}
+
+void TreeTabView::notify_accessibility_of_new_rows()
+{
+    forget_accessible_items(false);
+    if (!QAccessible::isActive())
+        return;
+    QAccessibleEvent event(this, QAccessible::ObjectReorder);
+    QAccessible::updateAccessibility(&event);
 }
 
 // Hover follows the pointer, but rows can move under a still pointer (a drop, a close, a restore), and a drag that
@@ -1064,17 +1199,8 @@ void TreeTabView::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
 
-    if (hit.is_pinned) {
-        auto pinned = m_controller.pinned_tabs();
-        if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)]) {
-            if (auto* menu = pinned[static_cast<size_t>(hit.index)]->context_menu())
-                execute_context_menu(*menu, event->globalPos());
-        }
-        return;
-    }
-
-    if (hit.index < static_cast<int>(m_rows.size()))
-        m_controller.show_context_menu_for_node(m_rows[static_cast<size_t>(hit.index)].node_id, event->globalPos());
+    if (auto shown = shown_tab_at(event->pos()); shown.has_value())
+        show_context_menu_for(*shown, event->globalPos());
 }
 
 void TreeTabView::keyPressEvent(QKeyEvent* event)

@@ -24,6 +24,8 @@ if (SUPERBIRD_MODULE_TREE_TABS)
         Superbird/Modules/TreeTabs/TreeTabStore.h
         Superbird/Modules/TreeTabs/TreeTabView.cpp
         Superbird/Modules/TreeTabs/TreeTabView.h
+        Superbird/Modules/TreeTabs/TreeTabViewAccessible.cpp
+        Superbird/Modules/TreeTabs/TreeTabViewAccessible.h
         Superbird/Modules/TreeTabs/TreeTabsActions.cpp
         Superbird/Modules/TreeTabs/TreeTabsActions.h
         Superbird/Modules/TreeTabs/TreeTabsModule.cpp
