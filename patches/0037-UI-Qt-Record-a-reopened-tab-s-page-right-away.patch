@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:40:00 +0000
+Subject: [PATCH] UI/Qt: Record a reopened tab's page right away
+
+Reopening a closed tab deletes its rows from the session database at
+once, but the new tab's own row says about:blank until the session
+store's next flush, up to 30 seconds later. A crash in that window
+brought the tab back blank on the next launch. Hand the store the tab's
+page as it's reopened and flush it straight away.
+
+diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
+index 60451540d..93de4eecd 100644
+--- a/UI/Qt/Application.cpp
++++ b/UI/Qt/Application.cpp
+@@ -2113,6 +2113,11 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+             tab_to_activate = &tab;
+         reopened_tabs.append({ .previous_session_tab_id = closed_tab.session_tab_id, .tab = &tab });
+ 
++        // Taking the closed unit deleted its rows, and the reopened tab's own row says about:blank until the next flush.
++        // The tab's page is recorded now, so that a crash before then doesn't bring it back blank.
++        if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value())
++            session.update_tab_state({ .tab_id = *session_tab_id, .history = closed_tab.history, .url = closed_tab.active_url });
++
+         if (!closed_tab.history.has_value() || tab.view().restore_session_history_from_snapshot(closed_tab.history.release_value()).is_error())
+             tab.navigate(closed_tab.active_url);
+ 
+@@ -2132,6 +2137,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+             window->activate_tab(index);
+     }
+     window->superbird().on_tabs_reopened(unit.id, reopened_tabs);
++    session.flush_dirty_state();
+ 
+     update_reopen_recently_closed_actions();
+ }
