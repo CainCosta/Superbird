@@ -20,6 +20,8 @@
 
 #include <openssl/sha.h>
 
+#include <vector>
+
 namespace Superbird::Passwords {
 
 PasswordManagerService& PasswordManagerService::the()
@@ -423,12 +425,17 @@ void PasswordManagerService::classify_submitted_credential(
     std::string_view origin_url,
     std::string_view username,
     std::string_view password,
-    std::function<void(SaveMatchInfo)> callback)
+    std::function<void(SaveMatchInfo)> callback,
+    std::optional<ProviderKind> only_provider)
 {
     if (!callback)
         return;
 
+    // Saving to one vault asks about that vault alone, so a match in another vault can't hide one in it.
     auto matches = match_for_url(origin_url);
+    if (only_provider.has_value()) {
+        std::erase_if(matches, [&](CredentialSummary const& match) { return match.provider != *only_provider; });
+    }
 
     // A form with a password field alone (signing in again, or a site that asked for the username on an earlier
     // page this tab didn't see) names no username. With a single login for the site, that's the one it's about.

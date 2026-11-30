@@ -742,22 +742,12 @@ void PasswordsModule::offer_to_save(Ladybird::Tab& tab, PendingLogin login)
 void PasswordsModule::save_login(Ladybird::Tab& tab, PendingLogin login, Passwords::ProviderKind kind)
 {
     auto& svc = Passwords::PasswordManagerService::the();
-    auto* provider = svc.provider(kind);
-    if (!provider)
+    if (!svc.provider(kind))
         return;
 
-    if (provider->status() == Passwords::ProviderState::Unlocked) {
-        create_login(tab, login, kind);
-        return;
-    }
-
-    wait_for_unlock(tab, kind, [this, tab_ptr = QPointer(&tab), login, kind](bool unlocked) mutable {
-        if (!tab_ptr || !unlocked) {
-            Passwords::cleanse_string(login.password);
-            return;
-        }
-        // Now that the vault is open, it may turn out to have this login already, or this username with an older
-        // password. The user asked to save, so bring that login up to date instead of adding a second one.
+    // The vault may have this username already (it may have been locked when the bar came up, or the match was in
+    // another vault). The user asked to save, so bring that login up to date instead of adding a second one.
+    auto save_into_unlocked = [this, kind](Ladybird::Tab& tab, PendingLogin login) {
         auto origin_url = login.origin_url;
         auto username = login.username;
         auto password = login.password;
@@ -765,13 +755,13 @@ void PasswordsModule::save_login(Ladybird::Tab& tab, PendingLogin login, Passwor
             origin_url,
             username,
             password,
-            [this, tab_ptr, login, kind](Passwords::PasswordManagerService::SaveMatchInfo match_info) mutable {
+            [this, tab_ptr = QPointer(&tab), login, kind](Passwords::PasswordManagerService::SaveMatchInfo match_info) mutable {
                 using Kind = Passwords::PasswordManagerService::SaveMatchInfo::Kind;
                 if (!tab_ptr) {
                     Passwords::cleanse_string(login.password);
                     return;
                 }
-                if (match_info.existing.has_value() && match_info.existing->provider == kind) {
+                if (match_info.existing.has_value()) {
                     if (match_info.kind == Kind::AlreadyIdentical) {
                         if (auto* bar = save_bar_for(*tab_ptr))
                             bar->show_saved_notice(*tab_ptr, QString("%1 already has this login.").arg(provider_display_name(kind)));
@@ -782,8 +772,23 @@ void PasswordsModule::save_login(Ladybird::Tab& tab, PendingLogin login, Passwor
                     create_login(*tab_ptr, login, kind);
                 }
                 Passwords::cleanse_string(login.password);
-            });
+            },
+            kind);
         Passwords::cleanse_string(password);
+        Passwords::cleanse_string(login.password);
+    };
+
+    if (svc.provider(kind)->status() == Passwords::ProviderState::Unlocked) {
+        save_into_unlocked(tab, std::move(login));
+        return;
+    }
+
+    wait_for_unlock(tab, kind, [tab_ptr = QPointer(&tab), login, save_into_unlocked](bool unlocked) mutable {
+        if (!tab_ptr || !unlocked) {
+            Passwords::cleanse_string(login.password);
+            return;
+        }
+        save_into_unlocked(*tab_ptr, login);
         Passwords::cleanse_string(login.password);
     });
 }
