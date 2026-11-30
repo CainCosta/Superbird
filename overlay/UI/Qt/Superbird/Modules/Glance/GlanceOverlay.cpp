@@ -14,6 +14,10 @@
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
 
+#if defined(AK_OS_MACOS)
+#    include <UI/Qt/MacWindow.h>
+#endif
+
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -175,7 +179,17 @@ void GlanceOverlay::update_chrome_style()
     m_back->setIcon(Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Back, panel.body));
     m_reload->setIcon(Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Reload, panel.body));
     m_close->setIcon(Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Close, panel.body));
+    clip_sheet();
     update();
+}
+
+// NB: AppKit doesn't clip a native view to its parent's bounds, so until the page in the sheet has its size, it can show
+//     past the sheet's edges. The sheet's own view clips it, to the sheet's rounded corners too.
+void GlanceOverlay::clip_sheet()
+{
+#if defined(AK_OS_MACOS)
+    Ladybird::round_appkit_view_corners(*m_sheet, SHEET_RADIUS, Ladybird::Theme::panel().edge);
+#endif
 }
 
 QRect GlanceOverlay::sheet_geometry() const
@@ -195,6 +209,7 @@ void GlanceOverlay::sync_geometry()
 void GlanceOverlay::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    clip_sheet();
     if (m_tab && m_tab->is_loaded())
         m_tab->view().set_page_dim(1);
 }

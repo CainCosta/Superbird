@@ -58,6 +58,7 @@ private:
 
     void sync_geometry();
     QRect sheet_geometry() const;
+    void clip_sheet();
 
     QPointer<Ladybird::Tab> m_tab;
     QFrame* m_sheet { nullptr };
