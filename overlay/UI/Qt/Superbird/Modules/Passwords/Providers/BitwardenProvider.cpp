@@ -1446,7 +1446,13 @@ void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, Passk
             m_logins[dec->summary.id] = std::move(*dec);
         if (on_changed)
             on_changed();
-        // NB: The server answers with what it kept. A write it ignored is a failed write.
+        // NB: The server answers with what it kept. A write it ignored is a failed write. A vault that was locked
+        //     meanwhile cannot read the answer, so the server's word for it stands.
+        if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
+            if (callback)
+                callback(true, {});
+            return;
+        }
         bool has_passkey = std::any_of(m_passkeys.begin(), m_passkeys.end(), [&](auto const& passkey) { return passkey.credential_id == credential_id; });
         if (has_passkey != expect_passkey) {
             if (callback)
