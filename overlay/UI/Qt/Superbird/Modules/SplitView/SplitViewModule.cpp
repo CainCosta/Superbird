@@ -299,6 +299,10 @@ void SplitViewModule::hide_split()
     auto& tabs = m_window.tab_widget();
     auto host = m_host;
     m_host = nullptr;
+    // A page that had focus in the split keeps the keyboard once it's back in the window, rather than Qt handing focus
+    // to the next widget in line (the tab sidebar's filter field) as the host goes away.
+    auto* focus = QApplication::focusWidget();
+    bool split_had_focus = focus && host->isAncestorOf(focus);
     host->release_tabs();
     tabs.set_page_host(nullptr);
     if (m_layout) {
@@ -311,6 +315,10 @@ void SplitViewModule::hide_split()
     host->hide();
     host->deleteLater();
     m_changing = false;
+    if (split_had_focus) {
+        if (auto* current = m_window.current_tab(); current && current->is_loaded())
+            current->view().setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void SplitViewModule::relayout()
