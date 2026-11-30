@@ -194,6 +194,23 @@ static void test_byline_from_markup()
     EXPECT(article.byline == "Grace Hopper");
 }
 
+static void test_byline_skips_authority_control_and_navigation()
+{
+    // Wikipedia: no author, and an "Authority control databases" navbox near the end.
+    std::string page = article_page({}, "<div class=\"navbox authority-control\" role=\"navigation\"><div class=\"navbox-title\">Authority control databases</div></div>"
+                                        "<table class=\"authority-control\"><tr><th>Authority control</th></tr></table>");
+    auto at = page.find("<meta name=\"author\" content=\"Ada Lovelace\">");
+    page.erase(at, std::string("<meta name=\"author\" content=\"Ada Lovelace\">").size());
+    auto article = extract_article(page, "https://en.wikipedia.org/wiki/Example");
+    EXPECT(article.byline.empty());
+
+    // An author link inside navigation is about some other page.
+    std::string nav_page = article_page({}, "<nav><a class=\"author-link\" href=\"/u/x\">Other Writer</a></nav><span class=\"c-byline__author\">Grace Hopper</span>");
+    at = nav_page.find("<meta name=\"author\" content=\"Ada Lovelace\">");
+    nav_page.erase(at, std::string("<meta name=\"author\" content=\"Ada Lovelace\">").size());
+    EXPECT(extract_article(nav_page, "https://example.com/").byline == "Grace Hopper");
+}
+
 static void test_scoring_prefers_dense_prose_over_link_lists()
 {
     std::string html = "<html><body><div class=\"links\">";
@@ -453,6 +470,7 @@ int main()
     test_extracts_article_and_metadata();
     test_title_and_site_fallbacks();
     test_byline_from_markup();
+    test_byline_skips_authority_control_and_navigation();
     test_scoring_prefers_dense_prose_over_link_lists();
     test_relative_urls_resolve_against_base();
     test_sanitizes_scripts_frames_forms_and_handlers();
