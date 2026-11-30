@@ -111,9 +111,19 @@ static std::string to_std_string(String const& string)
     return std::string(view.characters_without_null_termination(), view.length());
 }
 
-static ByteString to_byte_string(std::string const& string)
+static ErrorOr<String> to_ak_string(std::string const& string)
 {
-    return ByteString(string.data(), string.size());
+    return String::from_utf8(StringView { string.data(), string.size() });
+}
+
+// Builds before this fix bound names as ByteString, which SQLite keeps as a BLOB,
+// and read_text() rejects those. Accept both so workspaces already on disk load.
+static ErrorOr<std::string> read_text_or_blob(Database::ResultRow& row, StringView column, size_t max_bytes)
+{
+    if (auto text = row.read_text(column, max_bytes); !text.is_error())
+        return to_std_string(text.value());
+    auto blob = TRY(row.read_blob(column, max_bytes));
+    return std::string(reinterpret_cast<char const*>(blob.data()), blob.size());
 }
 
 Workspaces::WorkspaceRows WorkspaceStore::load_window(Workspaces::WindowKey window)
@@ -139,8 +149,8 @@ Workspaces::WorkspaceRows WorkspaceStore::load_window(Workspaces::WindowKey wind
         rows.workspaces.push_back({
             .window = window,
             .id = TRY(row.read_integer<i64>("workspace_id"sv)),
-            .name = to_std_string(TRY(row.read_text("name"sv, MAXIMUM_TEXT_BYTES))),
-            .icon = to_std_string(TRY(row.read_text("icon"sv, MAXIMUM_TEXT_BYTES))),
+            .name = TRY(read_text_or_blob(row, "name"sv, MAXIMUM_TEXT_BYTES)),
+            .icon = TRY(read_text_or_blob(row, "icon"sv, MAXIMUM_TEXT_BYTES)),
             .tint = tint.has_value() ? std::optional<uint32_t>(static_cast<uint32_t>(*tint & 0xFFFFFF)) : std::nullopt,
             .position = TRY(row.read_integer<i64>("position"sv)),
             .is_active = TRY(row.read_bool("is_active"sv)),
@@ -182,8 +192,8 @@ void WorkspaceStore::save_window(Workspaces::WindowKey window, Workspaces::Works
             TRY(m_database->try_execute_bound_statement(m_statements.insert_workspace, [&](auto& bind) -> ErrorOr<void> {
                 TRY(bind("session_window_id"sv, i64 { window }));
                 TRY(bind("workspace_id"sv, i64 { row.id }));
-                TRY(bind("name"sv, to_byte_string(row.name)));
-                TRY(bind("icon"sv, to_byte_string(row.icon)));
+                TRY(bind("name"sv, TRY(to_ak_string(row.name))));
+                TRY(bind("icon"sv, TRY(to_ak_string(row.icon))));
                 TRY(bind("tint"sv, row.tint.has_value() ? Optional<i64> { static_cast<i64>(*row.tint) } : Optional<i64> {}));
                 TRY(bind("position"sv, i64 { row.position }));
                 TRY(bind("is_active"sv, i64 { row.is_active ? 1 : 0 }));

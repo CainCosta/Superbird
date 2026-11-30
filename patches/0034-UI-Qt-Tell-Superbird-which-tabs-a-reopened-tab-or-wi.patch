@@ -12,10 +12,51 @@ unit's id through ClosedSessionUnit, and hand them to the window's
 Superbird host once the tabs exist.
 
 diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
-index e2ff086b7..4a33ee626 100644
+index e2ff086b7..a0f91213b 100644
 --- a/UI/Qt/Application.cpp
 +++ b/UI/Qt/Application.cpp
-@@ -2088,6 +2088,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+@@ -1858,12 +1858,26 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+         return;
+ 
+     auto restore_tabs = [window = QPointer<BrowserWindow>(&window), unit_ids = AK::move(unit_ids)] {
+-        // A window that still shows only the new tab page it opened with is taken over by the tabs restored first.
++        // A window that still shows only the start page it opened with (the new tab page, or the welcome page on a
++        // first run) is taken over by the tabs restored first. Pinned tabs come back on their own at launch, so they
++        // don't count.
+         QPointer<Tab> new_tab_page;
+-        if (window && window->tab_count() == 1) {
+-            auto* tab = window->tab_at(0);
+-            if (tab->view().url() == Application::settings().new_tab_page_url() && !tab->view().navigate_back_action().enabled())
+-                new_tab_page = tab;
++        if (window) {
++            Tab* only_unpinned_tab = nullptr;
++            size_t unpinned_tab_count = 0;
++            for (int i = 0; i < window->tab_count(); ++i) {
++                auto* tab = window->tab_at(i);
++                if (tab->is_pinned())
++                    continue;
++                ++unpinned_tab_count;
++                only_unpinned_tab = tab;
++            }
++            if (unpinned_tab_count == 1) {
++                auto const& url = only_unpinned_tab->view().url();
++                auto is_start_page = url == Application::settings().new_tab_page_url() || url == URL::about_welcome();
++                if (is_start_page && !only_unpinned_tab->view().navigate_back_action().enabled())
++                    new_tab_page = only_unpinned_tab;
++            }
+         }
+ 
+         // NB: The units are listed most recently closed first, and reopening them oldest first keeps their order.
+@@ -1872,7 +1886,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+             Application::the().reopen_recently_closed_tab(window, unit_ids[i - 1], reopen_closed_window);
+         }
+ 
+-        if (new_tab_page && window->tab_count() > 1)
++        if (new_tab_page && window && window->tab_count() > 1)
+             window->close_tab_without_keeping_it(window->tab_index(new_tab_page));
+     };
+     auto question = tab_count == 1 ? QStringLiteral("Restore the tab you had open?") : qformatted("Restore the {} tabs you had open?", tab_count);
+@@ -2088,6 +2102,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
  
      QPointer<Tab> tab_to_activate;
      i64 restored_tab_index = 0;
@@ -23,7 +64,7 @@ index e2ff086b7..4a33ee626 100644
      for (auto& closed_tab : unit.tabs) {
          auto location = next_insertion_index.has_value() ? BrowserWindow::TabLocation::at_index(*next_insertion_index) : BrowserWindow::TabLocation::end();
          auto& tab = window->create_new_tab(Web::HTML::ActivateTab::No, location);
-@@ -2096,6 +2097,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+@@ -2096,6 +2111,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
  
          if (restored_tab_index == unit.active_tab_index)
              tab_to_activate = &tab;
@@ -31,7 +72,7 @@ index e2ff086b7..4a33ee626 100644
  
          if (!closed_tab.history.has_value() || tab.view().restore_session_history_from_snapshot(closed_tab.history.release_value()).is_error())
              tab.navigate(closed_tab.active_url);
-@@ -2115,6 +2117,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+@@ -2115,6 +2131,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
          if (auto index = window->tab_index(tab_to_activate); index >= 0)
              window->activate_tab(index);
      }

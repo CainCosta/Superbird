@@ -148,6 +148,12 @@ void TreeTabController::on_tab_pinned_changed(Tab& tab)
 
 void TreeTabController::on_active_tab_changed(Tab* tab)
 {
+    // While a closing window tears its tabs down, the current tab hops onto whatever is left, which can be a
+    // tab inside a collapsed branch. Revealing it then would expand the branch and save that, so a reopened
+    // window would come back with the branch open.
+    if (m_window.is_window_close_approved())
+        return;
+
     if (tab && !tab->is_pinned()) {
         if (auto node_id = m_model.node_id_for_tab(tab); node_id.has_value()) {
             if (m_model.reveal_node(*node_id))
