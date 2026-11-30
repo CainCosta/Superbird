@@ -370,6 +370,14 @@ void PasswordsModule::attach_view(TabState& state)
                 return;
             hide_inline_popover();
             if (auto* st = state_for(tab_ptr.data())) {
+                auto incoming = url.origin();
+                st->outgoing_origins.clear();
+                for (auto const& origin : { st->committed_origin, st->last_field_origin }) {
+                    if (origin.has_value() && !origin->is_same_origin(incoming)
+                        && !st->outgoing_origins.contains_slow(*origin))
+                        st->outgoing_origins.append(*origin);
+                }
+                st->dismissed_field.clear();
                 st->focused_field_kind = Passwords::AutofillFieldKind::None;
                 st->focused_frame_origin.clear();
                 st->focused_input_rect.clear();
@@ -381,8 +389,12 @@ void PasswordsModule::attach_view(TabState& state)
                 return;
             if (finish_duo_in(*tab_ptr, url))
                 return;
-            if (auto* st = state_for(tab_ptr.data()))
+            if (auto* st = state_for(tab_ptr.data())) {
+                st->committed_origin = url.origin();
+                st->last_field_origin.clear();
+                st->outgoing_origins.clear();
                 update_action(*st);
+            }
         },
     });
 
@@ -510,7 +522,17 @@ void PasswordsModule::handle_focused_field_changed(
     if (!state)
         return;
 
+    // While a navigation is pending, a report from the outgoing page's origins is most likely its old field, focused
+    // again when the view took focus back from the address bar.
+    if (!state->outgoing_origins.is_empty()
+        && (!frame_origin.has_value() || state->outgoing_origins.contains_slow(*frame_origin))) {
+        hide_inline_popover();
+        return;
+    }
+
     auto kind = static_cast<Passwords::AutofillFieldKind>(field_kind_raw);
+    if (kind != Passwords::AutofillFieldKind::None && frame_origin.has_value())
+        state->last_field_origin = frame_origin;
     state->focused_frame_id = frame_id;
     state->focused_frame_origin = frame_origin;
     state->focused_field_kind = kind;

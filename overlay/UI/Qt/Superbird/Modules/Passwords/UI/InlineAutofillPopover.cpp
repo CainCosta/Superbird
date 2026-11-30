@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QScreen>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -87,7 +88,15 @@ void InlineAutofillPopover::show_credentials(
 
     m_list->setCurrentRow(0);
     int rows = std::min<int>(static_cast<int>(m_entries.size()), 6);
-    int w = std::clamp(min_width, 260, 380);
+    // Fit the longest row so labels such as the vault name are not cut off, beyond a narrow field's own width.
+    int text_width = 0;
+    auto metrics = m_list->fontMetrics();
+    for (int i = 0; i < m_list->count(); ++i)
+        text_width = std::max(text_width, metrics.horizontalAdvance(m_list->item(i)->text()));
+    int chrome = 40;
+    if (static_cast<int>(m_entries.size()) > rows)
+        chrome += m_list->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    int w = std::clamp(std::max(min_width, text_width + chrome), 260, 460);
     int h = rows * 32 + 12;
     setFixedSize(w, h);
 

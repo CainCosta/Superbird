@@ -434,10 +434,22 @@ void PasswordPopover::rebuild_logins_content()
                 auto* fill_btn = new QPushButton(row);
                 fill_btn->setObjectName("SuperbirdPwFillRow");
                 fill_btn->setCursor(Qt::PointingHandCursor);
-                QString label = QString::fromStdString(cred.name.empty() ? cred.username : cred.name);
-                if (!cred.username.empty() && cred.username != cred.name)
-                    label += "\n" + QString::fromStdString(cred.username);
+                // A long name or username is cut short with an ellipsis rather than widening every row past the
+                // popover's edge, which hid the copy buttons. The button takes what width the row leaves it.
+                auto text_room = POPOVER_WIDTH - 2 * CARD_MARGIN - 190;
+                auto metrics = fill_btn->fontMetrics();
+                QString name = QString::fromStdString(cred.name.empty() ? cred.username : cred.name);
+                QString label = metrics.elidedText(name, Qt::ElideRight, text_room);
+                QString tooltip = name;
+                if (!cred.username.empty() && cred.username != cred.name) {
+                    auto user = QString::fromStdString(cred.username);
+                    label += "\n" + metrics.elidedText(user, Qt::ElideRight, text_room);
+                    tooltip += "\n" + user;
+                }
                 fill_btn->setText(label);
+                fill_btn->setToolTip(tooltip);
+                fill_btn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                fill_btn->setMinimumWidth(0);
                 connect(fill_btn, &QPushButton::clicked, this, [this, cred] {
                     if (on_fill_credential)
                         on_fill_credential(cred);
@@ -547,6 +559,9 @@ void PasswordPopover::rebuild_logins_content()
             auto* top = new QHBoxLayout;
             auto* name_lbl = new QLabel(QString::fromStdString(p->display_label()), box);
             name_lbl->setObjectName("SuperbirdPwName");
+            // A long account email wraps instead of widening the row past the popover's fixed width.
+            name_lbl->setWordWrap(true);
+            name_lbl->setMinimumWidth(0);
             top->addWidget(name_lbl, 1);
 
             if (p->status() == ProviderState::Unconfigured) {
@@ -595,9 +610,12 @@ void PasswordPopover::rebuild_logins_content()
                             refresh();
                         });
                     });
-                    top->addWidget(bio_btn);
+                    bl->addLayout(top);
+                    // On its own line, as next to the vault's name and account it pushed the row past the popover's edge.
+                    bl->addWidget(bio_btn);
+                } else {
+                    bl->addLayout(top);
                 }
-                bl->addLayout(top);
 
                 if (p->kind() != ProviderKind::OnePassword) {
                     auto* pw_row = new QHBoxLayout;
@@ -646,6 +664,13 @@ void PasswordPopover::rebuild_logins_content()
     m_list_layout->addStretch(1);
     update_totp_countdowns();
     fit_to_contents();
+    // Rows added to a popover that is already showing are only shown on the next pass of the event loop, and until
+    // then the layout measures them as empty. Typing a search left the list squeezed to nothing, so the popover is
+    // measured again once they are shown.
+    QTimer::singleShot(0, this, [this] {
+        if (isVisible())
+            fit_to_contents();
+    });
 }
 
 void PasswordPopover::add_account_notices()
@@ -688,7 +713,8 @@ void PasswordPopover::add_account_notices()
         connect(yes, &QPushButton::clicked, this, [this, kind, biometric_name] {
             std::erase(m_biometric_offers, kind);
             bool ok = PasswordManagerService::the().enable_biometric(kind);
-            m_feedback_label->setText(ok ? QString("%1 is on. You can turn it off in Passwords setup.").arg(biometric_name)
+            auto unlock_name = Keyring::supports_biometrics() ? QStringLiteral("Touch ID") : QStringLiteral("Keyring");
+            m_feedback_label->setText(ok ? QString("%1 unlock is on. You can turn it off in Passwords setup.").arg(unlock_name)
                                          : QString("Couldn't turn on %1.").arg(biometric_name));
             m_feedback_label->show();
             refresh();

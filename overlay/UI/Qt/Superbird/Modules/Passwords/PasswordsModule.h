@@ -11,6 +11,7 @@
 #include <AK/Optional.h>
 #include <AK/OwnPtr.h>
 #include <AK/Utf16String.h>
+#include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <LibURL/Origin.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
@@ -103,6 +104,14 @@ private:
         Optional<Web::DevicePixelRect> focused_input_rect;
         bool focused_has_username { false };
         bool focused_has_password { false };
+
+        // The old document stays active from the start of a top-level navigation until the new one commits, and a
+        // field report from it in that window would anchor the dropdown with the old site's logins over the new page.
+        // Until the load finishes, reports from the outgoing page's origins are dropped. Only those origins, so the
+        // new page's own cross-origin frames, such as an embedded sign-in, still get their dropdown while it loads.
+        Optional<URL::Origin> committed_origin;
+        Optional<URL::Origin> last_field_origin;
+        Vector<URL::Origin> outgoing_origins;
 
         // The field whose inline dropdown was dismissed with Escape, or used to fill it. The page reports the focused
         // field again after every key and change of value, and the dropdown stays away for that field until focus
