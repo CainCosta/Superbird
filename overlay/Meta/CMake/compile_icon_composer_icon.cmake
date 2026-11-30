@@ -8,8 +8,19 @@
 file(MAKE_DIRECTORY "${CATALOG}")
 file(REMOVE "${CATALOG}/Assets.car")
 
+# actool refuses an .icon whose entries are symlinks ("The “icon.json” entry must be a regular file."), and Superbird's
+# overlay links its files into upstream/, so compile a copy with the links resolved.
+get_filename_component(icon_name "${ICON}" NAME)
+set(icon_copy "${CATALOG}/source/${icon_name}")
+file(REMOVE_RECURSE "${CATALOG}/source")
+file(MAKE_DIRECTORY "${CATALOG}/source")
+execute_process(COMMAND cp -RL "${ICON}" "${icon_copy}" RESULT_VARIABLE copy_result)
+if (NOT copy_result EQUAL 0)
+    message(FATAL_ERROR "Could not copy ${ICON} to ${icon_copy}")
+endif()
+
 execute_process(
-    COMMAND xcrun actool "${ICON}" --compile "${CATALOG}"
+    COMMAND xcrun actool "${icon_copy}" --compile "${CATALOG}"
         --app-icon AppIcon --platform macosx --target-device mac
         --minimum-deployment-target "${DEPLOYMENT_TARGET}"
         --output-partial-info-plist "${CATALOG}/partial.plist"
