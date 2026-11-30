@@ -1156,6 +1156,7 @@ void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, st
     }
 
     send_http(*req, [this, using_api_key, finish = std::move(finish)](int status, std::string body, std::string net_err) {
+        m_token_renewal_was_unreachable = !net_err.empty();
         if (!net_err.empty()) {
             finish(false, net_err);
             return;
@@ -1348,10 +1349,13 @@ std::optional<std::string> BitwardenProvider::login_for_new_passkey(BitwardenPas
     return found;
 }
 
-// NB: A token that could not be renewed is either a session that ended or a server that could not be reached.
-static BitwardenProvider::PasskeyWriteFailure token_failure(std::string const& error)
+// NB: A token that could not be renewed is a session that ended, a server that could not be reached, or a server
+//     that answered with an error.
+BitwardenProvider::PasskeyWriteFailure BitwardenProvider::token_failure(std::string const& error) const
 {
-    return error == SESSION_EXPIRED_MESSAGE ? BitwardenProvider::PasskeyWriteFailure::SessionEnded : BitwardenProvider::PasskeyWriteFailure::Unreachable;
+    if (error == SESSION_EXPIRED_MESSAGE)
+        return PasskeyWriteFailure::SessionEnded;
+    return m_token_renewal_was_unreachable ? PasskeyWriteFailure::Unreachable : PasskeyWriteFailure::Refused;
 }
 
 void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWriteCallback callback)

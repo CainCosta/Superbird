@@ -164,7 +164,10 @@ private:
     void remember_cipher(BitwardenRawCipher const& raw);
     void clear_passkeys();
     std::optional<std::string> login_for_new_passkey(BitwardenPasskey const& passkey) const;
+    PasskeyWriteFailure token_failure(std::string const& error) const;
     void send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback, std::vector<uint8_t> credential_id, bool expect_passkey);
+    // Whether the last token renewal failed because the server could not be reached.
+    bool m_token_renewal_was_unreachable { false };
     void apply_sync_result(BitwardenSyncResult const& sync_result);
     void clear_decrypted_memory();
     void save_tokens_encrypted();
