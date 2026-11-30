@@ -102,6 +102,11 @@ private:
     void update_drop_target(QPoint const& viewport_pos);
     void clear_drag_state();
     void update_hover_from_cursor();
+    enum class RefreshTooltip {
+        IfChanged,
+        Always,
+    };
+    bool set_hover(HitResult const&, RefreshTooltip = RefreshTooltip::IfChanged);
     void update_loading_timer();
 
     void paint_pinned_region(QPainter&, PinnedLayout const&, QPalette const&);

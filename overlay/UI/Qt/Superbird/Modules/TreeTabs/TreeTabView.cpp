@@ -215,7 +215,7 @@ void TreeTabView::update_hover_from_cursor()
     if (m_dragging)
         return;
     auto pos = viewport()->mapFromGlobal(QCursor::pos());
-    m_hover = viewport()->rect().contains(pos) && isVisible() ? hit_test(pos) : HitResult {};
+    set_hover(viewport()->rect().contains(pos) && isVisible() ? hit_test(pos) : HitResult {}, RefreshTooltip::Always);
 }
 
 void TreeTabView::update_chrome_style()
@@ -969,22 +969,30 @@ void TreeTabView::mouseMoveEvent(QMouseEvent* event)
         }
     }
 
-    auto hit = hit_test(pos);
-    if (hit.is_pinned != m_hover.is_pinned || hit.index != m_hover.index || hit.part != m_hover.part) {
-        m_hover = hit;
-        if (hit.index >= 0) {
-            if (hit.is_pinned) {
-                auto pinned = m_controller.pinned_tabs();
-                if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
-                    setToolTip(pinned[static_cast<size_t>(hit.index)]->title());
-            } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
-                setToolTip(m_rows[static_cast<size_t>(hit.index)].tab->title());
-            }
-        } else {
-            setToolTip({});
-        }
+    if (set_hover(hit_test(pos)))
         viewport()->update();
+}
+
+// Moves the hover to a row and points the tooltip at its tab. Returns whether the hover changed. After the rows are
+// rebuilt, the same index can be a different tab, so the tooltip is refreshed even when the hover stays put.
+bool TreeTabView::set_hover(HitResult const& hit, RefreshTooltip refresh_tooltip)
+{
+    auto same = hit.is_pinned == m_hover.is_pinned && hit.index == m_hover.index && hit.part == m_hover.part;
+    if (same && refresh_tooltip == RefreshTooltip::IfChanged)
+        return false;
+    m_hover = hit;
+    QString tooltip;
+    if (hit.index >= 0) {
+        if (hit.is_pinned) {
+            auto pinned = m_controller.pinned_tabs();
+            if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
+                tooltip = pinned[static_cast<size_t>(hit.index)]->title();
+        } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
+            tooltip = m_rows[static_cast<size_t>(hit.index)].tab->title();
+        }
     }
+    setToolTip(tooltip);
+    return !same;
 }
 
 void TreeTabView::mouseReleaseEvent(QMouseEvent* event)
