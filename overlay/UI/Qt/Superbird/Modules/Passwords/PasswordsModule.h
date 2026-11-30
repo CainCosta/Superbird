@@ -136,6 +136,7 @@ private:
     void update_all_actions();
     void open_popover(Ladybird::Tab&, bool focus_search = false, bool show_generator = false);
     void open_setup_dialog(Passwords::ProviderKind initial_tab);
+    void open_unlock_popover(Ladybird::Tab&);
     bool finish_duo_in(Ladybird::Tab&, URL::URL const&);
     // Starts a Touch ID / keyring unlock of the first locked vault that has one; false if none does.
     bool unlock_with_biometrics(Function<void(bool ok)> on_done);

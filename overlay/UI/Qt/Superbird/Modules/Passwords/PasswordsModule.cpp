@@ -898,11 +898,19 @@ void PasswordsModule::wait_for_unlock(Ladybird::Tab& tab, Passwords::ProviderKin
         request.method = Passwords::UnlockMethod::Biometric;
         provider->unlock(request, [this, tab_ptr = QPointer(&tab), wait](bool ok, std::string) {
             if (!ok && !wait->done && tab_ptr)
-                open_popover(*tab_ptr);
+                open_unlock_popover(*tab_ptr);
         });
         return;
     }
+    open_unlock_popover(tab);
+}
+
+void PasswordsModule::open_unlock_popover(Ladybird::Tab& tab)
+{
     open_popover(tab);
+    // The unlock fields are on the Vault tab, whichever tab the popover was last left on.
+    if (m_popover)
+        m_popover->show_logins_tab();
 }
 
 void PasswordsModule::UnlockWait::finish(bool unlocked)

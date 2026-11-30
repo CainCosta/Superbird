@@ -320,6 +320,11 @@ void PasswordPopover::focus_search()
     m_search_edit->selectAll();
 }
 
+void PasswordPopover::show_logins_tab()
+{
+    m_tab_logins_btn->setChecked(true);
+}
+
 void PasswordPopover::show_generator_tab()
 {
     if (m_tab_gen_btn->isChecked())
