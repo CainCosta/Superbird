@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 #include <variant>
 
@@ -353,9 +354,12 @@ std::string trim_trailing_slash(std::string_view url)
     return std::string(url);
 }
 
+std::string serialize_json(BwJson const& node);
+
 BitwardenRawCipher parse_cipher_node(BwJson const& obj)
 {
     BitwardenRawCipher c;
+    c.raw_json = serialize_json(obj);
     c.id = obj.get_string("id");
     c.organization_id = obj.get_string("organizationId");
     c.type = static_cast<int>(obj.get_int("type").value_or(1));
@@ -1305,6 +1309,478 @@ std::optional<BitwardenRawCipher> BitwardenProtocol::parse_single_cipher_respons
     if (cipher.id.empty())
         return std::nullopt;
     return cipher;
+}
+
+
+void BitwardenPasskey::cleanse()
+{
+    if (!private_key.empty())
+        cleanse_memory(private_key.data(), private_key.size());
+    private_key.clear();
+}
+
+namespace {
+
+std::optional<BitwardenSymmetricKey> resolve_cipher_key(
+    BitwardenRawCipher const& cipher,
+    BitwardenSymmetricKey const& user_key,
+    std::map<std::string, BitwardenSymmetricKey> const& org_keys)
+{
+    BitwardenSymmetricKey const* base_key = &user_key;
+    if (!cipher.organization_id.empty()) {
+        auto it = org_keys.find(cipher.organization_id);
+        if (it == org_keys.end())
+            return std::nullopt;
+        base_key = &it->second;
+    }
+    if (!base_key->is_valid())
+        return std::nullopt;
+    if (cipher.encrypted_key.empty())
+        return *base_key;
+    auto raw = BitwardenCrypto::decrypt_bytes(cipher.encrypted_key, *base_key);
+    if (!raw)
+        return std::nullopt;
+    return BitwardenSymmetricKey::from_bytes(raw->span());
+}
+
+BwJson::Object* object_of(BwJson& node)
+{
+    return std::get_if<BwJson::Object>(&node.val);
+}
+
+// The member of an object, or a new null member when there is none. Bitwarden's casing of keys varies, so an existing
+// member of another casing is the one that changes.
+BwJson& member(BwJson::Object& object, std::string const& key)
+{
+    if (auto it = object.find(key); it != object.end())
+        return it->second;
+    for (auto& [k, v] : object) {
+        if (k.size() != key.size())
+            continue;
+        bool same = true;
+        for (size_t i = 0; i < k.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(k[i])) != std::tolower(static_cast<unsigned char>(key[i]))) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return v;
+    }
+    return object[key];
+}
+
+BwJson string_or_null(std::optional<std::string> value)
+{
+    if (!value.has_value())
+        return BwJson { nullptr };
+    return BwJson { std::move(*value) };
+}
+
+std::string iso8601_now()
+{
+    auto now = std::time(nullptr);
+    std::tm utc {};
+#if defined(_WIN32)
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char buffer[32];
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S.000Z", &utc);
+    return buffer;
+}
+
+std::string hex_lower(std::span<uint8_t const> bytes)
+{
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (auto byte : bytes) {
+        out.push_back(digits[byte >> 4]);
+        out.push_back(digits[byte & 0xf]);
+    }
+    return out;
+}
+
+std::optional<std::string> encrypt_optional(std::string_view value, BitwardenSymmetricKey const& key)
+{
+    if (value.empty())
+        return std::string {};
+    return BitwardenCrypto::encrypt_string(value, key);
+}
+
+// `{"uri":..., "uriChecksum":..., "match":...}`. The checksum is base64(SHA-256(uri)), encrypted like the URI.
+std::optional<BwJson> encrypted_uri_node(UriRule const& rule, BitwardenSymmetricKey const& key)
+{
+    auto uri = BitwardenCrypto::encrypt_string(rule.uri, key);
+    auto digest = BitwardenProtocol::sha256(rule.uri);
+    auto checksum = BitwardenCrypto::encrypt_string(base64_encode(digest), key);
+    if (!uri || !checksum)
+        return std::nullopt;
+    BwJson::Object object;
+    object["uri"] = BwJson { std::move(*uri) };
+    object["uriChecksum"] = BwJson { std::move(*checksum) };
+    object["match"] = BwJson { static_cast<double>(static_cast<int>(rule.match_type)) };
+    return BwJson { std::move(object) };
+}
+
+std::optional<BwJson> encrypted_passkey_node(BitwardenPasskey const& passkey, BitwardenSymmetricKey const& key)
+{
+    auto enc = [&](std::string_view value) { return BitwardenCrypto::encrypt_string(value, key); };
+    auto credential_id = enc(BitwardenProtocol::passkey_credential_id_to_string(passkey.credential_id));
+    auto key_type = enc("public-key");
+    auto key_algorithm = enc("ECDSA");
+    auto key_curve = enc("P-256");
+    auto key_value = enc(base64url_encode(passkey.private_key));
+    auto rp_id = enc(passkey.rp_id);
+    auto counter = enc(std::to_string(passkey.counter));
+    auto discoverable = enc(passkey.discoverable ? "true" : "false");
+    if (!credential_id || !key_type || !key_algorithm || !key_curve || !key_value || !rp_id || !counter || !discoverable)
+        return std::nullopt;
+
+    BwJson::Object object;
+    object["credentialId"] = BwJson { std::move(*credential_id) };
+    object["keyType"] = BwJson { std::move(*key_type) };
+    object["keyAlgorithm"] = BwJson { std::move(*key_algorithm) };
+    object["keyCurve"] = BwJson { std::move(*key_curve) };
+    object["keyValue"] = BwJson { std::move(*key_value) };
+    object["rpId"] = BwJson { std::move(*rp_id) };
+    object["counter"] = BwJson { std::move(*counter) };
+    object["discoverable"] = BwJson { std::move(*discoverable) };
+    object["userHandle"] = BwJson { nullptr };
+    object["userName"] = BwJson { nullptr };
+    object["userDisplayName"] = BwJson { nullptr };
+    object["rpName"] = BwJson { nullptr };
+    if (passkey.user_handle.has_value()) {
+        auto value = enc(base64url_encode(*passkey.user_handle));
+        if (!value)
+            return std::nullopt;
+        object["userHandle"] = BwJson { std::move(*value) };
+    }
+    auto set_text = [&](char const* name, std::string const& value) {
+        if (value.empty())
+            return true;
+        auto encrypted = enc(value);
+        if (!encrypted)
+            return false;
+        object[name] = BwJson { std::move(*encrypted) };
+        return true;
+    };
+    if (!set_text("userName", passkey.user_name) || !set_text("userDisplayName", passkey.user_display_name) || !set_text("rpName", passkey.rp_name))
+        return std::nullopt;
+    object["creationDate"] = BwJson { passkey.creation_date.empty() ? iso8601_now() : passkey.creation_date };
+    return BwJson { std::move(object) };
+}
+
+std::optional<std::vector<uint8_t>> decrypted_credential_id(BwJson const& node, BitwardenSymmetricKey const& key)
+{
+    auto encrypted = node.get_string("credentialId");
+    if (encrypted.empty())
+        return std::nullopt;
+    auto text = BitwardenCrypto::decrypt_string(encrypted, key);
+    if (!text)
+        return std::nullopt;
+    return BitwardenProtocol::passkey_credential_id_from_string(*text);
+}
+
+std::vector<std::pair<std::string, std::string>> cipher_api_headers(std::string_view access_token)
+{
+    return {
+        { "Authorization", "Bearer " + std::string(access_token) },
+        { "Content-Type", "application/json" },
+        { "Accept", "application/json" },
+        { "Bitwarden-Client-Name", std::string(BitwardenProtocol::CLIENT_NAME) },
+        { "Bitwarden-Client-Version", std::string(BitwardenProtocol::CLIENT_VERSION) },
+        { "Device-Type", BitwardenProtocol::device_type_code() },
+    };
+}
+
+std::string trim_slash(std::string_view url)
+{
+    while (!url.empty() && url.back() == '/')
+        url.remove_suffix(1);
+    return std::string(url);
+}
+
+}
+
+std::string BitwardenProtocol::passkey_credential_id_to_string(std::span<uint8_t const> credential_id)
+{
+    if (credential_id.size() != 16)
+        return "b64." + base64url_encode(credential_id);
+    auto hex = hex_lower(credential_id);
+    return hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20);
+}
+
+std::optional<std::vector<uint8_t>> BitwardenProtocol::passkey_credential_id_from_string(std::string_view text)
+{
+    if (text.starts_with("b64."))
+        return base64url_decode(text.substr(4));
+    std::vector<uint8_t> out;
+    int high = -1;
+    for (char c : text) {
+        if (c == '-')
+            continue;
+        int value;
+        if (c >= '0' && c <= '9')
+            value = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            value = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            value = c - 'A' + 10;
+        else
+            return std::nullopt;
+        if (high < 0) {
+            high = value;
+        } else {
+            out.push_back(static_cast<uint8_t>(high * 16 + value));
+            high = -1;
+        }
+    }
+    if (high >= 0 || out.size() != 16)
+        return std::nullopt;
+    return out;
+}
+
+std::vector<BitwardenPasskey> BitwardenProtocol::decrypt_passkeys(
+    BitwardenRawCipher const& cipher,
+    BitwardenSymmetricKey const& user_key,
+    std::map<std::string, BitwardenSymmetricKey> const& org_keys)
+{
+    std::vector<BitwardenPasskey> out;
+    if (cipher.type != 1 || cipher.deleted || cipher.raw_json.empty())
+        return out;
+    auto root = BwJsonParser(cipher.raw_json).parse();
+    if (!root)
+        return out;
+    auto const* login = root->get_ci("login");
+    auto const* credentials = login ? login->get_ci("fido2Credentials") : nullptr;
+    if (!credentials || !credentials->is_array() || credentials->as_array()->empty())
+        return out;
+    auto key = resolve_cipher_key(cipher, user_key, org_keys);
+    if (!key)
+        return out;
+
+    auto dec = [&](BwJson const& node, std::string_view name) -> std::optional<std::string> {
+        auto encrypted = node.get_string(name);
+        if (encrypted.empty())
+            return std::string {};
+        return BitwardenCrypto::decrypt_string(encrypted, *key);
+    };
+
+    for (auto const& node : *credentials->as_array()) {
+        if (!node.is_object())
+            continue;
+        auto key_type = dec(node, "keyType");
+        auto algorithm = dec(node, "keyAlgorithm");
+        auto curve = dec(node, "keyCurve");
+        if (!key_type || *key_type != "public-key" || !algorithm || *algorithm != "ECDSA" || !curve || *curve != "P-256")
+            continue;
+        auto credential_id = decrypted_credential_id(node, *key);
+        auto key_value = dec(node, "keyValue");
+        auto rp_id = dec(node, "rpId");
+        if (!credential_id || !key_value || key_value->empty() || !rp_id || rp_id->empty())
+            continue;
+        auto private_key = base64url_decode(*key_value);
+        cleanse_string(*key_value);
+        if (!private_key || private_key->empty())
+            continue;
+
+        BitwardenPasskey passkey;
+        passkey.cipher_id = cipher.id;
+        passkey.credential_id = std::move(*credential_id);
+        passkey.private_key = std::move(*private_key);
+        passkey.rp_id = std::move(*rp_id);
+        passkey.rp_name = dec(node, "rpName").value_or("");
+        if (auto handle = dec(node, "userHandle"); handle && !handle->empty())
+            passkey.user_handle = base64url_decode(*handle);
+        passkey.user_name = dec(node, "userName").value_or("");
+        passkey.user_display_name = dec(node, "userDisplayName").value_or("");
+        if (auto counter = dec(node, "counter"); counter && !counter->empty()) {
+            char* end = nullptr;
+            auto value = std::strtoul(counter->c_str(), &end, 10);
+            if (end == counter->c_str() + counter->size())
+                passkey.counter = static_cast<uint32_t>(value);
+        }
+        if (auto discoverable = dec(node, "discoverable"); discoverable && !discoverable->empty())
+            passkey.discoverable = *discoverable == "true";
+        passkey.creation_date = node.get_string("creationDate");
+        out.push_back(std::move(passkey));
+    }
+    return out;
+}
+
+std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request(
+    BitwardenEndpoints const& endpoints,
+    std::string_view access_token,
+    BitwardenRawCipher const& existing,
+    BitwardenCipherEdit const& edit,
+    BitwardenSymmetricKey const& user_key,
+    std::map<std::string, BitwardenSymmetricKey> const& org_keys)
+{
+    if (existing.id.empty() || existing.raw_json.empty())
+        return std::nullopt;
+    auto parsed = BwJsonParser(existing.raw_json).parse();
+    if (!parsed || !parsed->is_object())
+        return std::nullopt;
+    BwJson root = std::move(*parsed);
+    auto key = resolve_cipher_key(existing, user_key, org_keys);
+    if (!key)
+        return std::nullopt;
+    auto& object = *object_of(root);
+
+    // Only an object that we can change in place keeps what we do not model.
+    auto& login_node = member(object, "login");
+    if (!login_node.is_object())
+        login_node = BwJson { BwJson::Object {} };
+    auto& login = *object_of(login_node);
+
+    if (edit.login.has_value()) {
+        auto const& wanted = *edit.login;
+        // Nothing when the old password is there but does not decrypt.
+        std::optional<std::string> old_password = std::string {};
+        if (auto const* encrypted = member(login, "password").as_string(); encrypted && !encrypted->empty())
+            old_password = BitwardenCrypto::decrypt_string(*encrypted, *key);
+
+        auto name = BitwardenCrypto::encrypt_string(wanted.name, *key);
+        auto username = encrypt_optional(wanted.username, *key);
+        auto password = encrypt_optional(wanted.password, *key);
+        auto totp = encrypt_optional(wanted.totp_uri.value_or(""), *key);
+        auto notes = encrypt_optional(wanted.notes.value_or(""), *key);
+        if (!name || !username || !password || !totp || !notes)
+            return std::nullopt;
+
+        member(object, "name") = BwJson { std::move(*name) };
+        member(object, "notes") = string_or_null(notes->empty() ? std::nullopt : std::move(notes));
+        member(object, "favorite") = BwJson { wanted.favorite };
+        member(login, "username") = string_or_null(username->empty() ? std::nullopt : std::move(username));
+        member(login, "totp") = string_or_null(totp->empty() ? std::nullopt : std::move(totp));
+
+        bool password_changed = !old_password.has_value() || *old_password != wanted.password;
+        if (password_changed) {
+            member(login, "password") = string_or_null(password->empty() ? std::nullopt : std::move(password));
+            member(login, "passwordRevisionDate") = BwJson { iso8601_now() };
+            if (old_password.has_value() && !old_password->empty()) {
+                auto history_entry = BitwardenCrypto::encrypt_string(*old_password, *key);
+                if (!history_entry)
+                    return std::nullopt;
+                BwJson::Object entry;
+                entry["password"] = BwJson { std::move(*history_entry) };
+                entry["lastUsedDate"] = BwJson { iso8601_now() };
+                auto& history = member(object, "passwordHistory");
+                BwJson::Array entries;
+                entries.push_back(BwJson { std::move(entry) });
+                if (auto const* previous = history.as_array()) {
+                    for (auto const& item : *previous) {
+                        if (entries.size() >= 5)
+                            break;
+                        entries.push_back(item);
+                    }
+                }
+                history = BwJson { std::move(entries) };
+            }
+            if (old_password.has_value())
+                cleanse_string(*old_password);
+        }
+
+        // A URI that is already there keeps its node (and checksum); a new one gets a fresh node.
+        BwJson::Array old_uris;
+        if (auto const* array = member(login, "uris").as_array())
+            old_uris = *array;
+        BwJson::Array uris;
+        for (auto const& rule : wanted.uris) {
+            std::optional<BwJson> reused;
+            for (auto const& node : old_uris) {
+                auto encrypted = node.get_string("uri");
+                if (encrypted.empty())
+                    continue;
+                auto value = BitwardenCrypto::decrypt_string(encrypted, *key);
+                auto match = node.get_int("match");
+                bool same_match = match.has_value() ? *match == static_cast<int>(rule.match_type) : rule.match_type == UriMatchType::BaseDomain;
+                if (value && *value == rule.uri && same_match) {
+                    reused = node;
+                    break;
+                }
+            }
+            if (!reused)
+                reused = encrypted_uri_node(rule, *key);
+            if (!reused)
+                return std::nullopt;
+            uris.push_back(std::move(*reused));
+        }
+        member(login, "uris") = BwJson { std::move(uris) };
+    }
+
+    if (edit.set_passkey.has_value() || edit.remove_passkey_id.has_value()) {
+        auto& credentials_node = member(login, "fido2Credentials");
+        BwJson::Array credentials;
+        if (auto const* array = credentials_node.as_array())
+            credentials = *array;
+        if (edit.remove_passkey_id.has_value()) {
+            std::erase_if(credentials, [&](BwJson const& node) {
+                auto id = decrypted_credential_id(node, *key);
+                return id && *id == *edit.remove_passkey_id;
+            });
+        }
+        if (edit.set_passkey.has_value()) {
+            auto node = encrypted_passkey_node(*edit.set_passkey, *key);
+            if (!node)
+                return std::nullopt;
+            credentials.clear();
+            credentials.push_back(std::move(*node));
+        }
+        credentials_node = BwJson { std::move(credentials) };
+    }
+
+    // The server turns down the update when someone changed the cipher since we read it.
+    if (auto revision = root.get_string("revisionDate"); !revision.empty())
+        member(object, "lastKnownRevisionDate") = BwJson { revision };
+
+    BitwardenHttpRequest req;
+    req.method = "PUT";
+    req.url = trim_slash(endpoints.api_url) + "/ciphers/" + url_encode(existing.id);
+    req.headers = cipher_api_headers(access_token);
+    req.body = serialize_json(root);
+    return req;
+}
+
+std::optional<BitwardenHttpRequest> BitwardenProtocol::build_create_passkey_cipher_request(
+    BitwardenEndpoints const& endpoints,
+    std::string_view access_token,
+    BitwardenPasskey const& passkey,
+    BitwardenSymmetricKey const& user_key)
+{
+    if (!user_key.is_valid() || passkey.rp_id.empty() || passkey.private_key.empty())
+        return std::nullopt;
+    NewLogin login;
+    login.name = passkey.rp_name.empty() ? passkey.rp_id : passkey.rp_name;
+    login.username = passkey.user_name;
+    login.uris.push_back({ "https://" + passkey.rp_id, UriMatchType::BaseDomain });
+    auto body = build_encrypted_cipher_json(login, user_key);
+    if (!body)
+        return std::nullopt;
+    auto parsed = BwJsonParser(*body).parse();
+    if (!parsed || !parsed->is_object())
+        return std::nullopt;
+    BwJson root = std::move(*parsed);
+    auto& object = *object_of(root);
+    auto& login_node = member(object, "login");
+    if (!login_node.is_object())
+        return std::nullopt;
+    auto node = encrypted_passkey_node(passkey, user_key);
+    if (!node)
+        return std::nullopt;
+    BwJson::Array credentials;
+    credentials.push_back(std::move(*node));
+    member(*object_of(login_node), "fido2Credentials") = BwJson { std::move(credentials) };
+
+    BitwardenHttpRequest req;
+    req.method = "POST";
+    req.url = trim_slash(endpoints.api_url) + "/ciphers";
+    req.headers = cipher_api_headers(access_token);
+    req.body = serialize_json(root);
+    return req;
 }
 
 }

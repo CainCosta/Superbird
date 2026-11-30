@@ -1273,6 +1273,8 @@ void BitwardenProvider::decrypt_cached_ciphers()
             cleanse_string(*entry.secret.totp_uri);
     }
     m_logins.clear();
+    m_raw_ciphers.clear();
+    clear_passkeys();
 
     if (!m_user_key.is_valid())
         return;
@@ -1285,7 +1287,166 @@ void BitwardenProvider::decrypt_cached_ciphers()
         auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
         if (dec)
             m_logins.emplace(dec->summary.id, std::move(*dec));
+        for (auto& passkey : BitwardenProtocol::decrypt_passkeys(*raw, m_user_key, m_org_keys))
+            m_passkeys.push_back(std::move(passkey));
+        m_raw_ciphers.emplace(raw->id, std::move(*raw));
     }
+}
+
+void BitwardenProvider::remember_cipher(BitwardenRawCipher const& raw)
+{
+    m_store.upsert_bitwarden_cipher({
+        .account_id = m_email,
+        .cipher_id = raw.id,
+        .organization_id = raw.organization_id,
+        .raw_json = serialize_raw_cipher(raw),
+    });
+    m_raw_ciphers[raw.id] = raw;
+    std::erase_if(m_passkeys, [&](BitwardenPasskey& passkey) {
+        if (passkey.cipher_id != raw.id)
+            return false;
+        passkey.cleanse();
+        return true;
+    });
+    for (auto& passkey : BitwardenProtocol::decrypt_passkeys(raw, m_user_key, m_org_keys))
+        m_passkeys.push_back(std::move(passkey));
+}
+
+void BitwardenProvider::clear_passkeys()
+{
+    for (auto& passkey : m_passkeys)
+        passkey.cleanse();
+    m_passkeys.clear();
+}
+
+std::vector<BitwardenPasskey> BitwardenProvider::passkeys() const
+{
+    if (m_state != ProviderState::Unlocked)
+        return {};
+    return m_passkeys;
+}
+
+std::optional<std::string> BitwardenProvider::login_for_new_passkey(BitwardenPasskey const& passkey) const
+{
+    // The one login of the site with the same user name and no passkey yet. With none or several, the passkey gets
+    // a login of its own, so that no existing passkey is replaced and no guess is made.
+    auto site_url = "https://" + passkey.rp_id + "/";
+    std::optional<std::string> found;
+    for (auto const& [id, login] : m_logins) {
+        if (!login.organization_id.empty() || login.secret.username != passkey.user_name)
+            continue;
+        if (!UriMatcher::match_credential(site_url, login.summary).matched)
+            continue;
+        bool has_passkey = std::any_of(m_passkeys.begin(), m_passkeys.end(), [&](auto const& existing) { return existing.cipher_id == id; });
+        if (has_passkey)
+            continue;
+        if (found.has_value())
+            return std::nullopt;
+        found = id;
+    }
+    return found;
+}
+
+void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWriteCallback callback)
+{
+    if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
+        if (callback)
+            callback(false, "Bitwarden vault is locked.");
+        return;
+    }
+    auto target = login_for_new_passkey(passkey);
+    auto copy = passkey;
+    ensure_valid_access_token([this, target = std::move(target), copy = std::move(copy), callback = std::move(callback)](bool ok, std::string err) mutable {
+        if (!ok) {
+            copy.cleanse();
+            if (callback)
+                callback(false, err);
+            return;
+        }
+        auto endpoints = BitwardenEndpoints::for_region(m_region, m_custom_server_url);
+        std::optional<BitwardenHttpRequest> req;
+        if (target.has_value()) {
+            auto raw_it = m_raw_ciphers.find(*target);
+            if (raw_it != m_raw_ciphers.end() && !raw_it->second.raw_json.empty()) {
+                BitwardenCipherEdit edit;
+                edit.set_passkey = copy;
+                req = BitwardenProtocol::build_edit_cipher_request(endpoints, m_access_token, raw_it->second, edit, m_user_key, m_org_keys);
+                edit.set_passkey->cleanse();
+            }
+        }
+        if (!req)
+            req = BitwardenProtocol::build_create_passkey_cipher_request(endpoints, m_access_token, copy, m_user_key);
+        copy.cleanse();
+        if (!req) {
+            if (callback)
+                callback(false, "Failed to encrypt the passkey for Bitwarden.");
+            return;
+        }
+        send_cipher_write(*req, std::move(callback));
+    });
+}
+
+void BitwardenProvider::remove_passkey(std::vector<uint8_t> const& credential_id, PasskeyWriteCallback callback)
+{
+    if (m_state != ProviderState::Unlocked || !m_user_key.is_valid()) {
+        if (callback)
+            callback(false, "Bitwarden vault is locked.");
+        return;
+    }
+    auto it = std::find_if(m_passkeys.begin(), m_passkeys.end(), [&](auto const& passkey) { return passkey.credential_id == credential_id; });
+    if (it == m_passkeys.end()) {
+        if (callback)
+            callback(true, {});
+        return;
+    }
+    auto cipher_id = it->cipher_id;
+    ensure_valid_access_token([this, cipher_id = std::move(cipher_id), credential_id, callback = std::move(callback)](bool ok, std::string err) {
+        if (!ok) {
+            if (callback)
+                callback(false, err);
+            return;
+        }
+        auto raw_it = m_raw_ciphers.find(cipher_id);
+        if (raw_it == m_raw_ciphers.end() || raw_it->second.raw_json.empty()) {
+            if (callback)
+                callback(false, "Bitwarden login not found.");
+            return;
+        }
+        BitwardenCipherEdit edit;
+        edit.remove_passkey_id = credential_id;
+        auto endpoints = BitwardenEndpoints::for_region(m_region, m_custom_server_url);
+        auto req = BitwardenProtocol::build_edit_cipher_request(endpoints, m_access_token, raw_it->second, edit, m_user_key, m_org_keys);
+        if (!req) {
+            if (callback)
+                callback(false, "Failed to encrypt the Bitwarden login.");
+            return;
+        }
+        send_cipher_write(*req, std::move(callback));
+    });
+}
+
+void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback)
+{
+    send_http(req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+        if (!net_err.empty()) {
+            if (callback)
+                callback(false, net_err);
+            return;
+        }
+        auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
+        if (!raw) {
+            if (callback)
+                callback(false, "Bitwarden rejected the change (HTTP " + std::to_string(status) + ").");
+            return;
+        }
+        remember_cipher(*raw);
+        if (auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email))
+            m_logins[dec->summary.id] = std::move(*dec);
+        if (on_changed)
+            on_changed();
+        if (callback)
+            callback(true, {});
+    });
 }
 
 std::vector<CredentialSummary> BitwardenProvider::all_credentials() const
@@ -1363,12 +1524,7 @@ void BitwardenProvider::create_login(NewLogin const& login, WriteCallback callba
                     callback(std::nullopt, "Bitwarden rejected creating login (HTTP " + std::to_string(status) + ").");
                 return;
             }
-            m_store.upsert_bitwarden_cipher({
-                .account_id = m_email,
-                .cipher_id = raw->id,
-                .organization_id = raw->organization_id,
-                .raw_json = serialize_raw_cipher(*raw),
-            });
+            remember_cipher(*raw);
             auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
             if (!dec) {
                 if (callback)
@@ -1416,8 +1572,19 @@ void BitwardenProvider::update_login(std::string_view id, UpdatedLogin const& up
                 callback(std::nullopt, err);
             return;
         }
+        auto raw_it = m_raw_ciphers.find(id_str);
+        if (raw_it == m_raw_ciphers.end() || raw_it->second.raw_json.empty()) {
+            // A cache from before Superbird kept the server's copy of each cipher. Writing without it would drop
+            // what Superbird does not model, such as the folder and passkeys, so sync first.
+            sync({});
+            if (callback)
+                callback(std::nullopt, "Bitwarden is still syncing this login. Try again in a moment.");
+            return;
+        }
         auto endpoints = BitwardenEndpoints::for_region(m_region, m_custom_server_url);
-        auto req = BitwardenProtocol::build_update_cipher_request(endpoints, m_access_token, id_str, merged, m_user_key);
+        BitwardenCipherEdit edit;
+        edit.login = merged;
+        auto req = BitwardenProtocol::build_edit_cipher_request(endpoints, m_access_token, raw_it->second, edit, m_user_key, m_org_keys);
         if (!req) {
             if (callback)
                 callback(std::nullopt, "Failed to encrypt updated Bitwarden login.");
@@ -1435,12 +1602,7 @@ void BitwardenProvider::update_login(std::string_view id, UpdatedLogin const& up
                     callback(std::nullopt, "Bitwarden rejected updating login (HTTP " + std::to_string(status) + ").");
                 return;
             }
-            m_store.upsert_bitwarden_cipher({
-                .account_id = m_email,
-                .cipher_id = raw->id,
-                .organization_id = raw->organization_id,
-                .raw_json = serialize_raw_cipher(*raw),
-            });
+            remember_cipher(*raw);
             auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
             if (!dec) {
                 if (callback)
@@ -1478,6 +1640,8 @@ void BitwardenProvider::clear_decrypted_memory()
             cleanse_string(*entry.secret.notes);
     }
     m_logins.clear();
+    m_raw_ciphers.clear();
+    clear_passkeys();
 }
 
 std::string BitwardenProvider::serialize_raw_cipher(BitwardenRawCipher const& c)
@@ -1504,6 +1668,7 @@ std::string BitwardenProvider::serialize_raw_cipher(BitwardenRawCipher const& c)
     }
     login["uris"] = uris;
     obj["login"] = login;
+    obj["server"] = to_qstr(c.raw_json);
     return QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
 }
 
@@ -1523,6 +1688,7 @@ std::optional<BitwardenRawCipher> BitwardenProvider::deserialize_raw_cipher(std:
     c.encrypted_name = from_qstr(obj["name"].toString());
     c.encrypted_notes = from_qstr(obj["notes"].toString());
     c.favorite = obj["favorite"].toBool(false);
+    c.raw_json = from_qstr(obj["server"].toString());
 
     auto login = obj["login"].toObject();
     c.encrypted_username = from_qstr(login["username"].toString());

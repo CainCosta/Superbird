@@ -1108,6 +1108,145 @@ void test_bitwarden_two_factor_details()
 
 } // namespace
 
+void test_bitwarden_passkeys()
+{
+    auto user_key = BitwardenCrypto::generate_symmetric_key();
+    auto item_key = BitwardenCrypto::generate_symmetric_key();
+    assert(user_key && item_key);
+    auto item_key_bytes = item_key->to_bytes();
+    auto wrapped_item_key = BitwardenCrypto::encrypt_bytes(item_key_bytes.span(), *user_key);
+    assert(wrapped_item_key);
+    auto enc = [&](std::string_view text) { return *BitwardenCrypto::encrypt_string(text, *item_key); };
+    std::map<std::string, BitwardenSymmetricKey> no_org_keys;
+
+    // Credential ID text forms.
+    std::vector<uint8_t> uuid_id = { 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef };
+    assert(BitwardenProtocol::passkey_credential_id_to_string(uuid_id) == "12345678-9abc-def0-0123-456789abcdef");
+    assert(BitwardenProtocol::passkey_credential_id_from_string("12345678-9ABC-def0-0123-456789abcdef") == uuid_id);
+    std::vector<uint8_t> long_id(32, 0xab);
+    auto long_text = BitwardenProtocol::passkey_credential_id_to_string(long_id);
+    assert(long_text.starts_with("b64."));
+    assert(BitwardenProtocol::passkey_credential_id_from_string(long_text) == long_id);
+    assert(!BitwardenProtocol::passkey_credential_id_from_string("not-a-uuid").has_value());
+
+    auto keys = generate_test_rsa_keypair(); // any DER bytes stand in for a PKCS #8 key here
+    auto private_key_b64url = base64url_encode(keys.pkcs8_private_der);
+    auto user_handle = std::vector<uint8_t> { 1, 2, 3, 4 };
+    auto kept_checksum = enc("keep-me");
+
+    std::string server = std::string("{")
+        + "\"id\":\"c1\",\"organizationId\":null,\"folderId\":\"folder-1\",\"type\":1,\"reprompt\":0,"
+        + "\"key\":\"" + *wrapped_item_key + "\","
+        + "\"name\":\"" + enc("Example") + "\",\"notes\":null,\"favorite\":false,"
+        + "\"revisionDate\":\"2026-11-01T00:00:00.000Z\","
+        + "\"fields\":[{\"name\":\"" + enc("PIN") + "\",\"value\":\"" + enc("4321") + "\",\"type\":1}],"
+        + "\"login\":{\"username\":\"" + enc("ana") + "\",\"password\":\"" + enc("old-pass") + "\",\"totp\":null,"
+        + "\"uris\":[{\"uri\":\"" + enc("https://example.com") + "\",\"match\":null,\"uriChecksum\":\"" + kept_checksum + "\"}],"
+        + "\"fido2Credentials\":[{\"credentialId\":\"" + enc("12345678-9abc-def0-0123-456789abcdef") + "\","
+        + "\"keyType\":\"" + enc("public-key") + "\",\"keyAlgorithm\":\"" + enc("ECDSA") + "\",\"keyCurve\":\"" + enc("P-256") + "\","
+        + "\"keyValue\":\"" + enc(private_key_b64url) + "\",\"rpId\":\"" + enc("example.com") + "\","
+        + "\"userHandle\":\"" + enc(base64url_encode(user_handle)) + "\",\"userName\":\"" + enc("ana") + "\","
+        + "\"counter\":\"" + enc("7") + "\",\"rpName\":\"" + enc("Example") + "\",\"userDisplayName\":\"" + enc("Ana") + "\","
+        + "\"discoverable\":\"" + enc("true") + "\",\"creationDate\":\"2026-10-01T00:00:00.000Z\"}]}}";
+
+    auto raw = BitwardenProtocol::parse_single_cipher_response(200, server);
+    assert(raw && !raw->raw_json.empty());
+
+    auto passkeys = BitwardenProtocol::decrypt_passkeys(*raw, *user_key, no_org_keys);
+    assert(passkeys.size() == 1);
+    auto const& passkey = passkeys[0];
+    assert(passkey.cipher_id == "c1");
+    assert(passkey.credential_id == uuid_id);
+    assert(passkey.private_key == keys.pkcs8_private_der);
+    assert(passkey.rp_id == "example.com" && passkey.rp_name == "Example");
+    assert(passkey.user_handle == user_handle);
+    assert(passkey.user_name == "ana" && passkey.user_display_name == "Ana");
+    assert(passkey.counter == 7 && passkey.discoverable);
+    assert(passkey.creation_date == "2026-10-01T00:00:00.000Z");
+
+    BitwardenEndpoints endpoints = BitwardenEndpoints::for_region(BitwardenRegion::US, "");
+
+    // A password change keeps the folder, custom fields, item key, URI checksum and passkey.
+    BitwardenCipherEdit edit;
+    NewLogin wanted;
+    wanted.name = "Example";
+    wanted.username = "ana";
+    wanted.password = "new-pass";
+    wanted.uris = { { "https://example.com", UriMatchType::BaseDomain }, { "https://login.example.com", UriMatchType::Host } };
+    edit.login = wanted;
+    auto req = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, edit, *user_key, no_org_keys);
+    assert(req && req->method == "PUT" && req->url.ends_with("/ciphers/c1"));
+    assert(req->body.find("\"folderId\":\"folder-1\"") != std::string::npos);
+    assert(req->body.find(*wrapped_item_key) != std::string::npos);
+    assert(req->body.find(kept_checksum) != std::string::npos);
+    assert(req->body.find("\"lastKnownRevisionDate\":\"2026-11-01T00:00:00.000Z\"") != std::string::npos);
+    assert(req->body.find("\"fields\":[{") != std::string::npos);
+    auto updated = BitwardenProtocol::parse_single_cipher_response(200, req->body);
+    assert(updated);
+    auto updated_login = BitwardenProtocol::decrypt_cipher(*updated, *user_key, no_org_keys, "ana@example.com");
+    assert(updated_login && updated_login->secret.password == "new-pass");
+    assert(updated_login->summary.uris.size() == 2);
+    assert(updated_login->summary.uris[1].uri == "https://login.example.com");
+    assert(updated_login->summary.uris[1].match_type == UriMatchType::Host);
+    auto kept = BitwardenProtocol::decrypt_passkeys(*updated, *user_key, no_org_keys);
+    assert(kept.size() == 1 && kept[0].private_key == keys.pkcs8_private_der);
+    // The old password went into the history, and the first URI kept its node.
+    assert(req->body.find("\"passwordHistory\":[{") != std::string::npos);
+    assert(req->body.find("\"uriChecksum\"") != std::string::npos);
+
+    // Removing the passkey leaves the rest alone.
+    BitwardenCipherEdit removal;
+    removal.remove_passkey_id = uuid_id;
+    auto removed = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, removal, *user_key, no_org_keys);
+    assert(removed && removed->body.find("\"fido2Credentials\":[]") != std::string::npos);
+    auto removed_raw = BitwardenProtocol::parse_single_cipher_response(200, removed->body);
+    assert(removed_raw && BitwardenProtocol::decrypt_passkeys(*removed_raw, *user_key, no_org_keys).empty());
+    auto removed_login = BitwardenProtocol::decrypt_cipher(*removed_raw, *user_key, no_org_keys, "ana@example.com");
+    assert(removed_login && removed_login->secret.password == "old-pass");
+
+    // Setting a passkey replaces the one the login had.
+    BitwardenPasskey replacement = passkey;
+    replacement.credential_id = long_id;
+    replacement.counter = 0;
+    BitwardenCipherEdit set;
+    set.set_passkey = replacement;
+    auto replaced = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, set, *user_key, no_org_keys);
+    assert(replaced);
+    auto replaced_raw = BitwardenProtocol::parse_single_cipher_response(200, replaced->body);
+    auto replaced_keys = BitwardenProtocol::decrypt_passkeys(*replaced_raw, *user_key, no_org_keys);
+    assert(replaced_keys.size() == 1 && replaced_keys[0].credential_id == long_id && replaced_keys[0].user_handle == user_handle);
+
+    // A passkey of its own login.
+    BitwardenPasskey fresh = passkey;
+    fresh.cipher_id.clear();
+    fresh.creation_date.clear();
+    fresh.user_display_name.clear();
+    auto created = BitwardenProtocol::build_create_passkey_cipher_request(endpoints, "token", fresh, *user_key);
+    assert(created && created->method == "POST" && created->url.ends_with("/ciphers"));
+    std::string created_json = created->body;
+    created_json.insert(1, "\"id\":\"c2\",");
+    auto created_raw = BitwardenProtocol::parse_single_cipher_response(200, created_json);
+    assert(created_raw);
+    auto created_login = BitwardenProtocol::decrypt_cipher(*created_raw, *user_key, no_org_keys, "ana@example.com");
+    assert(created_login && created_login->summary.name == "Example" && created_login->summary.username == "ana");
+    assert(created_login->summary.uris.size() == 1 && created_login->summary.uris[0].uri == "https://example.com");
+    auto created_keys = BitwardenProtocol::decrypt_passkeys(*created_raw, *user_key, no_org_keys);
+    assert(created_keys.size() == 1 && created_keys[0].private_key == keys.pkcs8_private_der);
+    assert(created_keys[0].user_display_name.empty() && !created_keys[0].creation_date.empty());
+
+    // An org login needs its org key.
+    BitwardenRawCipher org_raw = *raw;
+    org_raw.organization_id = "org-1";
+    assert(BitwardenProtocol::decrypt_passkeys(org_raw, *user_key, no_org_keys).empty());
+    assert(!BitwardenProtocol::build_edit_cipher_request(endpoints, "token", org_raw, edit, *user_key, no_org_keys));
+
+    // Without the server's copy there is no update, rather than one that drops data.
+    BitwardenRawCipher stale = *raw;
+    stale.raw_json.clear();
+    assert(!BitwardenProtocol::build_edit_cipher_request(endpoints, "token", stale, edit, *user_key, no_org_keys));
+    std::cout << "  [PASS] Bitwarden passkeys (fido2Credentials round trip, credential IDs, updates keep folder/fields/item key/history/passkeys)\n";
+}
+
 int main()
 {
     std::cout << "Running TestPasswords...\n";
@@ -1122,6 +1261,7 @@ int main()
     test_onepassword_parser();
     test_passwords_actions();
     test_bitwarden_two_factor_details();
+    test_bitwarden_passkeys();
     test_mock_bitwarden_server_e2e();
     std::cout << "All TestPasswords checks passed!\n";
     return 0;
