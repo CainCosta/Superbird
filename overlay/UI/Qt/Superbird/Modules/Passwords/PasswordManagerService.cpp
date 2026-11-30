@@ -10,6 +10,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordsActions.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
+#include <UI/Qt/Superbird/Modules/Passwords/PasskeyBridge.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
 
@@ -93,6 +94,7 @@ PasswordManagerService::PasswordManagerService(QObject* parent)
     }
 
     refresh_settings();
+    new PasskeyBridge(*this);
 }
 
 PasswordManagerService::~PasswordManagerService()
