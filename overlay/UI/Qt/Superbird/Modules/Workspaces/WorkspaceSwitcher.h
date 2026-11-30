@@ -25,6 +25,8 @@ QIcon workspace_badge_icon(Workspaces::Workspace const&, bool active, QPalette c
 // The switcher at the bottom of the vertical tab sidebar: a badge per workspace and a "+" to add one. Narrower than
 // all the badges (the collapsed rail), it shows the active badge only, which opens a menu of all of them.
 class WorkspaceSwitcher final : public QWidget {
+    Q_OBJECT
+
 public:
     AK_ALLOC_WITH_KMALLOC;
 
@@ -42,6 +44,18 @@ public:
     virtual QSize sizeHint() const override;
     virtual QSize minimumSizeHint() const override;
 
+    // For the accessibility tree, which shows a button per slot: a workspace's badge, or the "+" after them. The
+    // collapsed switcher has the one slot, which opens the menu of them all.
+    std::vector<Workspaces::Workspace> const& workspaces() const { return m_workspaces; }
+    Workspaces::WorkspaceId active_workspace() const { return m_active; }
+    bool is_compact() const;
+    int slot_count() const;
+    int slot_at(QPoint) const;
+    QRect slot_rect(int slot) const;
+    QString slot_name(int slot) const;
+    void press_slot(int slot);
+    void show_menu_for_slot(int slot, QPoint const& global_position);
+
 private:
     virtual void paintEvent(QPaintEvent*) override;
     virtual void mouseMoveEvent(QMouseEvent*) override;
@@ -49,11 +63,6 @@ private:
     virtual void mousePressEvent(QMouseEvent*) override;
     virtual void contextMenuEvent(QContextMenuEvent*) override;
     virtual bool event(QEvent*) override;
-
-    bool is_compact() const;
-    // -1 for none, workspaces().size() for the "+" button.
-    int slot_at(QPoint) const;
-    QRect slot_rect(int slot) const;
 
     std::vector<Workspaces::Workspace> m_workspaces;
     Workspaces::WorkspaceId m_active { 0 };

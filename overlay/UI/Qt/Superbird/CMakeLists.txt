@@ -86,6 +86,8 @@ if (SUPERBIRD_MODULE_WORKSPACES)
         Superbird/Modules/Workspaces/WorkspaceStore.h
         Superbird/Modules/Workspaces/WorkspaceSwitcher.cpp
         Superbird/Modules/Workspaces/WorkspaceSwitcher.h
+        Superbird/Modules/Workspaces/WorkspaceSwitcherAccessible.cpp
+        Superbird/Modules/Workspaces/WorkspaceSwitcherAccessible.h
         Superbird/Modules/Workspaces/WorkspacesActions.cpp
         Superbird/Modules/Workspaces/WorkspacesActions.h
         Superbird/Modules/Workspaces/WorkspacesModule.cpp
