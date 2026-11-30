@@ -82,6 +82,11 @@ private:
         bool focused_has_username { false };
         bool focused_has_password { false };
 
+        // Set from the start of a top-level navigation until its load finishes. The old document stays active until
+        // the new one commits, and its field reports in that window would anchor the dropdown with the old site's
+        // logins over the new page.
+        Optional<URL::Origin> pending_navigation_origin;
+
         // The field whose inline dropdown was dismissed with Escape, or used to fill it. The page reports the focused
         // field again after every key and change of value, and the dropdown stays away for that field until focus
         // moves to another one. The page reports no identity for the input, so it is told apart by its frame, kind

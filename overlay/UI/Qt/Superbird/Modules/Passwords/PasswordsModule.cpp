@@ -320,6 +320,8 @@ void PasswordsModule::attach_view(TabState& state)
                 return;
             hide_inline_popover();
             if (auto* st = state_for(tab_ptr.data())) {
+                st->pending_navigation_origin = url.origin();
+                st->dismissed_field.clear();
                 st->focused_field_kind = Passwords::AutofillFieldKind::None;
                 st->focused_frame_origin.clear();
                 st->focused_input_rect.clear();
@@ -331,8 +333,10 @@ void PasswordsModule::attach_view(TabState& state)
                 return;
             if (finish_duo_in(*tab_ptr, url))
                 return;
-            if (auto* st = state_for(tab_ptr.data()))
+            if (auto* st = state_for(tab_ptr.data())) {
+                st->pending_navigation_origin.clear();
                 update_action(*st);
+            }
         },
     });
 
@@ -455,6 +459,14 @@ void PasswordsModule::handle_focused_field_changed(
     auto* state = state_for(&tab);
     if (!state)
         return;
+
+    // While a navigation is pending, only the new site's own frames may anchor the dropdown. A report from any other
+    // origin is most likely the outgoing page's field, focused again when the view took focus back from the address bar.
+    if (state->pending_navigation_origin.has_value()
+        && (!frame_origin.has_value() || !frame_origin->is_same_origin(*state->pending_navigation_origin))) {
+        hide_inline_popover();
+        return;
+    }
 
     auto kind = static_cast<Passwords::AutofillFieldKind>(field_kind_raw);
     state->focused_frame_id = frame_id;
