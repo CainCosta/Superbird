@@ -309,6 +309,11 @@ void PasswordPopover::showEvent(QShowEvent* event)
     refresh();
     m_totp_timer->start();
     Ladybird::Popover::showEvent(event);
+    // The first time the popover shows, its rows are only polished now, so they are measured again once they are.
+    QTimer::singleShot(0, this, [this] {
+        if (isVisible())
+            fit_to_contents();
+    });
 }
 
 void PasswordPopover::hideEvent(QHideEvent* event)

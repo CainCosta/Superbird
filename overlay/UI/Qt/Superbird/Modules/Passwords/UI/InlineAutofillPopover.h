@@ -35,6 +35,8 @@ public:
     std::function<void(CredentialSummary const&)> on_pick_credential;
     std::function<void()> on_request_unlock;
     std::function<void()> on_request_generate_password;
+    // Escape, or a row was picked: the dropdown shouldn't come back for the same field.
+    std::function<void()> on_dismissed_by_user;
 
 protected:
     virtual void keyPressEvent(QKeyEvent*) override;

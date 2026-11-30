@@ -117,6 +117,8 @@ bool InlineAutofillPopover::handle_navigation_key(int key)
     switch (key) {
     case Qt::Key_Escape:
         hide();
+        if (on_dismissed_by_user)
+            on_dismissed_by_user();
         return true;
     case Qt::Key_Down:
         m_list->setCurrentRow((m_list->currentRow() + 1) % std::max(1, m_list->count()));
@@ -212,6 +214,8 @@ void InlineAutofillPopover::activate_current_row()
         return;
     auto entry = m_entries[static_cast<size_t>(row)];
     hide();
+    if (on_dismissed_by_user)
+        on_dismissed_by_user();
     switch (entry.action) {
     case RowAction::Credential:
         if (on_pick_credential)

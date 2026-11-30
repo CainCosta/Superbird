@@ -81,6 +81,18 @@ private:
         bool focused_has_username { false };
         bool focused_has_password { false };
 
+        // The field whose inline dropdown was dismissed with Escape, or used to fill it. The page reports the focused
+        // field again after every key and change of value, and the dropdown stays away for that field until focus
+        // moves to another one.
+        struct DismissedField {
+            Web::HTML::CrossProcessId frame_id {};
+            Passwords::AutofillFieldKind kind { Passwords::AutofillFieldKind::None };
+            int x { 0 };
+            int width { 0 };
+            bool operator==(DismissedField const&) const = default;
+        };
+        Optional<DismissedField> dismissed_field;
+
         OwnPtr<Passwords::SaveCredentialBar> save_bar;
     };
 

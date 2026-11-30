@@ -64,6 +64,7 @@ QString panel_controls_style_sheet(Ladybird::Theme::PanelColors const& panel, QS
 
 {p}QLineEdit:disabled, {p}QComboBox:disabled {
     color: {muted};
+    background: transparent;
 }
 
 {p}QComboBox {
