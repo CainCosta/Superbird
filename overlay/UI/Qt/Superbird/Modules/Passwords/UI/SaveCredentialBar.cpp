@@ -42,6 +42,8 @@ void SaveCredentialBar::mount(
 
     m_tab = &tab;
     m_bar = new Ladybird::NotificationBar(tab, message, AK::move(buttons), AK::move(on_close));
+    // The bar asks whether to save or update a login, which is no warning.
+    m_bar->set_icon(Ladybird::ChromeIcon::Passkey);
     layout->insertWidget(0, m_bar);
     m_bar->show();
 }

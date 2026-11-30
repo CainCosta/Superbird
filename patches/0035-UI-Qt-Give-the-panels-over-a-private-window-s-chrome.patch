@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <caiocosta@outlook.com>
+Date: Mon, 30 Nov 2026 00:24:17 +0000
+Subject: [PATCH] UI/Qt: Give the panels over a private window's chrome dark
+ colors
+
+A palette marked as private now gives the dark panel colors, so a
+popover opened from a private window can match its violet-dark chrome
+instead of showing the light panel. The message popover's style sheet
+already took a palette, and now uses it.
+
+diff --git a/UI/Qt/ChromeStyle.cpp b/UI/Qt/ChromeStyle.cpp
+index 5881ab783..5bcba1e2c 100644
+--- a/UI/Qt/ChromeStyle.cpp
++++ b/UI/Qt/ChromeStyle.cpp
+@@ -1388,9 +1388,9 @@ QToolButton#LadybirdDownloadAction:pressed {{
+         style_sheet_color(panel.pressed));
+ }
+ 
+-QString message_popover_style_sheet(QPalette const&)
++QString message_popover_style_sheet(QPalette const& palette)
+ {
+-    auto const& panel = Theme::panel();
++    auto const& panel = Theme::panel(palette);
+     auto primary = Theme::primary();
+     return qformatted(R"(
+ QFrame#LadybirdMessagePopover {{
+diff --git a/UI/Qt/Theme.cpp b/UI/Qt/Theme.cpp
+index 14f37356e..547b06b9d 100644
+--- a/UI/Qt/Theme.cpp
++++ b/UI/Qt/Theme.cpp
+@@ -415,6 +415,11 @@ PanelColors const& panel()
+     return is_dark() ? s_dark_panel : s_light_panel;
+ }
+ 
++PanelColors const& panel(QPalette const& palette)
++{
++    return is_private(palette) ? s_dark_panel : panel();
++}
++
+ struct AccentColor {
+     int hue;
+     QColor light;
+diff --git a/UI/Qt/Theme.h b/UI/Qt/Theme.h
+index 3039b724b..653f79ac3 100644
+--- a/UI/Qt/Theme.h
++++ b/UI/Qt/Theme.h
+@@ -90,6 +90,9 @@ ChromeColors const& chrome(QWidget const&);
+ bool is_dark(QPalette const&);
+ bool is_dark(QWidget const&);
+ PanelColors const& panel();
++// The panels over a private window's chrome are dark in either appearance, like that chrome. A palette marked as private
++// gives the dark panel colors.
++PanelColors const& panel(QPalette const&);
+ 
+ // The palette for widgets that take the interface theme's appearance, such as the reviews of reports. Some platform
+ // themes keep the system's palette whatever color scheme is asked for, and the panel colors then stand in for it.

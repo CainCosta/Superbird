@@ -27,6 +27,17 @@
 
 namespace Superbird::Passwords {
 
+namespace {
+
+QString login_count_text(size_t count)
+{
+    if (count == 1)
+        return QStringLiteral("1 login");
+    return QStringLiteral("%1 logins").arg(count);
+}
+
+}
+
 ProviderSetupDialog::ProviderSetupDialog(QWidget* parent, ProviderKind initial_tab)
     : QDialog(parent)
 {
@@ -85,12 +96,12 @@ void ProviderSetupDialog::update_chrome_style()
         return;
     m_is_updating_chrome_style = true;
 
-    auto const& panel = Ladybird::Theme::panel();
+    auto const& panel = panel_colors(*this);
     constexpr auto scope = "QDialog#SuperbirdProviderSetupDialog";
     // The warnings this dialog asks are message boxes inside it, so they take its colors too.
     auto style_sheet = QString("%1 { color: %2; background: %3; } %1 QMessageBox { background: %3; }")
                            .arg(scope, Ladybird::ChromeStyle::style_sheet_color(panel.text), Ladybird::ChromeStyle::style_sheet_color(panel.surface))
-        + panel_controls_style_sheet(scope);
+        + panel_controls_style_sheet(panel, scope);
     apply_panel_style(*this, style_sheet);
 
     m_is_updating_chrome_style = false;
@@ -392,7 +403,7 @@ QWidget* ProviderSetupDialog::build_local_vault_tab()
         if (res.detected_format == CsvFormat::Unknown)
             m_lv_status->setText("Unrecognized CSV header format.");
         else
-            m_lv_status->setText(QString("Imported %1 login(s) (%2 skipped).").arg(imported).arg(res.skipped_rows));
+            m_lv_status->setText(QString("Imported %1 (%2 skipped).").arg(login_count_text(imported)).arg(res.skipped_rows));
         refresh_status_labels();
     });
 
@@ -469,7 +480,7 @@ QWidget* ProviderSetupDialog::build_onepassword_tab()
             m_op_connect_btn->setEnabled(true);
             if (ok) {
                 auto count = PasswordManagerService::the().one_password().all_credentials().size();
-                m_op_status->setText(QString("Connected to 1Password (%1 login(s) indexed; zero secrets persisted in Superbird).").arg(count));
+                m_op_status->setText(QString("Connected to 1Password (%1 indexed; no secrets are stored in Superbird).").arg(login_count_text(count)));
             } else {
                 m_op_status->setText(QString::fromStdString(err));
             }
@@ -489,11 +500,16 @@ void ProviderSetupDialog::refresh_status_labels()
     auto& bw = svc.bitwarden();
     m_bw_signout_btn->setEnabled(bw.is_configured());
     if (bw.status() == ProviderState::Unlocked)
-        m_bw_status->setText(QString("Unlocked: %1 (%2 login(s)).").arg(QString::fromStdString(bw.email())).arg(bw.all_credentials().size()));
+        m_bw_status->setText(QString("Unlocked: %1 (%2).").arg(QString::fromStdString(bw.email()), login_count_text(bw.all_credentials().size())));
     else if (bw.is_configured() && m_bw_status->text().isEmpty())
         m_bw_status->setText(QString("Configured for %1 (locked).").arg(QString::fromStdString(bw.email())));
 
     auto& lv = svc.local_vault();
+    // A vault is created once. Until it is reset, its passphrase is changed by unlocking it, not here.
+    m_lv_setup_btn->setEnabled(!lv.is_configured());
+    m_lv_passphrase->setEnabled(!lv.is_configured());
+    m_lv_confirm->setEnabled(!lv.is_configured());
+    m_lv_biometric->setEnabled(!lv.is_configured() && Keyring::is_available());
     m_lv_reset_btn->setEnabled(lv.is_configured());
     if (lv.is_configured()) {
         m_lv_biometric->setChecked(lv.biometric_unlock_enabled());
@@ -511,16 +527,18 @@ void ProviderSetupDialog::refresh_status_labels()
     m_lv_import_btn->setEnabled(lv.status() == ProviderState::Unlocked);
     m_lv_export_btn->setEnabled(lv.status() == ProviderState::Unlocked);
     if (lv.status() == ProviderState::Unlocked)
-        m_lv_status->setText(QString("Local Vault unlocked (%1 login(s)).").arg(lv.all_credentials().size()));
+        m_lv_status->setText((lv.all_credentials().empty()
+                ? QStringLiteral("Local Vault unlocked. No logins saved yet.")
+                : QString("Local Vault unlocked (%1).").arg(login_count_text(lv.all_credentials().size()))));
     else if (lv.is_configured() && m_lv_status->text().isEmpty())
         m_lv_status->setText("Local Vault is configured (locked).");
 
     auto op_bin = OnePasswordProvider::find_op_binary();
     if (op_bin.isEmpty()) {
-        m_op_status->setText("1Password CLI (`op`) was not found on PATH or Homebrew locations.");
+        m_op_status->setText("The 1Password command-line tool (op) wasn't found on your PATH or in Homebrew's folders.");
         m_op_connect_btn->setEnabled(false);
     } else if (svc.one_password().status() == ProviderState::Unlocked) {
-        m_op_status->setText(QString("Connected via %1 (%2 login(s) indexed).").arg(op_bin).arg(svc.one_password().all_credentials().size()));
+        m_op_status->setText(QString("Connected via %1 (%2 indexed).").arg(op_bin, login_count_text(svc.one_password().all_credentials().size())));
         m_op_connect_btn->setEnabled(true);
     } else {
         m_op_status->setText(QString("Found 1Password CLI at %1. Click below to authorize with 1Password Desktop.").arg(op_bin));

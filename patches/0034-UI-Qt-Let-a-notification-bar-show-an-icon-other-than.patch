@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <caiocosta@outlook.com>
+Date: Mon, 30 Nov 2026 00:23:22 +0000
+Subject: [PATCH] UI/Qt: Let a notification bar show an icon other than the
+ warning
+
+The Superbird password manager's save-login bar asks a question, so it
+shouldn't carry a warning icon.
+
+diff --git a/UI/Qt/NotificationBar.cpp b/UI/Qt/NotificationBar.cpp
+index 2c7d99c43..58bf18591 100644
+--- a/UI/Qt/NotificationBar.cpp
++++ b/UI/Qt/NotificationBar.cpp
+@@ -74,6 +74,12 @@ NotificationBar::NotificationBar(QWidget& parent, QString const& message, Vector
+     update_chrome_style();
+ }
+ 
++void NotificationBar::set_icon(ChromeIcon icon)
++{
++    m_icon = icon;
++    update();
++}
++
+ bool NotificationBar::event(QEvent* event)
+ {
+     if (event->type() == QEvent::PaletteChange)
+@@ -97,7 +103,7 @@ void NotificationBar::paintEvent(QPaintEvent*)
+     QPainter painter(this);
+     painter.fillRect(QRect { 0, 0, width(), BAR_HEIGHT }, chrome.toolbar);
+     painter.fillRect(QRect { 0, BAR_HEIGHT, width(), DIVIDER_HEIGHT }, chrome.divider);
+-    create_chrome_icon(ChromeIcon::Warning, chrome.warning).paint(&painter, m_icon_area->geometry());
++    create_chrome_icon(m_icon, m_icon == ChromeIcon::Warning ? chrome.warning : chrome.icon).paint(&painter, m_icon_area->geometry());
+ }
+ 
+ }
+diff --git a/UI/Qt/NotificationBar.h b/UI/Qt/NotificationBar.h
+index 1f1efe3e8..54dfca311 100644
+--- a/UI/Qt/NotificationBar.h
++++ b/UI/Qt/NotificationBar.h
+@@ -9,6 +9,7 @@
+ #include <AK/Function.h>
+ #include <AK/Vector.h>
+ #include <AK/kmalloc.h>
++#include <UI/Qt/Icon.h>
+ 
+ #include <QString>
+ #include <QWidget>
+@@ -30,6 +31,9 @@ public:
+     // The bar has a close button if `on_close` is set.
+     NotificationBar(QWidget& parent, QString const& message, Vector<Button>, Function<void()> on_close);
+ 
++    // The bar shows a warning icon, unless it is given another. Other icons take the chrome's icon color.
++    void set_icon(ChromeIcon);
++
+ private:
+     virtual bool event(QEvent*) override;
+     virtual void paintEvent(QPaintEvent*) override;
+@@ -37,6 +41,7 @@ private:
+     void update_chrome_style();
+ 
+     QWidget* m_icon_area { nullptr };
++    ChromeIcon m_icon { ChromeIcon::Warning };
+     QToolButton* m_close_button { nullptr };
+ };
+ 

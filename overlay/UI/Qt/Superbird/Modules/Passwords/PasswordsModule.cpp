@@ -26,6 +26,7 @@
 #include <UI/Qt/Theme.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QIcon>
 #include <QPainter>
 #include <QPainterPath>
@@ -55,7 +56,7 @@ constexpr Array<ModuleChoice, 4> AUTO_LOCK_CHOICES { {
 constexpr Array<ModuleOption, 7> OPTIONS { {
     { .id = OPT_PROVIDER_BITWARDEN, .label = "Bitwarden / Vaultwarden"sv, .description = "Native zero-knowledge client for Bitwarden Cloud (US/EU) and self-hosted Vaultwarden."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_LOCAL_VAULT, .label = "Built-in Local Vault"sv, .description = "Encrypted local vault in Passwords.db with Argon2id + AES-256-GCM and CSV import/export."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
-    { .id = OPT_PROVIDER_ONEPASSWORD, .label = "1Password (CLI v2)"sv, .description = "Connect to the running 1Password desktop app via the official `op` CLI."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
+    { .id = OPT_PROVIDER_ONEPASSWORD, .label = "1Password (CLI v2)"sv, .description = "Connect to the running 1Password desktop app through its official command-line tool (op)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_AUTO_LOCK_TIMEOUT, .label = "Auto-lock vaults after"sv, .description = "Lock unlocked vaults and cleanse keys from memory after inactivity."sv, .kind = ModuleOption::Kind::Choice, .default_value = "15m"sv, .choices = AUTO_LOCK_CHOICES.span() },
     { .id = OPT_INLINE_DROPDOWN, .label = "Show inline autofill dropdown"sv, .description = "Anchor a matching logins menu below focused username, password, and OTP fields."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_SAVE_PROMPTS, .label = "Offer to save and update logins"sv, .description = "Show a bar to save new logins or update changed passwords after form submission (never in private windows)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
@@ -453,7 +454,22 @@ void PasswordsModule::handle_focused_field_changed(
     state->focused_has_username = has_username;
     state->focused_has_password = has_password;
 
+    Optional<TabState::DismissedField> field;
+    if (kind != Passwords::AutofillFieldKind::None && input_rect.has_value())
+        field = TabState::DismissedField { frame_id, kind, input_rect->x().value(), input_rect->y().value(), input_rect->width().value() };
+    if (state->dismissed_field.has_value() && state->dismissed_field == field) {
+        hide_inline_popover();
+        return;
+    }
+    state->dismissed_field.clear();
+
+    // The page keeps reporting its focused field after the view itself lost focus, such as to the address field, and
+    // the dropdown only belongs to a page the user is typing into.
+    auto* focus_widget = QApplication::focusWidget();
+    bool view_has_focus = focus_widget && (focus_widget == &tab.view() || tab.view().isAncestorOf(focus_widget));
+
     if (&tab != m_window.current_tab()
+        || !view_has_focus
         || !is_autofill_allowed()
         || !WindowHost::module_option_is_on(MODULE_ID, OPT_INLINE_DROPDOWN)
         || kind == Passwords::AutofillFieldKind::None
@@ -481,6 +497,16 @@ void PasswordsModule::handle_focused_field_changed(
 
     if (!m_inline_popover) {
         m_inline_popover = new Passwords::InlineAutofillPopover(&m_window);
+        m_inline_popover->on_dismissed_by_user = [this] {
+            auto* current = m_window.current_tab();
+            auto* current_state = current ? state_for(current) : nullptr;
+            if (!current_state || current_state->focused_field_kind == Passwords::AutofillFieldKind::None || !current_state->focused_input_rect.has_value())
+                return;
+            auto const& rect = *current_state->focused_input_rect;
+            current_state->dismissed_field = TabState::DismissedField {
+                current_state->focused_frame_id, current_state->focused_field_kind, rect.x().value(), rect.y().value(), rect.width().value()
+            };
+        };
         m_inline_popover->on_pick_credential = [this](Passwords::CredentialSummary const& cred) {
             if (auto* current = m_window.current_tab())
                 fill_credential(*current, cred);
@@ -508,6 +534,7 @@ void PasswordsModule::handle_focused_field_changed(
     int field_width = static_cast<int>(input_rect->width().value() / dpr);
     QPoint global_anchor = tab.view().mapToGlobal(local_bottom_left);
 
+    m_inline_popover->set_key_target(&tab.view());
     m_inline_popover->show_credentials(global_anchor, field_width, matches, locked, offer_gen);
 }
 

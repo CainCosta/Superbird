@@ -16,9 +16,9 @@ namespace Superbird::Passwords {
 namespace {
 
 // A translucent panel color, laid over the panel's surface so it can fill a control.
-QColor over_surface(QColor const& color)
+QColor over_surface(Ladybird::Theme::PanelColors const& panel, QColor const& color)
 {
-    return Ladybird::ChromeStyle::mix(Ladybird::Theme::panel().surface, color, color.alphaF());
+    return Ladybird::ChromeStyle::mix(panel.surface, color, color.alphaF());
 }
 
 QString css(QColor const& color)
@@ -28,9 +28,20 @@ QString css(QColor const& color)
 
 }
 
-QString panel_controls_style_sheet(QString const& scope)
+QPalette chrome_palette_under(QWidget const& panel)
 {
-    auto const& panel = Ladybird::Theme::panel();
+    if (auto const* parent = panel.parentWidget())
+        return Ladybird::Theme::chrome_palette(*parent);
+    return Ladybird::Theme::chrome_palette(panel);
+}
+
+Ladybird::Theme::PanelColors const& panel_colors(QWidget const& panel)
+{
+    return Ladybird::Theme::panel(chrome_palette_under(panel));
+}
+
+QString panel_controls_style_sheet(Ladybird::Theme::PanelColors const& panel, QString const& scope)
+{
     auto prefix = scope.isEmpty() ? QString {} : scope + " ";
 
     QString rules = R"(
@@ -53,6 +64,7 @@ QString panel_controls_style_sheet(QString const& scope)
 
 {p}QLineEdit:disabled, {p}QComboBox:disabled {
     color: {muted};
+    background: transparent;
 }
 
 {p}QComboBox {
@@ -193,9 +205,9 @@ QString panel_controls_style_sheet(QString const& scope)
     rules.replace("{body}", css(panel.body));
     rules.replace("{muted}", css(panel.muted));
     rules.replace("{surface}", css(panel.surface));
-    rules.replace("{control}", css(over_surface(panel.control)));
-    rules.replace("{pressed}", css(over_surface(panel.pressed)));
-    rules.replace("{edge}", css(over_surface(panel.edge)));
+    rules.replace("{control}", css(over_surface(panel, panel.control)));
+    rules.replace("{pressed}", css(over_surface(panel, panel.pressed)));
+    rules.replace("{edge}", css(over_surface(panel, panel.edge)));
     rules.replace("{accent}", css(Ladybird::Theme::accent()));
     rules.replace("{primary}", css(Ladybird::Theme::primary()));
     rules.replace("{selected}", css(Ladybird::Theme::selected_row()));
@@ -213,8 +225,22 @@ void apply_panel_style(QWidget& widget, QString const& style_sheet)
     // explicitly, as a widget that a style sheet styles resolves unset roles against the application's palette.
     widget.setStyleSheet({});
     widget.setPalette(QPalette {});
+    auto const& panel = panel_colors(widget);
     auto palette = Ladybird::Theme::interface_palette(widget.palette());
-    palette.setColor(QPalette::PlaceholderText, Ladybird::Theme::panel().muted);
+    if (&panel != &Ladybird::Theme::panel()) {
+        // A panel over a private window's chrome is dark even when the interface is light, which the interface's
+        // palette doesn't know, so its roles are taken from the panel colors, as interface_palette() does.
+        palette.setColor(QPalette::Window, panel.surface);
+        palette.setColor(QPalette::WindowText, panel.text);
+        palette.setColor(QPalette::Base, panel.page);
+        palette.setColor(QPalette::Text, panel.text);
+        palette.setColor(QPalette::Button, panel.surface);
+        palette.setColor(QPalette::ButtonText, panel.body);
+        palette.setColor(QPalette::Link, panel.link);
+        for (auto role : { QPalette::WindowText, QPalette::Text, QPalette::ButtonText })
+            palette.setColor(QPalette::Disabled, role, panel.muted);
+    }
+    palette.setColor(QPalette::PlaceholderText, panel.muted);
     palette.setResolveMask(~QPalette::ResolveMask { 0 });
     widget.setPalette(palette);
     for (auto* child : widget.findChildren<QWidget*>())

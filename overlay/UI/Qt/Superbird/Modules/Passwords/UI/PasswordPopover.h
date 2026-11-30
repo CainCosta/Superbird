@@ -50,6 +50,7 @@ private:
     QWidget* build_logins_page();
     QWidget* build_generator_page();
     void rebuild_logins_content();
+    void fit_to_contents();
     void regenerate_password();
     void update_totp_countdowns();
 
