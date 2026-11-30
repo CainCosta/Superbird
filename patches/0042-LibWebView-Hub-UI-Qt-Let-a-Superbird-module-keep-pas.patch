@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:43:39 +0000
+Subject: [PATCH] LibWebView+Hub+UI/Qt: Let a Superbird module keep passkeys
+
+The Passwords module can hold passkeys (a Bitwarden vault), and the
+built-in authenticator should offer them next to the keychain's. The
+authenticator's platform backend now goes through
+SuperbirdPasskeyStore, which the UI fills over two new Hub messages and
+which asks the UI to store or remove a passkey over a third.
+AuthenticatorManager can reload its credentials when they change.
+
+diff --git a/Libraries/LibWebView/AuthenticatorManager.cpp b/Libraries/LibWebView/AuthenticatorManager.cpp
+index 8ee74d679..d343f4f19 100644
+--- a/Libraries/LibWebView/AuthenticatorManager.cpp
++++ b/Libraries/LibWebView/AuthenticatorManager.cpp
+@@ -16,6 +16,7 @@
+ #include <LibWebCommon/HTML/RegistrableDomainSuffix.h>
+ #include <LibWebView/Application.h>
+ #include <LibWebView/AuthenticatorManager.h>
++#include <LibWebView/SuperbirdPasskeyStore.h>
+ #include <LibWebView/WebContentClient.h>
+ #include <LibWebView/WebUI/SettingsUI.h>
+ #include <RustFFI.h>
+@@ -378,7 +379,7 @@ PlatformAuthenticatorBackend* AuthenticatorManager::platform_backend()
+         m_did_create_platform_backend = true;
+         // NB: A test must neither ask the user of the device nor reach the credentials that the platform keeps.
+         if (Application::web_content_options().is_test_mode != IsTestMode::Yes)
+-            m_platform_backend = PlatformAuthenticatorBackend::create();
++            m_platform_backend = SuperbirdPasskeyStore::wrap(PlatformAuthenticatorBackend::create());
+     }
+     return m_platform_backend.ptr();
+ }
+@@ -1239,6 +1240,16 @@ void AuthenticatorManager::run_security_key_get_assertion(NonnullRefPtr<Security
+     });
+ }
+ 
++void AuthenticatorManager::reload_platform_credentials()
++{
++    if (!m_has_loaded_platform_credentials)
++        return;
++    if (m_platform_authenticator)
++        m_platform_authenticator->remove_all_credentials();
++    m_has_loaded_platform_credentials = false;
++    platform_passkeys_did_change();
++}
++
+ bool AuthenticatorManager::has_platform_passkeys()
+ {
+     auto* backend = platform_backend();
+diff --git a/Libraries/LibWebView/AuthenticatorManager.h b/Libraries/LibWebView/AuthenticatorManager.h
+index 912cc3b40..c06c66361 100644
+--- a/Libraries/LibWebView/AuthenticatorManager.h
++++ b/Libraries/LibWebView/AuthenticatorManager.h
+@@ -111,6 +111,8 @@ public:
+     bool remove_platform_passkey(StringView id);
+     // Tells each settings page that shows the passkeys of the platform that they changed.
+     static void platform_passkeys_did_change();
++    // Reads the credentials of the platform again, before the next ceremony that needs them.
++    void reload_platform_credentials();
+ 
+     // Stops what the view waits for from a security key. The ceremony then fails.
+     void cancel_security_key_ceremony(u64 view_id);
+diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
+index da57d56eb..a82c3b1bf 100644
+--- a/Libraries/LibWebView/CMakeLists.txt
++++ b/Libraries/LibWebView/CMakeLists.txt
+@@ -87,6 +87,7 @@ set(SOURCES
+     StorageAreaRegistry.cpp
+     StorageJar.cpp
+     SuperbirdContentBlocking.cpp
++    SuperbirdPasskeyStore.cpp
+     SystemDescription.cpp
+     SystemProbeClient.cpp
+     TestSpellChecker.cpp
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+index ebeed35ff..8ee348647 100644
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -22,7 +22,9 @@
+ #include <LibWebView/PageTranslation.h>
+ #include <LibWebView/ProcessSnapshot.h>
+ #include <LibWebView/ReportSubmission.h>
++#include <AK/Memory.h>
+ #include <LibWebView/Settings.h>
++#include <LibWebView/SuperbirdPasskeyStore.h>
+ #include <LibWebView/TabPerformanceMonitor.h>
+ #include <LibWebView/UpdateCheck.h>
+ #include <LibWebView/WebCompatReport.h>
+@@ -995,6 +997,23 @@ void ConnectionFromUI::register_superbird_module(String id, String name, String
+     });
+ }
+ 
++// A Superbird module in the UI keeps passkeys (a password manager), which the built-in authenticator offers too.
++void ConnectionFromUI::superbird_set_external_passkeys(ByteBuffer passkeys)
++{
++    auto& store = WebView::SuperbirdPasskeyStore::the();
++    store.send_write = [](u64 request_id, ByteBuffer request) {
++        if (auto* connection = ConnectionFromUI::the())
++            connection->async_superbird_write_external_passkey(request_id, move(request));
++    };
++    store.set_external_passkeys(passkeys);
++    secure_zero(passkeys.data(), passkeys.size());
++}
++
++void ConnectionFromUI::superbird_did_write_external_passkey(u64 request_id, bool ok)
++{
++    WebView::SuperbirdPasskeyStore::the().did_write_external_passkey(request_id, ok);
++}
++
+ void ConnectionFromUI::destroy_view(u64 view_id)
+ {
+     Application::the().destroy_view(view_id);
+diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
+index f9a04a235..04e4f7200 100644
+--- a/Services/Hub/ConnectionFromUI.h
++++ b/Services/Hub/ConnectionFromUI.h
+@@ -120,6 +120,8 @@ private:
+     virtual void view_request_page_dumps(u64 view_id, u64 request_id) override;
+     virtual void view_request_reader_document(u64 view_id, u64 request_id) override;
+     virtual void register_superbird_module(String id, String name, String description, bool enabled_by_default, String settings_schema) override;
++    virtual void superbird_set_external_passkeys(ByteBuffer passkeys) override;
++    virtual void superbird_did_write_external_passkey(u64 request_id, bool ok) override;
+     virtual void request_platform_features_description(u64 request_id) override;
+     virtual void view_prepare_for_immediate_close(u64 view_id) override;
+     virtual void view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) override;
+diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
+index 4a861090f..f1583bb50 100644
+--- a/Services/Hub/HubClient.ipc
++++ b/Services/Hub/HubClient.ipc
+@@ -423,4 +423,6 @@ endpoint HubClient
+     view_crash_report_saved(u64 view_id) =|
+     view_performance_stats(u64 view_id, WebView::TabPerformanceStats stats) =|
+     view_compositor_layers_change(u64 view_id, Compositing::CompositorLayersDescription layers) =|
++
++    superbird_write_external_passkey(u64 request_id, ByteBuffer request) =|
+ }
+diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
+index 7cae4cac3..884af850d 100644
+--- a/Services/Hub/HubServer.ipc
++++ b/Services/Hub/HubServer.ipc
+@@ -248,6 +248,8 @@ endpoint HubServer
+     answer_download_path(u64 request_id, Optional<ByteString> path) =|
+     update_settings(u64 change_id, ByteString changes_json) =|
+     register_superbird_module(String id, String name, String description, bool enabled_by_default, String settings_schema) =|
++    superbird_set_external_passkeys(ByteBuffer passkeys) =|
++    superbird_did_write_external_passkey(u64 request_id, bool ok) =|
+     view_answer(u64 view_id, u64 answer_id, bool answer) =|
+     view_answer_permission_request(u64 view_id, u64 answer_id, Web::Permissions::PromptOutcome outcome) =|
+     view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index) =|
+diff --git a/UI/Qt/HubConnection.cpp b/UI/Qt/HubConnection.cpp
+index 79e2f06da..2e003218f 100644
+--- a/UI/Qt/HubConnection.cpp
++++ b/UI/Qt/HubConnection.cpp
+@@ -1056,6 +1056,14 @@ void HubConnection::view_autofill_focused_field_changed(u64 view_id, Web::HTML::
+         view->on_autofill_focused_field_change(frame_id, frame_origin, field_kind, input_rect, has_username, has_password);
+ }
+ 
++void HubConnection::superbird_write_external_passkey(u64 request_id, ByteBuffer request)
++{
++    if (on_superbird_write_external_passkey)
++        on_superbird_write_external_passkey(request_id, move(request));
++    else
++        async_superbird_did_write_external_passkey(request_id, false);
++}
++
+ void HubConnection::view_did_submit_credentials(u64 view_id, URL::Origin origin, Utf16String username, Utf16String password)
+ {
+     if (auto* view = RemoteView::find(view_id); view && view->on_submit_credentials)
+diff --git a/UI/Qt/HubConnection.h b/UI/Qt/HubConnection.h
+index 021deeba9..dcf8e4b68 100644
+--- a/UI/Qt/HubConnection.h
++++ b/UI/Qt/HubConnection.h
+@@ -29,6 +29,9 @@ public:
+     static HubConnection& the();
+     static HubConnection* the_if_connected();
+ 
++    // Superbird: the Hub asks a module that keeps passkeys to store or remove one.
++    static inline Function<void(u64 request_id, ByteBuffer request)> on_superbird_write_external_passkey;
++
+     // The Hub has answered initialize(), so from now on the UI cannot go on without it.
+     void did_initialize();
+ 
+@@ -210,6 +213,7 @@ private:
+     virtual void view_input_method_state_change(u64 view_id) override;
+     virtual void view_autofill_focused_field_changed(u64 view_id, Web::HTML::CrossProcessId frame_id, Optional<URL::Origin> frame_origin, u8 field_kind, Optional<Web::DevicePixelRect> input_rect, bool has_username, bool has_password) override;
+     virtual void view_did_submit_credentials(u64 view_id, URL::Origin origin, Utf16String username, Utf16String password) override;
++    virtual void superbird_write_external_passkey(u64 request_id, ByteBuffer request) override;
+     virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
+     virtual void view_leave_tooltip_area(u64 view_id) override;
+     virtual void view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) override;

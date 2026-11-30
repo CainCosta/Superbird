@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:43:05 +0000
+Subject: [PATCH] LibWebView: Keep Superbird's passkeys apart from Ladybird's
+
+Superbird runs next to a stock Ladybird install, and must not share its
+passkeys. The macOS keychain service, the Linux secret service schemas
+and the labels the user sees in Keychain Access or Seahorse now name
+Superbird.
+
+diff --git a/Libraries/LibWebView/PlatformAuthenticatorBackendLinux.cpp b/Libraries/LibWebView/PlatformAuthenticatorBackendLinux.cpp
+index ab36b9714..7da6090f0 100644
+--- a/Libraries/LibWebView/PlatformAuthenticatorBackendLinux.cpp
++++ b/Libraries/LibWebView/PlatformAuthenticatorBackendLinux.cpp
+@@ -38,9 +38,9 @@ static constexpr auto secrets_collection_interface = "org.freedesktop.Secret.Col
+ static constexpr auto secrets_item_interface = "org.freedesktop.Secret.Item";
+ static constexpr auto secrets_prompt_interface = "org.freedesktop.Secret.Prompt";
+ static constexpr auto schema_attribute = "xdg:schema";
+-static constexpr auto schema_name = "org.ladybird.Passkey";
++static constexpr auto schema_name = "org.superbird.Passkey";
+ static constexpr auto credential_id_attribute = "credential-id";
+-static constexpr auto pin_schema_name = "org.ladybird.PasskeyPin";
++static constexpr auto pin_schema_name = "org.superbird.PasskeyPin";
+ static constexpr auto credential_content_type = "application/json";
+ static constexpr auto pin_record_content_type = "application/octet-stream";
+ 
+@@ -929,7 +929,7 @@ private:
+                 ffi_bytes(pin.bytes()), &new_vault,
+                 [](void* context, FFI::FfiBytes record) { take_bytes(&static_cast<NewVault*>(context)->record, record); },
+                 [](void* context, FFI::FfiBytes key) { take_bytes(&static_cast<NewVault*>(context)->key, key); });
+-            if (!did_create || !service.create_item(pin_schema_name, {}, "Ladybird passkey PIN"sv, new_vault.record, pin_record_content_type)) {
++            if (!did_create || !service.create_item(pin_schema_name, {}, "Superbird passkey PIN"sv, new_vault.record, pin_record_content_type)) {
+                 finish_user_verification(verification->id, {});
+                 return;
+             }
+@@ -955,8 +955,8 @@ private:
+     static ByteString label_of(PublicKeyCredentialSource const& credential)
+     {
+         if (credential.user_name.has_value() && !credential.user_name->is_empty())
+-            return ByteString::formatted("Ladybird passkey for {} ({})", credential.rp_id, credential.user_name->to_utf8());
+-        return ByteString::formatted("Ladybird passkey for {}", credential.rp_id);
++            return ByteString::formatted("Superbird passkey for {} ({})", credential.rp_id, credential.user_name->to_utf8());
++        return ByteString::formatted("Superbird passkey for {}", credential.rp_id);
+     }
+ 
+     // Writes what changed in a passkey to the item that the keyring has of it.
+diff --git a/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm b/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm
+index 33e4c2440..ad9d99712 100644
+--- a/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm
++++ b/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm
+@@ -21,7 +21,7 @@ namespace WebView {
+ //        use to the verification of the user, and in the Secure Enclave where there is one. The browser process then
+ //        signs through the keychain and never holds the bytes of a private key. This needs the data protection
+ //        keychain, which a build has only when it is signed with the entitlements for it.
+-static NSString* const s_keychain_service = @"Ladybird Passkeys";
++static NSString* const s_keychain_service = @"Superbird Passkeys";
+ 
+ static NSString* ns_string(StringView string)
+ {
+@@ -133,8 +133,8 @@ public:
+         auto data = serialize_credential(credential);
+         auto description = this->description(credential);
+         auto label = credential.user_name.has_value() && !credential.user_name->is_empty()
+-            ? MUST(String::formatted("Ladybird passkey for {} ({})", credential.rp_id, credential.user_name->to_utf8()))
+-            : MUST(String::formatted("Ladybird passkey for {}", credential.rp_id));
++            ? MUST(String::formatted("Superbird passkey for {} ({})", credential.rp_id, credential.user_name->to_utf8()))
++            : MUST(String::formatted("Superbird passkey for {}", credential.rp_id));
+ 
+         NSMutableDictionary* attributes = keychain_query(ns_string(account));
+         attributes[(__bridge id)kSecAttrLabel] = ns_string(label);
