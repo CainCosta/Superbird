@@ -105,7 +105,39 @@ struct BitwardenRawCipher {
         UriMatchType match_type { UriMatchType::BaseDomain };
     };
     std::vector<RawUri> uris;
+    // The cipher as the server sent it. An update starts from it, so that what Superbird does not model (folder,
+    // custom fields, password history, passkeys, the item key) survives.
     std::string raw_json;
+};
+
+// A passkey in a Bitwarden login (`login.fido2Credentials[]`), decrypted. Bitwarden keeps only ES256 (P-256) keys.
+struct BitwardenPasskey {
+    std::string cipher_id;
+    std::vector<uint8_t> credential_id;
+    // The P-256 private key as a DER PKCS #8 PrivateKeyInfo.
+    std::vector<uint8_t> private_key;
+    std::string rp_id;
+    std::string rp_name;
+    std::optional<std::vector<uint8_t>> user_handle;
+    std::string user_name;
+    std::string user_display_name;
+    uint32_t counter { 0 };
+    bool discoverable { true };
+    // ISO 8601, as Bitwarden keeps it. Empty when unknown.
+    std::string creation_date;
+
+    void cleanse();
+};
+
+// What an update of an existing cipher changes. Everything else in the cipher stays as the server has it.
+struct BitwardenCipherEdit {
+    // The login fields as they should be after the update.
+    std::optional<NewLogin> login;
+    // Puts the passkey in a login that has none yet (Bitwarden keeps one per login). A login with any passkey, even
+    // one Superbird cannot read, is never changed this way.
+    std::optional<BitwardenPasskey> set_passkey;
+    // Takes the passkey with this credential ID out of the login.
+    std::optional<std::vector<uint8_t>> remove_passkey_id;
 };
 
 struct BitwardenSyncResult {
@@ -235,6 +267,37 @@ public:
         std::string_view cipher_id,
         NewLogin const& full_login,
         BitwardenSymmetricKey const& user_key);
+
+    // Updates `existing` from its raw_json, changing only what `edit` names. Values are encrypted with the key the
+    // cipher already uses (its item key, else its organization's key, else the user key). A changed password goes
+    // into the password history, and each new URI gets the checksum that newer Bitwarden clients check.
+    static std::optional<BitwardenHttpRequest> build_edit_cipher_request(
+        BitwardenEndpoints const& endpoints,
+        std::string_view access_token,
+        BitwardenRawCipher const& existing,
+        BitwardenCipherEdit const& edit,
+        BitwardenSymmetricKey const& user_key,
+        std::map<std::string, BitwardenSymmetricKey> const& org_keys);
+
+    // A new login for the passkey's site, holding the passkey.
+    static std::optional<BitwardenHttpRequest> build_create_passkey_cipher_request(
+        BitwardenEndpoints const& endpoints,
+        std::string_view access_token,
+        BitwardenPasskey const& passkey,
+        BitwardenSymmetricKey const& user_key);
+
+    // The ES256 passkeys of a login. Ones that do not decrypt, or of another key type, are left out.
+    static std::vector<BitwardenPasskey> decrypt_passkeys(
+        BitwardenRawCipher const& cipher,
+        BitwardenSymmetricKey const& user_key,
+        std::map<std::string, BitwardenSymmetricKey> const& org_keys);
+
+    // How many passkeys the server's copy of a login holds, also ones that decrypt_passkeys leaves out.
+    static size_t stored_passkey_count(BitwardenRawCipher const& cipher);
+
+    // Bitwarden's text form of a credential ID: a UUID when it is 16 bytes, else "b64." and base64url.
+    static std::string passkey_credential_id_to_string(std::span<uint8_t const> credential_id);
+    static std::optional<std::vector<uint8_t>> passkey_credential_id_from_string(std::string_view text);
 
     static std::optional<BitwardenRawCipher> parse_single_cipher_response(int http_status, std::string_view json);
 };

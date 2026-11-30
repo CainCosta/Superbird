@@ -171,6 +171,8 @@ if (SUPERBIRD_MODULE_PASSWORDS)
         Superbird/Modules/Passwords/Core/UriMatcher.cpp
         Superbird/Modules/Passwords/Core/UriMatcher.h
         Superbird/Modules/Passwords/Keyring/Keyring.h
+        Superbird/Modules/Passwords/PasskeyBridge.cpp
+        Superbird/Modules/Passwords/PasskeyBridge.h
         Superbird/Modules/Passwords/PasswordManagerService.cpp
         Superbird/Modules/Passwords/PasswordManagerService.h
         Superbird/Modules/Passwords/PasswordsModule.cpp

@@ -19,7 +19,7 @@ index d80804d84..643094548 100644
  
  AK_ENUM_BITWISE_OPERATORS(PageInfoType);
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index fcf99c352..77304802f 100644
+index 01cc3bd51..8d0b5a74f 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
 @@ -570,6 +570,23 @@ void ConnectionFromUI::view_request_page_dumps(u64 view_id, u64 request_id)
@@ -47,7 +47,7 @@ index fcf99c352..77304802f 100644
  {
      async_platform_features_description(request_id, Application::the().describe_platform_features_for_report({}));
 diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index 5a8289ce3..5ddb92b99 100644
+index fe3ec6874..56223e695 100644
 --- a/Services/Hub/ConnectionFromUI.h
 +++ b/Services/Hub/ConnectionFromUI.h
 @@ -118,6 +118,7 @@ private:
@@ -59,7 +59,7 @@ index 5a8289ce3..5ddb92b99 100644
      virtual void view_prepare_for_immediate_close(u64 view_id) override;
      virtual void view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) override;
 diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
-index 81bda014c..4b6f7e40a 100644
+index fc060874e..a31ccac7b 100644
 --- a/Services/Hub/HubClient.ipc
 +++ b/Services/Hub/HubClient.ipc
 @@ -261,6 +261,7 @@ endpoint HubClient
@@ -71,7 +71,7 @@ index 81bda014c..4b6f7e40a 100644
      pip_open(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size) =|
      pip_hide(u64 view_id) =|
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 9aa660218..980e1be4a 100644
+index 385607c9c..6f1557519 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
 @@ -203,6 +203,7 @@ endpoint HubServer
@@ -83,7 +83,7 @@ index 9aa660218..980e1be4a 100644
      view_prepare_for_immediate_close(u64 view_id) =|
      view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) =|
 diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
-index 7c9f1c9d9..918ce2a56 100644
+index 6c4a2f527..a701e7221 100644
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
 @@ -2965,6 +2965,13 @@ void ConnectionFromClient::request_internal_page_info(Web::PageId page_id, WebVi
@@ -101,10 +101,10 @@ index 7c9f1c9d9..918ce2a56 100644
          if (!builder.is_empty())
              builder.append("\n"sv);
 diff --git a/UI/Qt/HubConnection.cpp b/UI/Qt/HubConnection.cpp
-index 79e66eeba..b5bdbac40 100644
+index 4b14c8c94..5515d354a 100644
 --- a/UI/Qt/HubConnection.cpp
 +++ b/UI/Qt/HubConnection.cpp
-@@ -811,6 +811,13 @@ void HubConnection::view_page_dumps(u64 view_id, u64 request_id, Optional<String
+@@ -817,6 +817,13 @@ void HubConnection::view_page_dumps(u64 view_id, u64 request_id, Optional<String
          view->did_get_page_dumps(request_id, move(dumps));
  }
  
@@ -119,7 +119,7 @@ index 79e66eeba..b5bdbac40 100644
  {
      auto request_id = m_next_request_id++;
 diff --git a/UI/Qt/HubConnection.h b/UI/Qt/HubConnection.h
-index bea69a606..edb9368f3 100644
+index 5d89fa239..4eb6317ac 100644
 --- a/UI/Qt/HubConnection.h
 +++ b/UI/Qt/HubConnection.h
 @@ -86,6 +86,7 @@ private:
@@ -151,7 +151,7 @@ index ca346e15e..5ca432b33 100644
  {
      auto promise = m_pending_page_dumps.take(request_id);
 diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
-index df39618c1..b8d89b8e8 100644
+index 3e7dac083..9fb4cef4a 100644
 --- a/UI/Qt/RemoteView.h
 +++ b/UI/Qt/RemoteView.h
 @@ -63,6 +63,8 @@ public:

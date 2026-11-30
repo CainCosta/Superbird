@@ -78,7 +78,7 @@ index 68cfbcdf1..2c5f5113a 100644
  pub extern "C" fn rust_content_blocker_check_request(
      engine: Option<&ContentBlockerEngine>,
 diff --git a/Libraries/LibWeb/Internals/Internals.cpp b/Libraries/LibWeb/Internals/Internals.cpp
-index 9dca061e1..7acf26b4b 100644
+index b5b88b6e5..715dd9141 100644
 --- a/Libraries/LibWeb/Internals/Internals.cpp
 +++ b/Libraries/LibWeb/Internals/Internals.cpp
 @@ -1632,6 +1632,16 @@ Utf16String Internals::content_blocker_missing_resources()
@@ -125,10 +125,10 @@ index af8b14e3f..6a2cc7658 100644
      undefined setContentBlockingEnabled(boolean enabled);
      // Traces the layout passes of the document until takeLayoutTrace(), and its layout tree builds where asked.
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.cpp b/Libraries/LibWeb/Loader/ContentBlocker.cpp
-index 4d578fd17..47967c648 100644
+index 349707f93..efd3b3c55 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.cpp
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.cpp
-@@ -372,6 +372,24 @@ Utf16String ContentBlocker::missing_resources_json() const
+@@ -386,6 +386,24 @@ Utf16String ContentBlocker::missing_resources_json() const
      return take_rust_utf16_string(ContentBlocking::FFI::rust_content_blocker_missing_resources(engine));
  }
  
@@ -154,7 +154,7 @@ index 4d578fd17..47967c648 100644
  {
      using Fetch::Infrastructure::Request;
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.h b/Libraries/LibWeb/Loader/ContentBlocker.h
-index 02df6f071..e2a2d2f35 100644
+index 356122b93..1dd6d565b 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.h
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.h
 @@ -68,6 +68,8 @@ public:

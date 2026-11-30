@@ -6,7 +6,7 @@ Subject: [PATCH] Hub: Let the UI register its Superbird modules for
 
 
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 77304802f..ca1055acf 100644
+index 8d0b5a74f..357d11e9d 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
 @@ -983,6 +983,17 @@ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
@@ -28,7 +28,7 @@ index 77304802f..ca1055acf 100644
  {
      Application::the().destroy_view(view_id);
 diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index 5ddb92b99..eff089290 100644
+index 56223e695..e9a3a6655 100644
 --- a/Services/Hub/ConnectionFromUI.h
 +++ b/Services/Hub/ConnectionFromUI.h
 @@ -119,6 +119,7 @@ private:
@@ -40,7 +40,7 @@ index 5ddb92b99..eff089290 100644
      virtual void view_prepare_for_immediate_close(u64 view_id) override;
      virtual void view_prepare_for_close_without_prompting(u64 view_id, u64 close_id) override;
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 980e1be4a..701d5f7ea 100644
+index 6f1557519..d4d85a679 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
 @@ -246,6 +246,7 @@ endpoint HubServer
