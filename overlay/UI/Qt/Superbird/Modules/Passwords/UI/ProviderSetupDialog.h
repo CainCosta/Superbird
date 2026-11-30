@@ -68,6 +68,7 @@ private:
     QPushButton* m_lv_import_btn { nullptr };
     QPushButton* m_lv_export_btn { nullptr };
     QPushButton* m_lv_reset_btn { nullptr };
+    bool m_lv_was_configured { false };
 
     // 1Password tab widgets
     QLabel* m_op_status { nullptr };

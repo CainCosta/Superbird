@@ -63,6 +63,8 @@ public:
     // Bitwarden-specific authentication & account config
     bool is_configured() const;
     bool has_biometric_unlock() const;
+    // The user's Touch ID / OS Keyring choice for this account (independent of whether the item exists).
+    bool biometric_unlock_enabled() const { return m_biometric_enabled; }
     BitwardenRegion region() const { return m_region; }
     std::string const& custom_server_url() const { return m_custom_server_url; }
     std::string const& email() const { return m_email; }
