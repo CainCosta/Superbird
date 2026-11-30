@@ -5,6 +5,184 @@ Subject: [PATCH] LibWeb: support uBO-compatible redirects, removeparam, CSP
  injection, and WebSocket blocking
 
 
+diff --git a/Libraries/LibFetch/Fetch/Engine/NetworkLoader.h b/Libraries/LibFetch/Fetch/Engine/NetworkLoader.h
+index b168f2d09..394ab1175 100644
+--- a/Libraries/LibFetch/Fetch/Engine/NetworkLoader.h
++++ b/Libraries/LibFetch/Fetch/Engine/NetworkLoader.h
+@@ -45,6 +45,11 @@ public:
+     [[nodiscard]] virtual bool can_load() const = 0;
+ 
+     virtual RefPtr<NetworkTransportHandle> load(NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnCachedBodyAvailable, OnComplete, Requests::RequestClient::TransferLease) = 0;
++
++    // Superbird: Whether the page this loader loads for blocks content on a top-level URL, and where it reports what
++    //            the content blocker answered in place of a load.
++    [[nodiscard]] virtual bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const { return true; }
++    virtual void did_block_resource(URL::URL const&, StringView) { }
+ };
+ 
+ }
+diff --git a/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h b/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
+index 129724dd3..9cef87fec 100644
+--- a/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
++++ b/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
+@@ -15,6 +15,7 @@
+ #include <LibFetch/Export.h>
+ #include <LibFetch/Fetch/Engine/FetchEngineRecord.h>
+ #include <LibFetch/Fetch/Engine/Ids.h>
++#include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+ #include <LibFetch/Fetch/Infrastructure/NetworkPartitionKey.h>
+ #include <LibHTTP/Cookie/IncludeCredentials.h>
+ #include <LibHTTP/Forward.h>
+@@ -55,6 +56,15 @@ struct MainFetchPreparation {
+     RefPtr<Infrastructure::Response> response;
+     Optional<String> host_to_look_up;
+ };
++// Superbird: The content blocker lives in LibWeb, which LibFetch can't link against. LibWeb installs this checker to
++//            answer uBO-compatible $removeparam rewrites and $redirect resources; without one, fetch rewrites nothing.
++struct ContentBlockerRequestAnswer {
++    Optional<String> rewritten_url;
++    Optional<String> redirect_data_url;
++};
++using ContentBlockerRequestChecker = ContentBlockerRequestAnswer (*)(URL::URL const&, URL::URL const& source_url, Optional<Infrastructure::Request::Destination> const&, Optional<Infrastructure::Request::InitiatorType> const&, Infrastructure::Request::Mode, StringView method);
++FETCH_API void set_content_blocker_request_checker(ContentBlockerRequestChecker);
++FETCH_API void apply_content_blocker_url_rewrite(Infrastructure::Request&, Function<bool(Optional<URL::URL> const&)> const& content_blocking_enabled_for_url);
+ [[nodiscard]] FETCH_API MainFetchPreparation prepare_main_fetch(Infrastructure::FetchParams const&, ContentSecurityPolicy::ViolationReporter const&, Engine::KnownHSTSHostProvider&);
+ NonnullRefPtr<PendingResponse> recursive_main_fetch(Infrastructure::FetchParams const&, ContentSecurityPolicy::ViolationReporter const&, Engine::KnownHSTSHostProvider&);
+ [[nodiscard]] FETCH_API Optional<String> host_to_match_against_known_hsts_hosts(Infrastructure::Request const&);
+diff --git a/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp b/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
+index 227aacef3..c2d3a3640 100644
+--- a/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
++++ b/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
+@@ -9,6 +9,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/Atomic.h>
+ #include <AK/Base64.h>
+ #include <AK/Debug.h>
+ #include <AK/NeverDestroyed.h>
+@@ -51,6 +52,7 @@
+ #include <LibRequests/Request.h>
+ #include <LibRequests/RequestTimingInfo.h>
+ #include <LibTextCodec/Encoder.h>
++#include <LibURL/Parser.h>
+ #include <LibWebCommon/Fetch/Infrastructure/DataURL.h>
+ #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+ #include <LibWebCommon/Fetch/Infrastructure/URL.h>
+@@ -522,6 +524,9 @@ static NonnullRefPtr<PendingResponse> continue_recursive_main_fetch(Infrastructu
+ // NB: This is main fetch given recursive true, which the engine runs for a redirect it follows.
+ NonnullRefPtr<PendingResponse> recursive_main_fetch(Infrastructure::FetchParams const& fetch_params, ContentSecurityPolicy::ViolationReporter const& report_violation, Engine::KnownHSTSHostProvider& known_hsts_host_provider)
+ {
++    apply_content_blocker_url_rewrite(*fetch_params.request(), [&](auto const& url) {
++        return fetch_params.engine_record()->network_loader().content_blocking_enabled_for_url(url);
++    });
+     auto steps = prepare_main_fetch(fetch_params, report_violation, known_hsts_host_provider);
+     if (!steps.host_to_look_up.has_value())
+         return continue_recursive_main_fetch(fetch_params, move(steps.response));
+@@ -2157,6 +2162,48 @@ static URL::URL content_blocker_source_url_for_request(Infrastructure::Request&
+     return request.current_url();
+ }
+ 
++static Atomic<ContentBlockerRequestChecker> s_content_blocker_request_checker { nullptr };
++
++void set_content_blocker_request_checker(ContentBlockerRequestChecker checker)
++{
++    s_content_blocker_request_checker.store(checker);
++}
++
++// Superbird: Apply a uBO-compatible URL rewrite, such as $removeparam, to a request before main fetch prepares it.
++void apply_content_blocker_url_rewrite(Infrastructure::Request& request, Function<bool(Optional<URL::URL> const&)> const& content_blocking_enabled_for_url)
++{
++    auto checker = s_content_blocker_request_checker.load();
++    if (!checker)
++        return;
++    if (request.current_url().scheme() != "http"sv && request.current_url().scheme() != "https"sv)
++        return;
++
++    Optional<URL::URL> top_level_creation_url;
++    if (auto const& reserved_client = request.reserved_client_snapshot())
++        top_level_creation_url = reserved_client->environment.top_level_creation_url;
++    else if (auto const& client = request.client_snapshot())
++        top_level_creation_url = client->environment.top_level_creation_url;
++    if (!top_level_creation_url.has_value())
++        top_level_creation_url = request.current_url();
++
++    if (!content_blocking_enabled_for_url(top_level_creation_url))
++        return;
++
++    auto match = checker(
++        request.current_url(),
++        content_blocker_source_url_for_request(request),
++        request.destination(),
++        request.initiator_type(),
++        request.mode(),
++        request.method());
++    if (!match.rewritten_url.has_value())
++        return;
++    if (auto rewritten = URL::Parser::basic_parse(*match.rewritten_url);
++        rewritten.has_value() && (rewritten->scheme() == "http"sv || rewritten->scheme() == "https"sv)) {
++        request.current_url() = rewritten.release_value();
++    }
++}
++
+ NonnullRefPtr<Engine::WholeBodyTransport> create_whole_body_transport(Engine::FetchBodyDeliveryGate& delivery_gate, Engine::FetchByteChannel& channel, NonnullRefPtr<Engine::FetchLoad> load)
+ {
+     auto transport = Engine::WholeBodyTransport::create();
+@@ -2206,7 +2253,6 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
+     auto fetch_timing_info = fetch_params.timing_info();
+     auto cross_origin_isolated_capability = fetch_params.cross_origin_isolated_capability();
+ 
+-    (void)include_credentials;
+     (void)is_new_connection_fetch;
+ 
+     auto request = fetch_params.request();
+@@ -2247,6 +2293,46 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
+ 
+     auto pending_response = PendingResponse::create(fetch_params);
+ 
++    // Superbird: Answer a uBO-compatible $redirect with its neutered resource instead of loading the request.
++    if (auto checker = s_content_blocker_request_checker.load()) {
++        auto& network_loader = engine_record->network_loader();
++        if (network_loader.content_blocking_enabled_for_url(load_request.top_level_creation_url())) {
++            auto source_url = load_request.source_url().value_or(request->current_url());
++            auto match = checker(
++                request->current_url(),
++                source_url,
++                request->destination(),
++                request->initiator_type(),
++                request->mode(),
++                request->method());
++            if (match.redirect_data_url.has_value()) {
++                if (auto redirect_url = URL::Parser::basic_parse(*match.redirect_data_url); redirect_url.has_value()) {
++                    if (auto data_url_struct = Infrastructure::process_data_url(*redirect_url); !data_url_struct.is_error()) {
++                        auto response = Infrastructure::Response::create();
++                        response->set_status(200);
++                        response->set_status_message("OK"sv);
++                        response->set_url_list(request->url_list());
++                        response->header_list()->append(HTTP::Header::isomorphic_encode("Content-Type"sv, data_url_struct.value().mime_type.serialized()));
++                        if (request->mode() == Infrastructure::Request::Mode::CORS) {
++                            if (include_credentials == HTTP::Cookie::IncludeCredentials::Yes) {
++                                if (auto const* origin = request->origin().get_pointer<URL::Origin>()) {
++                                    response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Origin"sv, origin->serialize()));
++                                    response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Credentials"sv, "true"sv));
++                                }
++                            } else {
++                                response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Origin"sv, "*"sv));
++                            }
++                        }
++                        response->set_body(Infrastructure::byte_sequence_as_response_body(data_url_struct.value().body));
++                        network_loader.did_block_resource(request->current_url(), "Redirect"sv);
++                        pending_response->resolve(response);
++                        return pending_response;
++                    }
++                }
++            }
++        }
++    }
++
+     if constexpr (WEB_FETCH_DEBUG) {
+         dbgln("Fetch: Invoking ResourceLoader");
+         log_load_request(load_request);
 diff --git a/Libraries/LibWeb/ContentBlocker/Rust/cbindgen.toml b/Libraries/LibWeb/ContentBlocker/Rust/cbindgen.toml
 index cec7fa6ca..3eab2f454 100644
 --- a/Libraries/LibWeb/ContentBlocker/Rust/cbindgen.toml
@@ -111,24 +289,8 @@ index 5e0a3187d..91bde90b0 100644
  /// # Safety
  /// - `engine` must be null or a valid pointer returned by `rust_content_blocker_create`
  #[unsafe(no_mangle)]
-diff --git a/Libraries/LibWeb/Fetch/Engine/NetworkLoader.h b/Libraries/LibWeb/Fetch/Engine/NetworkLoader.h
-index c1d6e5aca..7e1c00692 100644
---- a/Libraries/LibWeb/Fetch/Engine/NetworkLoader.h
-+++ b/Libraries/LibWeb/Fetch/Engine/NetworkLoader.h
-@@ -45,6 +45,11 @@ public:
-     [[nodiscard]] virtual bool can_load() const = 0;
- 
-     virtual RefPtr<NetworkTransportHandle> load(NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnCachedBodyAvailable, OnComplete, Requests::RequestClient::TransferLease) = 0;
-+
-+    // Superbird: Whether the page this loader loads for blocks content on a top-level URL, and where it reports what
-+    //            the content blocker answered in place of a load.
-+    [[nodiscard]] virtual bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const { return true; }
-+    virtual void did_block_resource(URL::URL const&, StringView) { }
- };
- 
- }
 diff --git a/Libraries/LibWeb/Fetch/Fetching/AgentFetching.cpp b/Libraries/LibWeb/Fetch/Fetching/AgentFetching.cpp
-index dc7c2b59f..a29f42676 100644
+index 2d1d45553..f36c79661 100644
 --- a/Libraries/LibWeb/Fetch/Fetching/AgentFetching.cpp
 +++ b/Libraries/LibWeb/Fetch/Fetching/AgentFetching.cpp
 @@ -508,6 +508,9 @@ static void continue_main_fetch_in_parallel(Infrastructure::FetchParams const& f
@@ -141,159 +303,26 @@ index dc7c2b59f..a29f42676 100644
      auto steps = prepare_main_fetch(fetch_params, report_violation, known_hsts_host_provider);
      if (!steps.host_to_look_up.has_value()) {
          continue_main_fetch_in_parallel(fetch_params, move(steps.response));
-diff --git a/Libraries/LibWeb/Fetch/Fetching/EngineFetching.h b/Libraries/LibWeb/Fetch/Fetching/EngineFetching.h
-index bfe1d3717..c46e761e1 100644
---- a/Libraries/LibWeb/Fetch/Fetching/EngineFetching.h
-+++ b/Libraries/LibWeb/Fetch/Fetching/EngineFetching.h
-@@ -55,6 +55,7 @@ struct MainFetchPreparation {
-     RefPtr<Infrastructure::Response> response;
-     Optional<String> host_to_look_up;
- };
-+WEB_API void apply_content_blocker_url_rewrite(Infrastructure::Request&, Function<bool(Optional<URL::URL> const&)> const& content_blocking_enabled_for_url);
- [[nodiscard]] MainFetchPreparation prepare_main_fetch(Infrastructure::FetchParams const&, ContentSecurityPolicy::ViolationReporter const&, Engine::KnownHSTSHostProvider&);
- NonnullRefPtr<PendingResponse> recursive_main_fetch(Infrastructure::FetchParams const&, ContentSecurityPolicy::ViolationReporter const&, Engine::KnownHSTSHostProvider&);
- [[nodiscard]] Optional<String> host_to_match_against_known_hsts_hosts(Infrastructure::Request const&);
-diff --git a/Libraries/LibWeb/Fetch/Fetching/Fetching.cpp b/Libraries/LibWeb/Fetch/Fetching/Fetching.cpp
-index fb95ae05b..d8394f754 100644
---- a/Libraries/LibWeb/Fetch/Fetching/Fetching.cpp
-+++ b/Libraries/LibWeb/Fetch/Fetching/Fetching.cpp
-@@ -20,6 +20,7 @@
- #include <LibRequests/Request.h>
- #include <LibRequests/RequestTimingInfo.h>
- #include <LibTextCodec/Encoder.h>
-+#include <LibURL/Parser.h>
- #include <LibWeb/ContentSecurityPolicy/FetchIntegration.h>
- #include <LibWeb/ContentSecurityPolicy/RequestViolation.h>
- #include <LibWeb/Fetch/Engine/FetchBodyDeliveryGate.h>
-@@ -47,6 +48,7 @@
- #include <LibWeb/Fetch/Infrastructure/PreflightCache.h>
- #include <LibWeb/HTML/PolicyContainers.h>
- #include <LibWeb/HighResolutionTime/Clocks.h>
-+#include <LibWeb/Loader/ContentBlocker.h>
- #include <LibWeb/Loader/LoaderConfig.h>
- #include <LibWeb/MixedContent/AbstractOperations.h>
- #include <LibWeb/ReferrerPolicy/AbstractOperations.h>
-@@ -522,6 +524,9 @@ static NonnullRefPtr<PendingResponse> continue_recursive_main_fetch(Infrastructu
- // NB: This is main fetch given recursive true, which the engine runs for a redirect it follows.
- NonnullRefPtr<PendingResponse> recursive_main_fetch(Infrastructure::FetchParams const& fetch_params, ContentSecurityPolicy::ViolationReporter const& report_violation, Engine::KnownHSTSHostProvider& known_hsts_host_provider)
- {
-+    apply_content_blocker_url_rewrite(*fetch_params.request(), [&](auto const& url) {
-+        return fetch_params.engine_record()->network_loader().content_blocking_enabled_for_url(url);
-+    });
-     auto steps = prepare_main_fetch(fetch_params, report_violation, known_hsts_host_provider);
-     if (!steps.host_to_look_up.has_value())
-         return continue_recursive_main_fetch(fetch_params, move(steps.response));
-@@ -2157,6 +2162,40 @@ static URL::URL content_blocker_source_url_for_request(Infrastructure::Request&
-     return request.current_url();
- }
- 
-+// Superbird: Apply a uBO-compatible URL rewrite, such as $removeparam, to a request before main fetch prepares it.
-+void apply_content_blocker_url_rewrite(Infrastructure::Request& request, Function<bool(Optional<URL::URL> const&)> const& content_blocking_enabled_for_url)
-+{
-+    if (!ContentBlocker::the().has_rules() || !ContentBlocker::the().is_ubo_mode())
-+        return;
-+    if (request.current_url().scheme() != "http"sv && request.current_url().scheme() != "https"sv)
-+        return;
-+
-+    Optional<URL::URL> top_level_creation_url;
-+    if (auto const& reserved_client = request.reserved_client_snapshot())
-+        top_level_creation_url = reserved_client->environment.top_level_creation_url;
-+    else if (auto const& client = request.client_snapshot())
-+        top_level_creation_url = client->environment.top_level_creation_url;
-+    if (!top_level_creation_url.has_value())
-+        top_level_creation_url = request.current_url();
-+
-+    if (!content_blocking_enabled_for_url(top_level_creation_url))
-+        return;
-+
-+    auto match = ContentBlocker::the().check_request(
-+        request.current_url(),
-+        content_blocker_source_url_for_request(request),
-+        request.destination(),
-+        request.initiator_type(),
-+        request.mode(),
-+        request.method());
-+    if (!match.rewritten_url.has_value())
-+        return;
-+    if (auto rewritten = URL::Parser::basic_parse(*match.rewritten_url);
-+        rewritten.has_value() && (rewritten->scheme() == "http"sv || rewritten->scheme() == "https"sv)) {
-+        request.current_url() = rewritten.release_value();
-+    }
-+}
-+
- NonnullRefPtr<Engine::WholeBodyTransport> create_whole_body_transport(Engine::FetchBodyDeliveryGate& delivery_gate, Engine::FetchByteChannel& channel, NonnullRefPtr<Engine::FetchLoad> load)
- {
-     auto transport = Engine::WholeBodyTransport::create();
-@@ -2206,7 +2245,6 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
-     auto fetch_timing_info = fetch_params.timing_info();
-     auto cross_origin_isolated_capability = fetch_params.cross_origin_isolated_capability();
- 
--    (void)include_credentials;
-     (void)is_new_connection_fetch;
- 
-     auto request = fetch_params.request();
-@@ -2247,6 +2285,46 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
- 
-     auto pending_response = PendingResponse::create(fetch_params);
- 
-+    // Superbird: Answer a uBO-compatible $redirect with its neutered resource instead of loading the request.
-+    if (ContentBlocker::the().has_rules() && ContentBlocker::the().is_ubo_mode()) {
-+        auto& network_loader = engine_record->network_loader();
-+        if (network_loader.content_blocking_enabled_for_url(load_request.top_level_creation_url())) {
-+            auto source_url = load_request.source_url().value_or(request->current_url());
-+            auto match = ContentBlocker::the().check_request(
-+                request->current_url(),
-+                source_url,
-+                request->destination(),
-+                request->initiator_type(),
-+                request->mode(),
-+                request->method());
-+            if (match.redirect_data_url.has_value()) {
-+                if (auto redirect_url = URL::Parser::basic_parse(*match.redirect_data_url); redirect_url.has_value()) {
-+                    if (auto data_url_struct = Infrastructure::process_data_url(*redirect_url); !data_url_struct.is_error()) {
-+                        auto response = Infrastructure::Response::create();
-+                        response->set_status(200);
-+                        response->set_status_message("OK"sv);
-+                        response->set_url_list(request->url_list());
-+                        response->header_list()->append(HTTP::Header::isomorphic_encode("Content-Type"sv, data_url_struct.value().mime_type.serialized()));
-+                        if (request->mode() == Infrastructure::Request::Mode::CORS) {
-+                            if (include_credentials == HTTP::Cookie::IncludeCredentials::Yes) {
-+                                if (auto const* origin = request->origin().get_pointer<URL::Origin>()) {
-+                                    response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Origin"sv, origin->serialize()));
-+                                    response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Credentials"sv, "true"sv));
-+                                }
-+                            } else {
-+                                response->header_list()->append(HTTP::Header::isomorphic_encode("Access-Control-Allow-Origin"sv, "*"sv));
-+                            }
-+                        }
-+                        response->set_body(Infrastructure::byte_sequence_as_response_body(data_url_struct.value().body));
-+                        network_loader.did_block_resource(request->current_url(), "Redirect"sv);
-+                        pending_response->resolve(response);
-+                        return pending_response;
-+                    }
-+                }
-+            }
-+        }
-+    }
-+
-     if constexpr (WEB_FETCH_DEBUG) {
-         dbgln("Fetch: Invoking ResourceLoader");
-         log_load_request(load_request);
 diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
-index 870a4aa6d..e0781f380 100644
+index 22a4d5a9a..b9ab5350b 100644
 --- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
 +++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
-@@ -27,8 +27,10 @@
- #include <LibWeb/Compositor/RenderClock.h>
- #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
- #include <LibWeb/ContentSecurityPolicy/Directives/DirectiveOperations.h>
-+#include <LibWeb/ContentSecurityPolicy/Policy.h>
- #include <LibWeb/ContentSecurityPolicy/PolicyList.h>
- #include <LibWeb/ContentSecurityPolicy/Violation.h>
+@@ -87,6 +87,7 @@
+ #include <LibWeb/Layout/Node.h>
+ #include <LibWeb/Layout/NodeArena.h>
+ #include <LibWeb/Layout/Viewport.h>
 +#include <LibWeb/Loader/ContentBlocker.h>
- #include <LibWeb/DOM/Document.h>
- #include <LibWeb/DOM/DocumentFragment.h>
- #include <LibWeb/DOM/DocumentLoading.h>
+ #include <LibWeb/Loader/GeneratedPagesLoader.h>
+ #include <LibWeb/Loader/ResourceLoader.h>
+ #include <LibWeb/Page/EventHandler.h>
+@@ -110,6 +111,7 @@
+ #include <LibWeb/WebIDL/Promise.h>
+ #include <LibWeb/XHR/FormData.h>
+ #include <LibWebCommon/CSS/SystemColor.h>
++#include <LibWebCommon/ContentSecurityPolicy/Policy.h>
+ #include <LibWebCommon/ContentSecurityPolicy/PolicyList.h>
+ #include <LibWebCommon/Fetch/Infrastructure/URL.h>
+ #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicyEnforcement.h>
 @@ -2493,6 +2495,43 @@ static void perform_navigation_params_fetch(JS::Realm& realm, GC::Ref<Navigation
          // 9. Set responsePolicyContainer to the result of creating a policy container from a fetch response given response and request's reserved client.
          state_holder->response_policy_container = create_a_policy_container_from_a_fetch_response(*state_holder->response, state_holder->reserved_client);
@@ -339,10 +368,40 @@ index 870a4aa6d..e0781f380 100644
          state_holder->final_sandbox_flags = state_holder->target_snapshot_params.sandboxing_flags | state_holder->response_policy_container->csp_list.csp_derived_sandboxing_flags();
  
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.cpp b/Libraries/LibWeb/Loader/ContentBlocker.cpp
-index 58716b45b..4d578fd17 100644
+index 58716b45b..349707f93 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.cpp
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.cpp
-@@ -69,6 +69,21 @@ static ByteString serialized_url_for_matching(URL::URL const& url)
+@@ -7,6 +7,7 @@
+ #include <AK/ScopeGuard.h>
+ #include <AK/StringBuilder.h>
+ #include <AK/Vector.h>
++#include <LibFetch/Fetch/Fetching/EngineFetching.h>
+ #include <LibURL/Parser.h>
+ #include <LibWeb/ContentBlockerRustFFI.h>
+ #include <LibWeb/Loader/ContentBlocker.h>
+@@ -19,7 +20,20 @@ ContentBlocker& ContentBlocker::the()
+     return blocker;
+ }
+ 
+-ContentBlocker::ContentBlocker() = default;
++// Superbird: Answer LibFetch's uBO-compatible $removeparam and $redirect checks, which it can't make itself.
++static Fetch::Fetching::ContentBlockerRequestAnswer check_request_for_fetch(URL::URL const& url, URL::URL const& source_url, Optional<Fetch::Infrastructure::Request::Destination> const& destination, Optional<Fetch::Infrastructure::Request::InitiatorType> const& initiator_type, Fetch::Infrastructure::Request::Mode mode, StringView method)
++{
++    auto const& blocker = ContentBlocker::the();
++    if (!blocker.has_rules() || !blocker.is_ubo_mode())
++        return {};
++    auto match = blocker.check_request(url, source_url, destination, initiator_type, mode, method);
++    return { .rewritten_url = move(match.rewritten_url), .redirect_data_url = move(match.redirect_data_url) };
++}
++
++ContentBlocker::ContentBlocker()
++{
++    Fetch::Fetching::set_content_blocker_request_checker(check_request_for_fetch);
++}
+ 
+ ContentBlocker::~ContentBlocker()
+ {
+@@ -69,6 +83,21 @@ static ByteString serialized_url_for_matching(URL::URL const& url)
      return serialized_url(url);
  }
  
@@ -364,7 +423,7 @@ index 58716b45b..4d578fd17 100644
  static Utf16String take_rust_utf16_string(ContentBlocking::FFI::ContentBlockerString rust_string)
  {
      if (!rust_string.data)
-@@ -210,6 +225,67 @@ bool ContentBlocker::is_filtered(URL::URL const& url, URL::URL const& source_url
+@@ -210,6 +239,67 @@ bool ContentBlocker::is_filtered(URL::URL const& url, URL::URL const& source_url
          request_type.bytes());
  }
  
@@ -433,7 +492,7 @@ index 58716b45b..4d578fd17 100644
  {
      return cosmetic_style_sheet_for_url(url, {}, {});
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.h b/Libraries/LibWeb/Loader/ContentBlocker.h
-index b8c299d0c..02df6f071 100644
+index cf9cb9dc7..356122b93 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.h
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.h
 @@ -47,9 +47,19 @@ public:
@@ -457,7 +516,7 @@ index b8c299d0c..02df6f071 100644
      ErrorOr<void> set_rules_from_bytes(ReadonlyBytes);
  
 diff --git a/Libraries/LibWeb/Loader/ResourceLoader.cpp b/Libraries/LibWeb/Loader/ResourceLoader.cpp
-index 397d86f4a..055d89e3b 100644
+index e724d5104..f37b4b218 100644
 --- a/Libraries/LibWeb/Loader/ResourceLoader.cpp
 +++ b/Libraries/LibWeb/Loader/ResourceLoader.cpp
 @@ -670,6 +670,16 @@ bool PageNetworkLoader::can_load() const
@@ -478,7 +537,7 @@ index 397d86f4a..055d89e3b 100644
  {
      return ResourceLoader::the().load(request, m_page.ptr(), move(on_headers_received), move(on_data_received), move(on_cached_body_available), move(on_complete), transfer_lease);
 diff --git a/Libraries/LibWeb/Loader/ResourceLoader.h b/Libraries/LibWeb/Loader/ResourceLoader.h
-index 5acbeb80c..deec291ee 100644
+index 293bf2b22..8dd970a95 100644
 --- a/Libraries/LibWeb/Loader/ResourceLoader.h
 +++ b/Libraries/LibWeb/Loader/ResourceLoader.h
 @@ -122,6 +122,8 @@ public:
@@ -491,17 +550,17 @@ index 5acbeb80c..deec291ee 100644
  private:
      explicit PageNetworkLoader(Page&);
 diff --git a/Libraries/LibWeb/WebSockets/WebSocket.cpp b/Libraries/LibWeb/WebSockets/WebSocket.cpp
-index b7cf4fbc7..9f6c9ffac 100644
+index a2b0101dd..d80b81b7c 100644
 --- a/Libraries/LibWeb/WebSockets/WebSocket.cpp
 +++ b/Libraries/LibWeb/WebSockets/WebSocket.cpp
-@@ -37,6 +37,7 @@
+@@ -39,6 +39,7 @@
  #include <LibWeb/HTML/Scripting/Environments.h>
  #include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
  #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 +#include <LibWeb/Loader/ContentBlocker.h>
- #include <LibWeb/Loader/LoaderConfig.h>
  #include <LibWeb/Loader/ResourceLoader.h>
- #include <LibWeb/MixedContent/AbstractOperations.h>
+ #include <LibWeb/Page/Page.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
 @@ -241,6 +242,13 @@ ErrorOr<void> WebSocket::connect(NonnullRefPtr<Fetch::Infrastructure::Request> c
      auto connection_url = request->current_url();
      connection_url.set_scheme(connection_url.scheme() == "http"sv ? "ws"sv : "wss"sv);

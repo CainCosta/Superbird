@@ -104,7 +104,7 @@ diff --git a/Libraries/LibWebView/NotificationBackendMacOS.mm b/Libraries/LibWeb
 index f31e66bcb..555c41caf 100644
 --- a/Libraries/LibWebView/NotificationBackendMacOS.mm
 +++ b/Libraries/LibWebView/NotificationBackendMacOS.mm
-@@ -60,7 +60,7 @@ NotificationBackendMacOS::NotificationBackendMacOS()
+@@ -60,7 +60,7 @@ static void on_main_thread(Function<void()> function)
      m_launch_token = MUST(String::from_utf8(StringView { [[[NSUUID UUID] UUIDString] UTF8String], strlen([[[NSUUID UUID] UUIDString] UTF8String]) }));
  
      // The center reports a user's dismissal only for a category that asks for it.
@@ -113,7 +113,7 @@ index f31e66bcb..555c41caf 100644
                                                              actions:@[]
                                                    intentIdentifiers:@[]
                                                              options:UNNotificationCategoryOptionCustomDismissAction];
-@@ -131,7 +131,7 @@ void NotificationBackendMacOS::show(PlatformNotification const& notification)
+@@ -131,7 +131,7 @@ static void on_main_thread(Function<void()> function)
          content.subtitle = ns_string(notification.attribution);
          content.body = ns_string(platform_text(notification.data.body));
          content.threadIdentifier = ns_string(notification.attribution);
@@ -308,7 +308,7 @@ index 524499cab..2e650af2e 100644
  
  if (APPLE AND LADYBIRD_ENABLE_SPARKLE)
 diff --git a/UI/Info.plist b/UI/Info.plist
-index 996a8bf4a..4eb26d1fc 100644
+index bd879bbe4..e1f4f90e4 100644
 --- a/UI/Info.plist
 +++ b/UI/Info.plist
 @@ -11,11 +11,11 @@

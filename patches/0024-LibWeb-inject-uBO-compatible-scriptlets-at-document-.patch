@@ -61,10 +61,10 @@ index f7dbe92a4..5e0a3187d 100644
  /// - `engine` must be null or a valid pointer returned by `rust_content_blocker_create`
  #[unsafe(no_mangle)]
 diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
-index f6a40f220..3dbdc6433 100644
+index dac34d616..9da50cad7 100644
 --- a/Libraries/LibWeb/DOM/Document.cpp
 +++ b/Libraries/LibWeb/DOM/Document.cpp
-@@ -1286,6 +1286,38 @@ void Document::invalidate_content_blocker_style_sheet()
+@@ -1287,6 +1287,38 @@ void Document::invalidate_content_blocker_style_sheet()
      m_content_blocker_style_sheet_checked_ids.clear();
  }
  
@@ -103,7 +103,7 @@ index f6a40f220..3dbdc6433 100644
  bool Document::content_blocker_style_sheet_may_need_refresh_for_class_or_id(Utf16FlyString const* id, ReadonlySpan<Utf16FlyString> class_names)
  {
      if (is_decoded_svg() || !m_content_blocker_style_sheet.has_value())
-@@ -8379,6 +8411,8 @@ void Document::update_for_history_step_application(NonnullRefPtr<HTML::SessionHi
+@@ -8398,6 +8430,8 @@ void Document::update_for_history_step_application(NonnullRefPtr<HTML::SessionHi
          if (!scrolling_blocked_in_new_document)
              try_to_scroll_to_the_fragment(allow_text_directive_scroll);
  
@@ -113,10 +113,10 @@ index f6a40f220..3dbdc6433 100644
          set_ready_to_run_scripts();
      }
 diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
-index 25d3eedae..4bd826fda 100644
+index d0d143ac3..6ed2ea772 100644
 --- a/Libraries/LibWeb/DOM/Document.h
 +++ b/Libraries/LibWeb/DOM/Document.h
-@@ -1892,6 +1892,7 @@ public:
+@@ -1895,6 +1895,7 @@ public:
      Utf16String const& content_blocker_style_sheet();
      void invalidate_content_blocker_style_sheet();
      bool content_blocker_style_sheet_may_need_refresh_for_class_or_id(Utf16FlyString const* id, ReadonlySpan<Utf16FlyString> class_names);
@@ -124,7 +124,7 @@ index 25d3eedae..4bd826fda 100644
  
      void exit_pointer_lock();
  
-@@ -2580,6 +2581,7 @@ private:
+@@ -2594,6 +2595,7 @@ private:
      // Class/id tokens already covered by the cached content blocker stylesheet.
      HashTable<Utf16FlyString> m_content_blocker_style_sheet_checked_classes;
      HashTable<Utf16FlyString> m_content_blocker_style_sheet_checked_ids;
@@ -133,7 +133,7 @@ index 25d3eedae..4bd826fda 100644
      Optional<AK::UnixDateTime> m_last_modified;
  
 diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
-index 0c126d6fc..870a4aa6d 100644
+index 887295d85..22a4d5a9a 100644
 --- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
 +++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
 @@ -1206,6 +1206,9 @@ void LocalNavigable::initialize_navigable(NonnullRefPtr<DocumentState> document_
@@ -160,7 +160,7 @@ index f54bbffe6..3b6448425 100644
  }
  
 diff --git a/Libraries/LibWeb/Internals/Internals.cpp b/Libraries/LibWeb/Internals/Internals.cpp
-index c148c4554..9dca061e1 100644
+index 2c09a3e95..b5b88b6e5 100644
 --- a/Libraries/LibWeb/Internals/Internals.cpp
 +++ b/Libraries/LibWeb/Internals/Internals.cpp
 @@ -1595,20 +1595,25 @@ WebIDL::ExceptionOr<void> Internals::send_bad_ipc_message_for_testing(Utf16Strin
@@ -275,7 +275,7 @@ index 48351e35d..58716b45b 100644
  {
      using Fetch::Infrastructure::Request;
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.h b/Libraries/LibWeb/Loader/ContentBlocker.h
-index ee327a67e..b8c299d0c 100644
+index b5a7a044d..cf9cb9dc7 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.h
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.h
 @@ -56,6 +56,8 @@ public:
