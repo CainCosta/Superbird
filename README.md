@@ -46,7 +46,18 @@ Every feature lives behind its own toggle in `about:settings#superbird`. Turn a 
 
 ![Superbird modular settings hub with live toggles for each feature](docs/screenshots/settings-superbird.png)
 
-## Quick Start
+## Install
+
+On an Apple Silicon Mac, install the latest build with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask caincosta/superbird/superbird
+```
+
+Superbird isn't signed with an Apple Developer ID or notarized yet, so the cask clears the quarantine flag on `Superbird.app` after installing it. Without that, macOS refuses to open the app. See the [tap's README](https://github.com/CainCosta/homebrew-superbird) for details. You can also download a zip for macOS or Linux from the [releases page](https://github.com/CainCosta/Superbird/releases).
+
+## Building from Source
+
 
 ```sh
 git clone https://github.com/CainCosta/Superbird.git && cd Superbird
