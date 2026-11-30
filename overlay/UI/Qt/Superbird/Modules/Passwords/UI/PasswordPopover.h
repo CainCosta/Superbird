@@ -35,6 +35,7 @@ public:
     void set_page_url(std::string url);
     void focus_search();
     void show_generator_tab();
+    void show_logins_tab();
     void refresh();
     void update_chrome_style();
 

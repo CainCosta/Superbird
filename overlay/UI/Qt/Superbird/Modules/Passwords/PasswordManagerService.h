@@ -93,7 +93,8 @@ public:
         std::string_view origin_url,
         std::string_view username,
         std::string_view password,
-        std::function<void(SaveMatchInfo)> callback);
+        std::function<void(SaveMatchInfo)> callback,
+        std::optional<ProviderKind> only_provider = {});
 
 signals:
     void stateChanged();

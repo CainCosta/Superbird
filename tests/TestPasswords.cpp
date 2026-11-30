@@ -13,6 +13,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/OnePasswordParser.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordsActions.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/SavePrompt.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 
@@ -1008,6 +1009,68 @@ void test_mock_bitwarden_server_e2e()
     std::cout << "  [PASS] Mock Bitwarden/Vaultwarden HTTP server E2E (prelogin -> 2FA/newDeviceOtp/APIKey/refresh -> sync -> decrypt -> create/update)\n";
 }
 
+void test_save_prompt()
+{
+    using P = SaveProviderSnapshot;
+    auto bw_unlocked = P { ProviderKind::Bitwarden, ProviderState::Unlocked, true, false };
+    auto bw_with_site = P { ProviderKind::Bitwarden, ProviderState::Unlocked, true, true };
+    auto lv_unlocked = P { ProviderKind::LocalVault, ProviderState::Unlocked, true, false };
+    auto lv_locked = P { ProviderKind::LocalVault, ProviderState::Locked, true, false };
+    auto op_unconfigured = P { ProviderKind::OnePassword, ProviderState::Unconfigured, true, false };
+    auto op_error = P { ProviderKind::OnePassword, ProviderState::Error, true, false };
+    auto bw_readonly = P { ProviderKind::Bitwarden, ProviderState::Unlocked, false, false };
+
+    assert(parse_save_target_preference("") == SaveTargetPreference::Auto);
+    assert(parse_save_target_preference("auto") == SaveTargetPreference::Auto);
+    assert(parse_save_target_preference("bitwarden") == SaveTargetPreference::Bitwarden);
+    assert(parse_save_target_preference("local_vault") == SaveTargetPreference::LocalVault);
+    assert(parse_save_target_preference("onepassword") == SaveTargetPreference::OnePassword);
+
+    // Nothing set up: nowhere to save, so no bar.
+    assert(save_targets(SaveTargetPreference::Auto, { op_unconfigured, op_error }).empty());
+    assert(save_targets(SaveTargetPreference::Auto, { bw_readonly }).empty());
+
+    // Auto: the open vault beats a locked one, whatever the list order.
+    auto t = save_targets(SaveTargetPreference::Auto, { lv_locked, bw_unlocked, op_unconfigured });
+    assert(t.size() == 2);
+    assert((t[0] == SaveTarget { ProviderKind::Bitwarden, false }));
+    assert((t[1] == SaveTarget { ProviderKind::LocalVault, true }));
+
+    // Auto: among open vaults, the one that already keeps a login for the site wins.
+    t = save_targets(SaveTargetPreference::Auto, { lv_unlocked, bw_with_site });
+    assert(t[0].kind == ProviderKind::Bitwarden && t[1].kind == ProviderKind::LocalVault);
+    t = save_targets(SaveTargetPreference::Auto, { lv_unlocked, bw_unlocked });
+    assert(t[0].kind == ProviderKind::LocalVault);
+
+    // A chosen provider comes first even while locked; the save then asks to unlock it.
+    t = save_targets(SaveTargetPreference::LocalVault, { bw_with_site, lv_locked });
+    assert((t[0] == SaveTarget { ProviderKind::LocalVault, true }));
+    assert(t[1].kind == ProviderKind::Bitwarden);
+
+    // A chosen provider that isn't set up falls back to Auto.
+    t = save_targets(SaveTargetPreference::OnePassword, { op_unconfigured, lv_locked, bw_unlocked });
+    assert(t.size() == 2 && t[0].kind == ProviderKind::Bitwarden);
+
+    // Two-step sign-in: the username step is remembered per site for five minutes.
+    SignInMemory memory;
+    memory.remember_username("accounts.example.com", "alice@example.com", 1000);
+    assert(memory.username_for("accounts.example.com", 1000 + 60) == std::optional<std::string>("alice@example.com"));
+    assert(!memory.username_for("other.example.com", 1060).has_value());
+    assert(!memory.username_for("accounts.example.com", 1000 + SignInMemory::username_lifetime_seconds + 1).has_value());
+    memory.remember_username("accounts.example.com", "", 1100);
+    assert(memory.username_for("accounts.example.com", 1100).has_value());
+
+    // The same login reported twice (submit, then navigating away) prompts once.
+    assert(!memory.is_repeat("example.com", "alice", "pw-1", 2000));
+    assert(memory.is_repeat("example.com", "alice", "pw-1", 2001));
+    assert(!memory.is_repeat("example.com", "alice", "pw-2", 2002));
+    assert(!memory.is_repeat("example.com", "alice", "pw-2", 2002 + SignInMemory::duplicate_window_seconds + 1));
+    memory.clear();
+    assert(!memory.username_for("accounts.example.com", 1060).has_value());
+
+    std::cout << "  [PASS] Save prompt target choice and sign-in memory\n";
+}
+
 void test_bitwarden_two_factor_details()
 {
     // A challenge as Bitwarden's server builds it: every enabled method with its own details.
@@ -1263,6 +1326,7 @@ int main()
     test_csv_transfer();
     test_onepassword_parser();
     test_passwords_actions();
+    test_save_prompt();
     test_bitwarden_two_factor_details();
     test_bitwarden_passkeys();
     test_mock_bitwarden_server_e2e();

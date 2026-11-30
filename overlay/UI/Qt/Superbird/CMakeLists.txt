@@ -166,6 +166,8 @@ if (SUPERBIRD_MODULE_PASSWORDS)
         Superbird/Modules/Passwords/Core/PasswordProvider.h
         Superbird/Modules/Passwords/Core/PasswordsActions.cpp
         Superbird/Modules/Passwords/Core/PasswordsActions.h
+        Superbird/Modules/Passwords/Core/SavePrompt.cpp
+        Superbird/Modules/Passwords/Core/SavePrompt.h
         Superbird/Modules/Passwords/Core/Totp.cpp
         Superbird/Modules/Passwords/Core/Totp.h
         Superbird/Modules/Passwords/Core/UriMatcher.cpp

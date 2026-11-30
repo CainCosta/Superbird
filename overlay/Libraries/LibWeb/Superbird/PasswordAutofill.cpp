@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/HashMap.h>
+#include <AK/NeverDestroyed.h>
 #include <AK/StringBuilder.h>
 #include <LibGC/RootVector.h>
 #include <LibWeb/ARIA/AttributeNames.h>
@@ -16,6 +18,7 @@
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Window.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Superbird/PasswordAutofill.h>
@@ -364,27 +367,167 @@ bool fill_focused_field(
     return true;
 }
 
+namespace {
+
+bool is_password_kind(HTML::HTMLInputElement const& input)
+{
+    auto kind = classify_input(input);
+    return kind == AutofillFieldKind::Password || kind == AutofillFieldKind::NewPassword;
+}
+
+// Picks the password a sign-in, sign-up or change-password form is about to send. A form with a field marked
+// autocomplete="new-password" sends that one. Otherwise, with two filled password fields that differ, the second
+// is the new password ("current" then "new"); with three, the middle one is ("current", "new", "confirm"). Two
+// equal fields are "password" then "confirm", so the first one is the password.
+// A value the user (or autofill) put in the field, as opposed to one the page's markup gave it.
+bool has_entered_value(HTML::HTMLInputElement const& input)
+{
+    auto value = input.value();
+    return !value.is_empty() && value != input.attribute(HTML::AttributeNames::value).value_or({});
+}
+
+enum class RequireEntered : u8 {
+    No,
+    Yes,
+};
+
+GC::Ptr<HTML::HTMLInputElement> pick_submitted_password(GC::RootVector<GC::Ref<HTML::HTMLInputElement>> const& inputs, RequireEntered require_entered)
+{
+    Vector<HTML::HTMLInputElement*> filled;
+    for (auto const& input : inputs) {
+        if (!is_password_kind(*input) || input->value().is_empty())
+            continue;
+        if (require_entered == RequireEntered::Yes && !has_entered_value(*input))
+            continue;
+        filled.append(input.ptr());
+    }
+    if (filled.is_empty())
+        return nullptr;
+
+    for (auto* input : filled) {
+        if (classify_input(*input) == AutofillFieldKind::NewPassword)
+            return input;
+    }
+    if (filled.size() == 2 && filled[0]->value() != filled[1]->value())
+        return filled[1];
+    if (filled.size() >= 3)
+        return filled[1];
+    return filled[0];
+}
+
+Optional<SubmittedCredentials> credentials_in_scope(DOM::Document& document, GC::RootVector<GC::Ref<HTML::HTMLInputElement>> const& inputs, RequireEntered require_entered = RequireEntered::No)
+{
+    if (auto password_input = pick_submitted_password(inputs, require_entered)) {
+        // The username is the one that goes with this password field, not with an empty one earlier in the page.
+        auto pair = find_login_pair(inputs, password_input.ptr());
+        Utf16String username;
+        if (pair.username)
+            username = pair.username->value();
+        return SubmittedCredentials {
+            .origin = document.origin(),
+            .username = move(username),
+            .password = password_input->value(),
+        };
+    }
+
+    // The first step of a two-step sign-in (an email or username page, then a password page) has no password
+    // field. Report the username alone so the browser can pair it with the password the next step sends. Only an
+    // input that reads as a username counts, so a search box or a comment field never does.
+    auto pair = find_login_pair(inputs, nullptr);
+    bool has_password_field = false;
+    for (auto const& input : inputs) {
+        if (is_password_kind(*input))
+            has_password_field = true;
+    }
+    if (!has_password_field && pair.username && classify_input(*pair.username) == AutofillFieldKind::Username
+        && (require_entered == RequireEntered::No || has_entered_value(*pair.username))) {
+        auto username = pair.username->value();
+        if (!username.is_empty()) {
+            return SubmittedCredentials {
+                .origin = document.origin(),
+                .username = move(username),
+                .password = {},
+            };
+        }
+    }
+    return {};
+}
+
+}
+
 Optional<SubmittedCredentials> extract_submitted_credentials(HTML::HTMLFormElement& form)
 {
     auto& document = form.document();
     auto inputs = collect_scope_inputs(document, &form);
-    auto pair = find_login_pair(inputs, nullptr);
-    if (!pair.password)
+    return credentials_in_scope(document, inputs);
+}
+
+Optional<SubmittedCredentials> extract_pending_credentials(DOM::Document& document)
+{
+    if (!document.is_fully_active())
         return {};
 
-    auto password = pair.password->value();
-    if (password.is_empty())
+    // A page that signs in with script (no form submission) leaves the filled fields behind when it moves on. Start
+    // from the first password the user (or autofill) entered, or failing that the first username they entered (the
+    // first step of a two-step sign-in), and look only at the fields that belong with it: its form, or the inputs
+    // outside any form. A page with both a sign-in and a sign-up form then never mixes the two.
+    auto all_inputs = collect_scope_inputs(document, nullptr);
+    GC::Ptr<HTML::HTMLInputElement> anchor;
+    for (auto const& input : all_inputs) {
+        if (is_password_kind(*input) && has_entered_value(*input)) {
+            anchor = input.ptr();
+            break;
+        }
+    }
+    if (!anchor) {
+        for (auto const& input : all_inputs) {
+            if (classify_input(*input) == AutofillFieldKind::Username && has_entered_value(*input)) {
+                anchor = input.ptr();
+                break;
+            }
+        }
+    }
+    if (!anchor)
         return {};
 
-    Utf16String username;
-    if (pair.username)
-        username = pair.username->value();
+    GC::RootVector<GC::Ref<HTML::HTMLInputElement>> scope;
+    if (auto form = anchor->form()) {
+        scope = collect_scope_inputs(document, form);
+    } else {
+        for (auto const& input : all_inputs) {
+            if (!input->form())
+                scope.append(input);
+        }
+    }
 
-    return SubmittedCredentials {
-        .origin = document.origin(),
-        .username = move(username),
-        .password = move(password),
-    };
+    return credentials_in_scope(document, scope, RequireEntered::Yes);
+}
+
+void report_pending_credentials(DOM::Document& document)
+{
+    // A page can fill its own fields and move on with no user involved. Only a page the user just clicked or typed
+    // in (within the window's transient activation) gets to report a login, so script alone can't raise a save bar
+    // with values it chose.
+    auto window = document.window();
+    if (!window || !window->has_transient_activation())
+        return;
+
+    // One report per user activation, so a page that calls history.replaceState() in a loop after a click can't
+    // flood the browser with logins to check.
+    static NeverDestroyed<HashMap<UniqueNodeID, HighResolutionTime::DOMHighResTimeStamp>> s_reported_activation;
+    auto activation = window->last_activation_timestamp();
+    auto it = s_reported_activation->find(document.unique_id());
+    if (it != s_reported_activation->end() && it->value == activation)
+        return;
+
+    auto credentials = extract_pending_credentials(document);
+    if (!credentials.has_value())
+        return;
+
+    if (s_reported_activation->size() >= 64)
+        s_reported_activation->clear();
+    s_reported_activation->set(document.unique_id(), activation);
+    document.page().client().page_did_submit_credentials(credentials->origin, credentials->username, credentials->password);
 }
 
 }

@@ -55,6 +55,15 @@ WEB_API bool fill_focused_field(
     URL::Origin const& expected_origin,
     Utf16String const& value);
 
+// The login a form submission sends. The password is empty when the form is the username step of a two-step
+// sign-in, which carries a username alone.
 WEB_API Optional<SubmittedCredentials> extract_submitted_credentials(HTML::HTMLFormElement&);
+
+// The login a page holds in a filled password field when it moves on without submitting a form (a script sign-in
+// followed by a navigation or a history.pushState()).
+WEB_API Optional<SubmittedCredentials> extract_pending_credentials(DOM::Document&);
+
+// Tells the browser about the login extract_pending_credentials() finds, if there is one.
+WEB_API void report_pending_credentials(DOM::Document&);
 
 }

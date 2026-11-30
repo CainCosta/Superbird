@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 14:43:58 +0000
+Subject: [PATCH] LibWeb: Tell Superbird about a login a page leaves without a
+ form submit
+
+A page that signs in with script moves on from a filled password field
+without submitting a form, by navigating or with history.pushState().
+Report that login the same way a form submission reports one, so the
+browser can offer to save it.
+
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index e0781f380..fbb819b00 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -67,6 +67,7 @@
+ #include <LibWeb/HTML/History.h>
+ #include <LibWeb/HTML/HistoryExecutor.h>
+ #include <LibWeb/HTML/LocalNavigable.h>
++#include <LibWeb/Superbird/PasswordAutofill.h>
+ #include <LibWeb/HTML/LocalTraversableNavigable.h>
+ #include <LibWeb/HTML/NavigableContainer.h>
+ #include <LibWeb/HTML/Navigation.h>
+@@ -4805,6 +4806,9 @@ void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, His
+ // https://html.spec.whatwg.org/multipage/browsing-the-web.html#url-and-history-update-steps
+ void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> serialized_data, HistoryHandlingBehavior history_handling)
+ {
++    // SUPERBIRD: A single-page app that signs in with script often moves on with history.pushState().
++    Web::Superbird::report_pending_credentials(document);
++
+     // 1. Let navigable be document's node navigable.
+     auto navigable = document.navigable();
+ 
+diff --git a/Libraries/LibWeb/HTML/Navigable.cpp b/Libraries/LibWeb/HTML/Navigable.cpp
+index ddc63010f..241c216a1 100644
+--- a/Libraries/LibWeb/HTML/Navigable.cpp
++++ b/Libraries/LibWeb/HTML/Navigable.cpp
+@@ -8,6 +8,7 @@
+ #include <LibWeb/HTML/BrowsingContext.h>
+ #include <LibWeb/HTML/LocalNavigable.h>
+ #include <LibWeb/HTML/Navigable.h>
++#include <LibWeb/Superbird/PasswordAutofill.h>
+ #include <LibWeb/HTML/NavigableContainer.h>
+ #include <LibWeb/HTML/PreparedNavigationDescriptor.h>
+ #include <LibWeb/HTML/RemoteNavigable.h>
+@@ -247,6 +248,13 @@ WebIDL::ExceptionOr<void> Navigable::navigate(NavigateParams params)
+         }
+     }
+ 
++    // SUPERBIRD: A page that signs in with script moves on from a filled password field without submitting a form.
++    //            Offer to save that login, unless the user is leaving the page from the browser's own UI.
++    if (params.user_involvement != UserNavigationInvolvement::BrowserUI) {
++        if (auto* local = as_if<LocalNavigable>(*this); local && local->active_document())
++            Web::Superbird::report_pending_credentials(*local->active_document());
++    }
++
+     // AD-HOC: See is_too_deeply_nested_to_load(). Only a navigation without a document resource or response can be one
+     //         to a fragment; a POST to a URL with a fragment still loads a document.
+     auto may_navigate_to_a_fragment = params.document_resource.has<Empty>() && !params.response ? MayNavigateToAFragment::Yes : MayNavigateToAFragment::No;
+diff --git a/Libraries/LibWeb/Internals/Internals.cpp b/Libraries/LibWeb/Internals/Internals.cpp
+index e0e9f2d57..86ca1b9b0 100644
+--- a/Libraries/LibWeb/Internals/Internals.cpp
++++ b/Libraries/LibWeb/Internals/Internals.cpp
+@@ -1683,6 +1683,18 @@ Utf16String Internals::extract_submitted_credentials(HTML::HTMLFormElement& form
+     return Utf16String::from_utf8(obj.serialized());
+ }
+ 
++Utf16String Internals::extract_pending_credentials()
++{
++    auto pending = Web::Superbird::extract_pending_credentials(window().associated_document());
++    if (!pending.has_value())
++        return "{}"_utf16;
++    JsonObject obj;
++    obj.set("origin"_string, pending->origin.serialize());
++    obj.set("username"_string, pending->username.to_utf8());
++    obj.set("password"_string, pending->password.to_utf8());
++    return Utf16String::from_utf8(obj.serialized());
++}
++
+ WebIDL::ExceptionOr<void> Internals::set_site_compatibility_data(Utf16String const& source)
+ {
+     auto source_utf8 = TRY_OR_THROW_OOM(window().principal_realm().vm(), source.utf16_view().to_utf8());
+diff --git a/Libraries/LibWeb/Internals/Internals.h b/Libraries/LibWeb/Internals/Internals.h
+index 5c53d33ef..cb4279cc8 100644
+--- a/Libraries/LibWeb/Internals/Internals.h
++++ b/Libraries/LibWeb/Internals/Internals.h
+@@ -200,6 +200,7 @@ public:
+     bool fill_autofill_credentials(Utf16String const& expected_origin_url, Utf16String const& username, Utf16String const& password);
+     bool fill_autofill_focused_field(Utf16String const& expected_origin_url, Utf16String const& value);
+     Utf16String extract_submitted_credentials(HTML::HTMLFormElement&);
++    Utf16String extract_pending_credentials();
+     WebIDL::ExceptionOr<void> set_site_compatibility_data(Utf16String const& source);
+     void set_content_blocking_enabled(bool enabled);
+     void begin_layout_trace(Bindings::LayoutTraceOptions const&);
+diff --git a/Libraries/LibWeb/Internals/Internals.idl b/Libraries/LibWeb/Internals/Internals.idl
+index f4e777066..cff5ec099 100644
+--- a/Libraries/LibWeb/Internals/Internals.idl
++++ b/Libraries/LibWeb/Internals/Internals.idl
+@@ -219,6 +219,7 @@ interface Internals {
+     boolean fillAutofillCredentials(DOMString expectedOriginUrl, DOMString username, DOMString password);
+     boolean fillAutofillFocusedField(DOMString expectedOriginUrl, DOMString value);
+     DOMString extractSubmittedCredentials(HTMLFormElement form);
++    DOMString extractPendingCredentials();
+     undefined setSiteCompatibilityData(DOMString source);
+     undefined setContentBlockingEnabled(boolean enabled);
+     // Traces the layout passes of the document until takeLayoutTrace(), and its layout tree builds where asked.
