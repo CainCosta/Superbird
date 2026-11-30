@@ -1202,6 +1202,7 @@ void test_bitwarden_passkeys()
         + "\"key\":\"" + *wrapped_item_key + "\","
         + "\"name\":\"" + enc("Example") + "\",\"notes\":null,\"favorite\":false,"
         + "\"revisionDate\":\"2026-11-01T00:00:00.000Z\","
+        + "\"data\":{\"name\":\"stale copy of the cipher\"},"
         + "\"fields\":[{\"name\":\"" + enc("PIN") + "\",\"value\":\"" + enc("4321") + "\",\"type\":1}],"
         + "\"login\":{\"username\":\"" + enc("ana") + "\",\"password\":\"" + enc("old-pass") + "\",\"totp\":null,"
         + "\"uris\":[{\"uri\":\"" + enc("https://example.com") + "\",\"match\":null,\"uriChecksum\":\"" + kept_checksum + "\"}],"
@@ -1255,6 +1256,8 @@ void test_bitwarden_passkeys()
     assert(kept.size() == 1 && kept[0].private_key == keys.pkcs8_private_der);
     // The old password went into the history, and the first URI kept its node.
     assert(req->body.find("\"passwordHistory\":[{") != std::string::npos);
+    // The server's own `data` copy must not go back: the server would take it over the changed fields.
+    assert(req->body.find("\"data\"") == std::string::npos);
     assert(req->body.find("\"uriChecksum\"") != std::string::npos);
 
     // Removing the passkey leaves the rest alone.
