@@ -180,6 +180,7 @@ jobs:
             -DLADYBIRD_ENABLE_LTO=OFF \
             -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
             -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF \
+            -DSUPERBIRD_QA_PASSKEYS=OFF \
             -DLADYBIRD_ENABLE_SPARKLE=OFF \
             -DBUILD_TESTING=OFF \
             -DPython3_EXECUTABLE="${pythonLocation}/bin/python" \
@@ -404,6 +405,7 @@ jobs:
             -DLADYBIRD_ENABLE_LTO=OFF \
             -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
             -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF \
+            -DSUPERBIRD_QA_PASSKEYS=OFF \
             -DBUILD_TESTING=OFF \
             -DPython3_EXECUTABLE="${pythonLocation}/bin/python" \
             -DCMAKE_C_COMPILER=clang \

@@ -102,3 +102,17 @@ Bitwarden" (on). The upstream passkeys list keeps showing only the keychain pass
 - VM QA on amber-toad/teal-heron: create a passkey on webauthn.io with Bitwarden unlocked, confirm it appears in the
   Bitwarden web vault, sign in with it, lock Bitwarden and confirm it is no longer offered, and sign in with a passkey
   made by another Bitwarden client.
+
+## Passkey tests in a VM
+
+macOS asks for the account password (or Touch ID) before every passkey use, and test automation can't type it. A test
+build can swap the platform for an in-memory authenticator that confirms the user without asking:
+
+1. Configure with `-DSUPERBIRD_QA_PASSKEYS=ON` (only `SuperbirdPasskeyStore.cpp` rebuilds) and make a bundle with
+   `scripts/macos-bundle.py`. `scripts/install.sh` refuses such a build, and release CI sets the option OFF.
+2. Launch it with `SUPERBIRD_QA_PASSKEYS=1` in the environment, e.g.
+   `open -n Superbird.app --env SUPERBIRD_QA_PASSKEYS=1 --args --profile ...`. The Hub logs
+   "Test passkeys are on" when it takes over.
+
+Passkeys made this way live in memory until the browser quits; Bitwarden passkeys work as usual on top of it.
+Reconfigure with `-DSUPERBIRD_QA_PASSKEYS=OFF` before building anything you will use day to day.
