@@ -29,6 +29,7 @@
 #include <vector>
 
 class QAction;
+class QToolButton;
 
 namespace Ladybird {
 class BrowserWindow;
@@ -92,7 +93,7 @@ private:
         AK_ALLOC_WITH_KMALLOC;
 
         QPointer<Ladybird::Tab> tab;
-        QPointer<QAction> action;
+        bool view_is_attached { false };
         QMetaObject::Connection loaded_connection;
         Optional<u64> navigation_listener_id;
 
@@ -134,6 +135,8 @@ private:
 
     void update_action(TabState&);
     void update_all_actions();
+    void update_toolbar_action();
+    void remove_toolbar_button();
     void open_popover(Ladybird::Tab&, bool focus_search = false, bool show_generator = false);
     void open_setup_dialog(Passwords::ProviderKind initial_tab);
     void open_unlock_popover(Ladybird::Tab&);
@@ -173,6 +176,8 @@ private:
     Ladybird::BrowserWindow& m_window;
     HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
     QPointer<Passwords::PasswordPopover> m_popover;
+    QPointer<QAction> m_toolbar_action;
+    QPointer<QToolButton> m_toolbar_button;
     QPointer<Passwords::InlineAutofillPopover> m_inline_popover;
     QPointer<Passwords::ProviderSetupDialog> m_setup_dialog;
     QMetaObject::Connection m_service_connection;
