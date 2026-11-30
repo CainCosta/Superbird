@@ -86,7 +86,10 @@ QAccessibleInterface* TreeTabViewAccessible::childAt(int x, int y) const
     auto global_position = QPoint(x, y);
     if (filter_field_is_shown(*view) && view->filter_field()->rect().contains(view->filter_field()->mapFromGlobal(global_position)))
         return QAccessible::queryAccessibleInterface(view->filter_field());
-    auto shown = view->shown_tab_at(view->viewport()->mapFromGlobal(global_position));
+    auto viewport_position = view->viewport()->mapFromGlobal(global_position);
+    if (!view->viewport()->rect().contains(viewport_position))
+        return nullptr;
+    auto shown = view->shown_tab_at(viewport_position);
     if (!shown.has_value())
         return nullptr;
     return view->accessible_item_for(*shown->tab);
@@ -205,7 +208,8 @@ QAccessible::State TreeTabItemAccessible::state() const
         state.collapsed = row->collapsed;
     }
 
-    if (!m_view->viewport()->rect().intersects(m_view->shown_tab_rect(shown)))
+    auto visible_area = shown.is_pinned ? m_view->viewport()->rect() : m_view->visible_tree_area();
+    if (!visible_area.intersects(m_view->shown_tab_rect(shown)))
         state.offscreen = true;
     return state;
 }

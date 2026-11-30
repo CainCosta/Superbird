@@ -313,6 +313,27 @@ void TreeTabView::forget_accessible_items(bool all)
     }
 }
 
+void TreeTabView::notify_accessibility_of_tab_changes()
+{
+    if (!QAccessible::isActive())
+        return;
+    for (auto const& [tab, id] : m_accessible_item_ids) {
+        auto* item = QAccessible::accessibleInterface(id);
+        if (!item || !item->isValid())
+            continue;
+        QAccessibleEvent name_changed(item, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&name_changed);
+        QAccessibleEvent description_changed(item, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&description_changed);
+    }
+}
+
+QRect TreeTabView::visible_tree_area() const
+{
+    auto top = TREE_TOP_PADDING + compute_pinned_layout().total_height;
+    return { 0, top, viewport()->width(), max(0, viewport()->height() - top) };
+}
+
 void TreeTabView::notify_accessibility_of_new_rows()
 {
     forget_accessible_items(false);

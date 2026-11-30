@@ -181,8 +181,11 @@ void TreeTabController::on_active_tab_changed(Tab* tab)
 
 void TreeTabController::on_tab_metadata_changed()
 {
-    if (m_view && m_view->isVisible())
+    if (!m_view)
+        return;
+    if (m_view->isVisible())
         m_view->update();
+    m_view->notify_accessibility_of_tab_changes();
 }
 
 void TreeTabController::on_tab_moved_externally()

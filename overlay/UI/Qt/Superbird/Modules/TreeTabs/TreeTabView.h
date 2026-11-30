@@ -69,6 +69,10 @@ public:
     VisibleTreeRow const* row_for(ShownTab const&) const;
     void show_context_menu_for(ShownTab const&, QPoint const& global_position);
     QAccessibleInterface* accessible_item_for(Tab&) const;
+    // A tab's title or state changed, which its item names and describes.
+    void notify_accessibility_of_tab_changes();
+    // Where a row can be seen: under the pinned tiles, which the rows scroll beneath.
+    QRect visible_tree_area() const;
     QLineEdit* filter_field() const { return m_filter_field; }
     TreeTabController& controller() const { return m_controller; }
 
