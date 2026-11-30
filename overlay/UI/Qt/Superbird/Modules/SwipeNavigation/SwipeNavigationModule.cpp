@@ -337,6 +337,13 @@ void SwipeNavigationModule::begin_gesture(Ladybird::WebContentView& view)
     if (m_tracker.state() == SwipeTracker::State::Settling)
         finish_gesture(SwipeTracker::Outcome::Cancel);
     m_gesture_view = &view;
+    // NB: Each gesture gets an arrow window of its own. A translucent window shown again on macOS can present what it
+    //     last showed (the last swipe's armed arrow, pointing the other way) rather than what it paints now.
+    if (m_indicator) {
+        m_indicator->hide();
+        m_indicator->deleteLater();
+        m_indicator = nullptr;
+    }
     listen_to_page_answers(view);
     m_tracker.begin(view.can_navigate_back(), view.can_navigate_forward());
 }
