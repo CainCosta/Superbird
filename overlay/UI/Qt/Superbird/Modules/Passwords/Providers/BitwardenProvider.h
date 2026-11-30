@@ -93,6 +93,13 @@ public:
 
     void sign_out();
 
+    // Passkeys (`login.fido2Credentials`) of the unlocked vault, with their private keys.
+    std::vector<BitwardenPasskey> passkeys() const;
+    using PasskeyWriteCallback = std::function<void(bool ok, std::string error)>;
+    // Puts a new passkey in the site's one matching login that has none yet, else in a new login.
+    void save_passkey(BitwardenPasskey const& passkey, PasskeyWriteCallback callback);
+    void remove_passkey(std::vector<uint8_t> const& credential_id, PasskeyWriteCallback callback);
+
     // Turns Touch ID / keyring unlock on or off for the unlocked account.
     bool enable_biometric_unlock(bool enable);
     // Signs in to the server again with the master password, for a session that ended while
@@ -139,6 +146,10 @@ private:
     void send_http(BitwardenHttpRequest const& req, std::function<void(int status, std::string body, std::string net_error)> callback);
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
     void decrypt_cached_ciphers();
+    void remember_cipher(BitwardenRawCipher const& raw);
+    void clear_passkeys();
+    std::optional<std::string> login_for_new_passkey(BitwardenPasskey const& passkey) const;
+    void send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback);
     void apply_sync_result(BitwardenSyncResult const& sync_result);
     void clear_decrypted_memory();
     void save_tokens_encrypted();
@@ -173,6 +184,9 @@ private:
     int64_t m_access_token_expiry { 0 };
 
     std::map<std::string, BitwardenDecryptedLogin> m_logins;
+    // The ciphers as the server last sent them (still encrypted), for updates that keep what Superbird does not model.
+    std::map<std::string, BitwardenRawCipher> m_raw_ciphers;
+    std::vector<BitwardenPasskey> m_passkeys;
 
     struct PendingLogin {
         BitwardenEndpoints endpoints;

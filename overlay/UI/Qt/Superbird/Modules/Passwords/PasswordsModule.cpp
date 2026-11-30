@@ -49,6 +49,8 @@ constexpr StringView OPT_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"sv;
 constexpr StringView OPT_INLINE_DROPDOWN = "inline_dropdown"sv;
 constexpr StringView OPT_SAVE_PROMPTS = "save_prompts"sv;
 constexpr StringView OPT_PRIVATE_AUTOFILL = "private_window_autofill"sv;
+constexpr StringView OPT_BITWARDEN_PASSKEYS = "bitwarden_passkeys"sv;
+constexpr StringView OPT_BITWARDEN_PASSKEYS_SAVE = "bitwarden_passkeys_save"sv;
 
 constexpr Array<ModuleChoice, 6> AUTO_LOCK_CHOICES { {
     { .value = "5m"sv, .label = "5 minutes"sv },
@@ -59,7 +61,7 @@ constexpr Array<ModuleChoice, 6> AUTO_LOCK_CHOICES { {
     { .value = "never"sv, .label = "On quit"sv },
 } };
 
-constexpr Array<ModuleOption, 7> OPTIONS { {
+constexpr Array<ModuleOption, 9> OPTIONS { {
     { .id = OPT_PROVIDER_BITWARDEN, .label = "Bitwarden / Vaultwarden"sv, .description = "Native zero-knowledge client for Bitwarden Cloud (US/EU) and self-hosted Vaultwarden."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_LOCAL_VAULT, .label = "Built-in Local Vault"sv, .description = "Encrypted local vault in Passwords.db with Argon2id + AES-256-GCM and CSV import/export."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_ONEPASSWORD, .label = "1Password (CLI v2)"sv, .description = "Connect to the running 1Password desktop app through its official command-line tool (op)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
@@ -67,6 +69,8 @@ constexpr Array<ModuleOption, 7> OPTIONS { {
     { .id = OPT_INLINE_DROPDOWN, .label = "Show inline autofill dropdown"sv, .description = "Anchor a matching logins menu below focused username, password, and OTP fields."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_SAVE_PROMPTS, .label = "Offer to save and update logins"sv, .description = "Show a bar to save new logins or update changed passwords after form submission (never in private windows)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PRIVATE_AUTOFILL, .label = "Allow autofill in private windows"sv, .description = "Off by default. Private windows never offer to save passwords."sv, .kind = ModuleOption::Kind::Switch, .default_value = "false"sv },
+    { .id = OPT_BITWARDEN_PASSKEYS, .label = "Use passkeys from Bitwarden"sv, .description = "Sign in with the passkeys in your unlocked Bitwarden vault. Touch ID or your Mac password still confirms each sign-in."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
+    { .id = OPT_BITWARDEN_PASSKEYS_SAVE, .label = "Save new passkeys to Bitwarden"sv, .description = "Copy each passkey you create to your unlocked Bitwarden vault, so it syncs to your other devices. It stays on this Mac if Bitwarden can't take it."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
 } };
 
 constexpr Array<ModuleShortcut, 7> SHORTCUTS { {
@@ -238,6 +242,8 @@ void PasswordsModule::uninstall()
 
 void PasswordsModule::on_enabled_changed(bool enabled)
 {
+    // NB: The passkeys of a vault stop (or start) being offered with the module.
+    Passwords::PasswordManagerService::the().refresh_settings();
     if (enabled)
         install();
     else
