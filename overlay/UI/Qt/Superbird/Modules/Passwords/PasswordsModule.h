@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Function.h>
 #include <AK/HashMap.h>
 #include <AK/Optional.h>
 #include <AK/OwnPtr.h>
@@ -135,6 +136,9 @@ private:
     void update_all_actions();
     void open_popover(Ladybird::Tab&, bool focus_search = false, bool show_generator = false);
     void open_setup_dialog(Passwords::ProviderKind initial_tab);
+    bool finish_duo_in(Ladybird::Tab&, URL::URL const&);
+    // Starts a Touch ID / keyring unlock of the first locked vault that has one; false if none does.
+    bool unlock_with_biometrics(Function<void(bool ok)> on_done);
     void hide_inline_popover();
 
     void handle_focused_field_changed(

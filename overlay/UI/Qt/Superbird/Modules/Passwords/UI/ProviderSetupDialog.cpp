@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibWebView/SecurityKey.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
@@ -18,10 +19,13 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -107,6 +111,16 @@ void ProviderSetupDialog::update_chrome_style()
     m_is_updating_chrome_style = false;
 }
 
+ProviderSetupDialog::~ProviderSetupDialog()
+{
+    // Nobody is left to finish a Duo sign-in, or any other half-done sign-in, this dialog started.
+    PasswordManagerService::the().cancel_duo_wait();
+    PasswordManagerService::the().bitwarden().cancel_pending_login();
+    forget_last_two_factor();
+    if (m_security_key_session)
+        m_security_key_session->cancel();
+}
+
 QWidget* ProviderSetupDialog::build_bitwarden_tab()
 {
     auto* page = new QWidget(this);
@@ -166,27 +180,94 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     });
 
     m_bw_2fa_row = new QWidget(page);
-    auto* tfa_form = new QFormLayout(m_bw_2fa_row);
+    auto* tfa_layout = new QVBoxLayout(m_bw_2fa_row);
+    tfa_layout->setContentsMargins(0, 0, 0, 0);
+    tfa_layout->setSpacing(6);
+    auto* tfa_form = new QFormLayout;
+    m_bw_2fa_form = tfa_form;
     tfa_form->setContentsMargins(0, 0, 0, 0);
+    // Filled from the server's challenge with the methods this account has turned on.
     m_bw_2fa_provider = new QComboBox(m_bw_2fa_row);
-    m_bw_2fa_provider->addItem("Authenticator App (TOTP)", 0);
-    m_bw_2fa_provider->addItem("Email Code", 1);
-    m_bw_2fa_provider->addItem("YubiKey OTP", 3);
+    tfa_form->addRow("Two-step login", m_bw_2fa_provider);
     m_bw_2fa_code = new QLineEdit(m_bw_2fa_row);
-    m_bw_2fa_code->setPlaceholderText("6-digit verification code");
-    tfa_form->addRow("2FA Method", m_bw_2fa_provider);
-    tfa_form->addRow("2FA Code", m_bw_2fa_code);
+    m_bw_2fa_code->setPlaceholderText("6-digit code");
+    tfa_form->addRow("Code", m_bw_2fa_code);
+    tfa_layout->addLayout(tfa_form);
+    m_bw_2fa_hint = new QLabel(m_bw_2fa_row);
+    m_bw_2fa_hint->setWordWrap(true);
+    tfa_layout->addWidget(m_bw_2fa_hint);
+    auto* tfa_buttons = new QHBoxLayout;
+    m_bw_2fa_send_btn = new QPushButton("Email Me a Code", m_bw_2fa_row);
+    m_bw_duo_btn = new QPushButton("Open Duo…", m_bw_2fa_row);
+    m_bw_key_btn = new QPushButton("Use Security Key", m_bw_2fa_row);
+    tfa_buttons->addWidget(m_bw_2fa_send_btn);
+    tfa_buttons->addWidget(m_bw_duo_btn);
+    tfa_buttons->addWidget(m_bw_key_btn);
+    tfa_buttons->addStretch(1);
+    tfa_layout->addLayout(tfa_buttons);
+    m_bw_remember = new QCheckBox("Remember this device (skip two-step login here for 30 days)", m_bw_2fa_row);
+    m_bw_remember->setChecked(true);
+    tfa_layout->addWidget(m_bw_remember);
     m_bw_2fa_row->setVisible(false);
     layout->addWidget(m_bw_2fa_row);
 
+    connect(m_bw_2fa_provider, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        update_bitwarden_2fa_method(true);
+    });
+    connect(m_bw_2fa_send_btn, &QPushButton::clicked, this, [this] {
+        send_bitwarden_email_code();
+    });
+    connect(m_bw_duo_btn, &QPushButton::clicked, this, [this] {
+        open_bitwarden_duo();
+    });
+    connect(m_bw_key_btn, &QPushButton::clicked, this, [this] {
+        start_bitwarden_security_key(false, {}, {});
+    });
+
     m_bw_new_device_row = new QWidget(page);
-    auto* nd_form = new QFormLayout(m_bw_new_device_row);
+    auto* nd_layout = new QVBoxLayout(m_bw_new_device_row);
+    nd_layout->setContentsMargins(0, 0, 0, 0);
+    nd_layout->setSpacing(6);
+    auto* nd_form = new QFormLayout;
     nd_form->setContentsMargins(0, 0, 0, 0);
     m_bw_new_device_otp = new QLineEdit(m_bw_new_device_row);
-    m_bw_new_device_otp->setPlaceholderText("Email new-device verification code");
-    nd_form->addRow("New Device Code", m_bw_new_device_otp);
+    m_bw_new_device_otp->setPlaceholderText("Code from Bitwarden's email");
+    nd_form->addRow("Device code", m_bw_new_device_otp);
+    nd_layout->addLayout(nd_form);
+    auto* nd_buttons = new QHBoxLayout;
+    m_bw_nd_resend_btn = new QPushButton("Send a New Code", m_bw_new_device_row);
+    nd_buttons->addWidget(m_bw_nd_resend_btn);
+    nd_buttons->addStretch(1);
+    nd_layout->addLayout(nd_buttons);
     m_bw_new_device_row->setVisible(false);
     layout->addWidget(m_bw_new_device_row);
+
+    connect(m_bw_nd_resend_btn, &QPushButton::clicked, this, [this] {
+        m_bw_nd_resend_btn->setEnabled(false);
+        m_bw_status->setText("Asking Bitwarden for a new code…");
+        PasswordManagerService::the().bitwarden().resend_new_device_code([this, guard = QPointer(this)](bool ok, std::string err) {
+            if (!guard)
+                return;
+            m_bw_nd_resend_btn->setEnabled(true);
+            m_bw_status->setText(ok ? "Bitwarden sent a new code. Check your email." : QString::fromStdString(err));
+        });
+    });
+
+    // Changing who signs in drops a half-finished two-step sign-in.
+    auto reset_challenge = [this] {
+        if (!m_bw_2fa_row->isVisible() && !m_bw_new_device_row->isVisible())
+            return;
+        PasswordManagerService::the().bitwarden().cancel_pending_login();
+        PasswordManagerService::the().cancel_duo_wait();
+        forget_last_two_factor();
+        m_bw_2fa_code->clear();
+        m_bw_new_device_otp->clear();
+        m_bw_2fa_row->setVisible(false);
+        m_bw_new_device_row->setVisible(false);
+        m_bw_status->clear();
+    };
+    connect(m_bw_email, &QLineEdit::textEdited, this, reset_challenge);
+    connect(m_bw_region, qOverload<int>(&QComboBox::currentIndexChanged), this, reset_challenge);
 
     m_bw_biometric = new QCheckBox("Enable Touch ID / OS Keyring unlock", page);
     // Opt-in: keeping the vault key in the OS keyring trades the master password for a login session.
@@ -216,84 +297,352 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     }
 
     connect(m_bw_signin_btn, &QPushButton::clicked, this, [this] {
-        auto& bw = PasswordManagerService::the().bitwarden();
-        auto region = static_cast<BitwardenRegion>(m_bw_region->currentData().toInt());
-        auto custom_url = m_bw_custom_url->text().trimmed().toStdString();
-        auto email = m_bw_email->text().trimmed().toStdString();
-        auto pw = m_bw_password->text().toStdString();
-        bool bio = m_bw_biometric->isChecked();
-
-        m_bw_signin_btn->setEnabled(false);
-        m_bw_status->setText("Signing in and syncing vault…");
-
-        auto handle_result = [this](BitwardenLoginResult result) {
-            m_bw_signin_btn->setEnabled(true);
-            if (result.ok) {
-                m_bw_password->clear();
-                m_bw_2fa_code->clear();
-                m_bw_new_device_otp->clear();
-                m_bw_2fa_row->setVisible(false);
-                m_bw_new_device_row->setVisible(false);
-                m_bw_status->setText("Signed in and vault synced.");
-                refresh_status_labels();
-                return;
-            }
-            if (result.challenge.has_value()) {
-                if (result.challenge->is_new_device_verification) {
-                    m_bw_new_device_row->setVisible(true);
-                    m_bw_new_device_otp->setFocus();
-                } else {
-                    m_bw_2fa_row->setVisible(true);
-                    m_bw_2fa_code->setFocus();
-                }
-                m_bw_status->setText(QString::fromStdString(result.challenge->message));
-                return;
-            }
-            m_bw_status->setText(QString::fromStdString(result.error));
-        };
-
-        if (m_bw_auth_mode->currentData().toInt() == 1) {
-            bw.login_with_api_key(
-                region,
-                custom_url,
-                email,
-                m_bw_client_id->text().trimmed().toStdString(),
-                m_bw_client_secret->text().trimmed().toStdString(),
-                pw,
-                bio,
-                std::move(handle_result));
-        } else {
-            std::optional<int> tfa_prov;
-            std::optional<std::string> tfa_code;
-            if (m_bw_2fa_row->isVisible() && !m_bw_2fa_code->text().trimmed().isEmpty()) {
-                tfa_prov = m_bw_2fa_provider->currentData().toInt();
-                tfa_code = m_bw_2fa_code->text().trimmed().toStdString();
-            }
-            std::optional<std::string> nd_code;
-            if (m_bw_new_device_row->isVisible() && !m_bw_new_device_otp->text().trimmed().isEmpty())
-                nd_code = m_bw_new_device_otp->text().trimmed().toStdString();
-
-            bw.login_with_password(
-                region,
-                custom_url,
-                email,
-                pw,
-                tfa_prov,
-                tfa_code ? std::optional<std::string_view>(*tfa_code) : std::nullopt,
-                nd_code ? std::optional<std::string_view>(*nd_code) : std::nullopt,
-                bio,
-                std::move(handle_result));
+        std::optional<int> tfa_prov;
+        std::optional<std::string> tfa_code;
+        if (m_bw_2fa_row->isVisible() && m_bw_2fa_code->isVisible() && !m_bw_2fa_code->text().trimmed().isEmpty()) {
+            tfa_prov = m_bw_2fa_provider->currentData().toInt();
+            // Authenticator and email codes are digits; people paste them with spaces.
+            auto code = m_bw_2fa_code->text().trimmed();
+            if (*tfa_prov != static_cast<int>(BitwardenTwoFactorProvider::YubiKey))
+                code.remove(QLatin1Char(' '));
+            tfa_code = code.toStdString();
+        } else if (m_bw_new_device_row->isVisible() && m_bw_last_2fa) {
+            // A new-device check after two-step login wants that code again alongside the device code.
+            tfa_prov = m_bw_last_2fa->first;
+            tfa_code = m_bw_last_2fa->second;
         }
-        cleanse_string(pw);
+        submit_bitwarden(tfa_prov, std::move(tfa_code));
     });
+    connect(m_bw_2fa_code, &QLineEdit::returnPressed, m_bw_signin_btn, &QPushButton::click);
+    connect(m_bw_new_device_otp, &QLineEdit::returnPressed, m_bw_signin_btn, &QPushButton::click);
+    connect(m_bw_password, &QLineEdit::returnPressed, m_bw_signin_btn, &QPushButton::click);
 
     connect(m_bw_signout_btn, &QPushButton::clicked, this, [this] {
+        PasswordManagerService::the().cancel_duo_wait();
+        m_bw_2fa_row->setVisible(false);
+        m_bw_new_device_row->setVisible(false);
         PasswordManagerService::the().bitwarden().sign_out();
         m_bw_status->setText("Signed out of Bitwarden and cleared offline cache.");
         refresh_status_labels();
     });
 
     return page;
+}
+
+void ProviderSetupDialog::submit_bitwarden(std::optional<int> two_factor_provider, std::optional<std::string> two_factor_token)
+{
+    auto& bw = PasswordManagerService::the().bitwarden();
+    auto region = static_cast<BitwardenRegion>(m_bw_region->currentData().toInt());
+    auto custom_url = m_bw_custom_url->text().trimmed().toStdString();
+    auto email = m_bw_email->text().trimmed().toStdString();
+    auto pw = m_bw_password->text().toStdString();
+    bool bio = m_bw_biometric->isChecked();
+    bool remember = m_bw_remember->isChecked();
+
+    m_bw_signin_btn->setEnabled(false);
+    m_bw_status->setText(two_factor_token ? "Checking the code…" : "Signing in and syncing vault…");
+    if (two_factor_provider && two_factor_token)
+        m_bw_last_2fa = std::make_pair(*two_factor_provider, *two_factor_token);
+
+    auto handle_result = [this, guard = QPointer(this)](BitwardenLoginResult result) {
+        if (!guard)
+            return;
+        m_bw_signin_btn->setEnabled(true);
+        if (result.ok) {
+            forget_last_two_factor();
+            m_bw_password->clear();
+            m_bw_2fa_code->clear();
+            m_bw_new_device_otp->clear();
+            m_bw_2fa_row->setVisible(false);
+            m_bw_new_device_row->setVisible(false);
+            m_bw_status->setText("Signed in and vault synced.");
+            refresh_status_labels();
+            return;
+        }
+        if (result.challenge.has_value()) {
+            show_bitwarden_challenge(*result.challenge, result.error);
+            return;
+        }
+        m_bw_status->setText(QString::fromStdString(result.error));
+    };
+
+    if (m_bw_auth_mode->currentData().toInt() == 1) {
+        bw.login_with_api_key(
+            region,
+            custom_url,
+            email,
+            m_bw_client_id->text().trimmed().toStdString(),
+            m_bw_client_secret->text().trimmed().toStdString(),
+            pw,
+            bio,
+            std::move(handle_result));
+    } else {
+        std::optional<std::string> nd_code;
+        if (m_bw_new_device_row->isVisible() && !m_bw_new_device_otp->text().trimmed().isEmpty())
+            nd_code = m_bw_new_device_otp->text().remove(QLatin1Char(' ')).trimmed().toStdString();
+
+        bw.login_with_password(
+            region,
+            custom_url,
+            email,
+            pw,
+            two_factor_token ? two_factor_provider : std::nullopt,
+            two_factor_token ? std::optional<std::string_view>(*two_factor_token) : std::nullopt,
+            nd_code ? std::optional<std::string_view>(*nd_code) : std::nullopt,
+            bio,
+            remember,
+            std::move(handle_result));
+    }
+    cleanse_string(pw);
+    if (two_factor_token)
+        cleanse_string(*two_factor_token);
+}
+
+void ProviderSetupDialog::show_bitwarden_challenge(BitwardenTwoFactorChallenge const& challenge, std::string const& error)
+{
+    if (challenge.is_new_device_verification) {
+        m_bw_2fa_row->setVisible(false);
+        m_bw_new_device_row->setVisible(true);
+        m_bw_new_device_otp->clear();
+        m_bw_new_device_otp->setFocus();
+        m_bw_status->setText(QString::fromStdString(challenge.message));
+        return;
+    }
+
+    bool fresh = !m_bw_2fa_row->isVisible();
+    m_bw_new_device_row->setVisible(false);
+    m_bw_2fa_row->setVisible(true);
+
+    // Offer the methods the account has, strongest first, keeping the current pick on a retry.
+    int previous = m_bw_2fa_provider->currentData().isValid() ? m_bw_2fa_provider->currentData().toInt() : -1;
+    {
+        QSignalBlocker blocker(m_bw_2fa_provider);
+        m_bw_2fa_provider->clear();
+        using P = BitwardenTwoFactorProvider;
+        auto add = [&](P p, QString const& label) {
+            if (challenge.has_provider(p))
+                m_bw_2fa_provider->addItem(label, static_cast<int>(p));
+        };
+        add(P::OrganizationDuo, "Duo (your organization)");
+        if (WebView::SecurityKeySession::is_supported() && BitwardenProtocol::parse_webauthn_options(challenge.webauthn_options_json))
+            add(P::WebAuthn, "Security key (FIDO2 / passkey)");
+        add(P::YubiKey, "YubiKey OTP");
+        add(P::Duo, "Duo");
+        add(P::Authenticator, "Authenticator app");
+        add(P::Email, challenge.email_hint.empty() ? QStringLiteral("Email") : QString("Email (%1)").arg(QString::fromStdString(challenge.email_hint)));
+
+        int pick = m_bw_2fa_provider->findData(previous);
+        if (pick < 0) {
+            auto preferred = challenge.preferred_provider(m_bw_2fa_provider->findData(static_cast<int>(P::WebAuthn)) >= 0);
+            pick = preferred ? m_bw_2fa_provider->findData(static_cast<int>(*preferred)) : 0;
+        }
+        m_bw_2fa_provider->setCurrentIndex(std::max(pick, 0));
+    }
+    m_bw_duo_auth_url = QString::fromStdString(challenge.duo_auth_url);
+    m_bw_webauthn_options = challenge.webauthn_options_json;
+
+    if (m_bw_2fa_provider->count() == 0) {
+        m_bw_2fa_form->setRowVisible(m_bw_2fa_code, false);
+        m_bw_2fa_send_btn->setVisible(false);
+        m_bw_duo_btn->setVisible(false);
+        m_bw_2fa_hint->setText(challenge.has_provider(BitwardenTwoFactorProvider::WebAuthn)
+                ? "This account only has a security key for two-step login, and Superbird can't reach security keys on this system. "
+                  "Add an authenticator app or email in Bitwarden's web vault, or sign in with an API key."
+                : "This account's two-step login method isn't supported here. Sign in with an API key instead.");
+        m_bw_status->clear();
+        return;
+    }
+
+    update_bitwarden_2fa_method(fresh);
+    m_bw_status->setText(fresh ? QString() : QString::fromStdString(error));
+}
+
+void ProviderSetupDialog::update_bitwarden_2fa_method(bool send_email_now)
+{
+    using P = BitwardenTwoFactorProvider;
+    auto method = static_cast<P>(m_bw_2fa_provider->currentData().toInt());
+    bool is_duo = method == P::Duo || method == P::OrganizationDuo;
+    bool is_key = method == P::WebAuthn;
+    m_bw_2fa_form->setRowVisible(m_bw_2fa_code, !is_duo && !is_key);
+    m_bw_key_btn->setVisible(is_key);
+    m_bw_2fa_send_btn->setVisible(method == P::Email);
+    m_bw_duo_btn->setVisible(is_duo);
+    m_bw_2fa_code->clear();
+
+    switch (method) {
+    case P::Authenticator:
+        m_bw_2fa_code->setPlaceholderText("6-digit code");
+        m_bw_2fa_hint->setText("Enter the code your authenticator app shows for Bitwarden.");
+        break;
+    case P::Email:
+        m_bw_2fa_code->setPlaceholderText("Code from the email");
+        m_bw_2fa_hint->setText("Bitwarden emails you a code for this sign-in.");
+        break;
+    case P::YubiKey:
+        m_bw_2fa_code->setPlaceholderText("Touch your YubiKey");
+        m_bw_2fa_hint->setText("Click the code field, then insert your YubiKey and touch it.");
+        break;
+    case P::Duo:
+    case P::OrganizationDuo:
+        m_bw_2fa_hint->setText("Duo opens in a new window. Approve the sign-in there and Superbird finishes it here.");
+        break;
+    case P::WebAuthn:
+        m_bw_2fa_hint->setText("Plug in your security key, click Use Security Key, then touch the key when it blinks.");
+        break;
+    default:
+        break;
+    }
+    if (!is_duo && !is_key)
+        m_bw_2fa_code->setFocus();
+
+    // Bitwarden no longer emails a code by itself, so ask for one as soon as email is the method.
+    if (method == P::Email && send_email_now)
+        send_bitwarden_email_code();
+}
+
+void ProviderSetupDialog::send_bitwarden_email_code()
+{
+    m_bw_2fa_send_btn->setEnabled(false);
+    m_bw_status->setText("Asking Bitwarden to email a code…");
+    PasswordManagerService::the().bitwarden().send_email_code([this, guard = QPointer(this)](bool ok, std::string err) {
+        if (!guard)
+            return;
+        m_bw_2fa_send_btn->setEnabled(true);
+        m_bw_2fa_send_btn->setText("Email Me a New Code");
+        m_bw_status->setText(ok ? "Code sent. Check your email." : QString::fromStdString(err));
+    });
+}
+
+void ProviderSetupDialog::start_bitwarden_security_key(bool use_app_id, std::string pin, Optional<u64> pin_device_id)
+{
+    auto options = BitwardenProtocol::parse_webauthn_options(m_bw_webauthn_options);
+    if (!options) {
+        m_bw_status->setText("Bitwarden didn't send what a security key needs. Try signing in again.");
+        return;
+    }
+    if (m_security_key_session)
+        m_security_key_session->cancel();
+
+    auto region = static_cast<BitwardenRegion>(m_bw_region->currentData().toInt());
+    auto endpoints = BitwardenEndpoints::for_region(region, m_bw_custom_url->text().trimmed().toStdString());
+    auto client_data = BitwardenProtocol::build_webauthn_client_data(options->challenge, BitwardenProtocol::webauthn_origin(endpoints));
+    auto client_data_hash = BitwardenProtocol::sha256(client_data);
+    // Keys registered back when Bitwarden used FIDO U2F answer only for the old AppID.
+    auto const& rp_id = use_app_id ? options->app_id : options->rp_id;
+
+    WebView::SecurityKeyGetAssertionRequest request;
+    request.client_data_hash = MUST(ByteBuffer::copy(client_data_hash.data(), client_data_hash.size()));
+    request.rp_id = MUST(ByteBuffer::copy(rp_id.data(), rp_id.size()));
+    for (auto const& id : options->allow_credential_ids)
+        request.allow_credential_ids.append(MUST(ByteBuffer::copy(id.data(), id.size())));
+    using UV = Web::WebAuthentication::UserVerificationRequirement;
+    request.user_verification = options->user_verification == "required" ? UV::Required
+        : options->user_verification == "preferred"                      ? UV::Preferred
+                                                                         : UV::Discouraged;
+    if (!pin.empty()) {
+        request.pin = MUST(ByteBuffer::copy(pin.data(), pin.size()));
+        request.pin_device_id = pin_device_id;
+        cleanse_string(pin);
+    }
+
+    m_bw_key_btn->setEnabled(false);
+    m_bw_status->setText("Touch your security key…");
+    auto allowed = options->allow_credential_ids;
+    bool can_retry_app_id = !use_app_id && !options->app_id.empty();
+    m_security_key_session = WebView::SecurityKeySession::get_assertion(std::move(request),
+        [this, guard = QPointer(this), client_data = std::move(client_data), allowed = std::move(allowed), use_app_id, can_retry_app_id](ErrorOr<Vector<WebView::SecurityKeyAssertion>, WebView::SecurityKeyError> result) mutable {
+            if (!guard)
+                return;
+            Optional<u64> device = m_security_key_session ? m_security_key_session->device_that_wants_pin() : Optional<u64> {};
+            m_security_key_session = nullptr;
+            m_bw_key_btn->setEnabled(true);
+
+            if (result.is_error()) {
+                using E = WebView::SecurityKeyError;
+                switch (result.error()) {
+                case E::NoCredentials:
+                    if (can_retry_app_id) {
+                        start_bitwarden_security_key(true, {}, {});
+                        return;
+                    }
+                    m_bw_status->setText("That key isn't registered with this Bitwarden account.");
+                    return;
+                case E::PinRequired:
+                case E::PinInvalid: {
+                    bool ok = false;
+                    auto prompt = result.error() == E::PinInvalid ? QStringLiteral("That PIN didn't work. Enter your security key's PIN:")
+                                                                  : QStringLiteral("Enter your security key's PIN:");
+                    auto entered = QInputDialog::getText(this, "Security Key PIN", prompt, QLineEdit::Password, {}, &ok);
+                    if (!ok || entered.isEmpty()) {
+                        m_bw_status->clear();
+                        return;
+                    }
+                    auto pin_utf8 = entered.toStdString();
+                    start_bitwarden_security_key(use_app_id, std::move(pin_utf8), device);
+                    return;
+                }
+                case E::PinBlocked:
+                    m_bw_status->setText("The key is locked after too many wrong PINs. Unplug it and plug it back in.");
+                    return;
+                default:
+                    m_bw_status->setText("The security key didn't answer. Try again, or pick another method.");
+                    return;
+                }
+            }
+
+            auto assertions = result.release_value();
+            // The key may answer for several of its credentials; use one Bitwarden asked for.
+            WebView::SecurityKeyAssertion const* chosen = nullptr;
+            for (auto const& a : assertions) {
+                std::vector<uint8_t> id(a.credential_id.bytes().begin(), a.credential_id.bytes().end());
+                if (std::find(allowed.begin(), allowed.end(), id) != allowed.end()) {
+                    chosen = &a;
+                    break;
+                }
+            }
+            if (!chosen && !assertions.is_empty())
+                chosen = &assertions.first();
+            if (!chosen) {
+                m_bw_status->setText("The security key didn't answer. Try again, or pick another method.");
+                return;
+            }
+            auto token = BitwardenProtocol::build_webauthn_token(
+                { chosen->credential_id.data(), chosen->credential_id.size() },
+                { chosen->authenticator_data.data(), chosen->authenticator_data.size() },
+                client_data,
+                { chosen->signature.data(), chosen->signature.size() },
+                use_app_id);
+            submit_bitwarden(static_cast<int>(BitwardenTwoFactorProvider::WebAuthn), std::move(token));
+        });
+}
+
+void ProviderSetupDialog::forget_last_two_factor()
+{
+    if (m_bw_last_2fa)
+        cleanse_string(m_bw_last_2fa->second);
+    m_bw_last_2fa.reset();
+}
+
+void ProviderSetupDialog::open_bitwarden_duo()
+{
+    auto url = m_bw_duo_auth_url.toStdString();
+    if (!BitwardenProtocol::is_valid_duo_auth_url(url)) {
+        m_bw_status->setText("Bitwarden didn't send a Duo sign-in link. Try signing in again.");
+        return;
+    }
+    auto provider = m_bw_2fa_provider->currentData().toInt();
+    auto region = static_cast<BitwardenRegion>(m_bw_region->currentData().toInt());
+    auto endpoints = BitwardenEndpoints::for_region(region, m_bw_custom_url->text().trimmed().toStdString());
+    PasswordManagerService::the().begin_duo_wait(endpoints, [this, guard = QPointer(this), provider](std::string token) {
+        if (!guard)
+            return;
+        raise();
+        activateWindow();
+        submit_bitwarden(provider, std::move(token));
+    });
+    m_bw_status->setText("Waiting for Duo…");
+    if (on_open_url)
+        on_open_url(m_bw_duo_auth_url);
 }
 
 QWidget* ProviderSetupDialog::build_local_vault_tab()
