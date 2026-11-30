@@ -391,12 +391,12 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
     }
 
     // The passphrase proves this DEK is right, so this is where older vaults pick up their key
-    // check and a per-profile keyring item (Touch ID keeps working without a second setup).
+    // check and where the per-profile keyring item is (re)written. Always overwrite rather than
+    // only filling a gap: an existing item can hold a stale key (e.g. Passwords.db restored from
+    // a backup), and leaving it would keep Touch ID failing after the user did what it asked.
     ensure_dek_check();
-    if (biometric_enabled_in_store() && Keyring::is_available()) {
-        if (auto account = keyring_account(); account && !Keyring::has_secret(KEYRING_SERVICE, *account))
-            store_dek_in_keyring();
-    }
+    if (biometric_enabled_in_store() && Keyring::is_available())
+        store_dek_in_keyring();
 
     m_state = ProviderState::Unlocked;
     m_last_error.clear();

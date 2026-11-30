@@ -726,12 +726,10 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
         return;
     }
 
-    // The master password proves the key, so this is where a profile with Touch ID on but no
-    // per-profile keyring item yet (upgraded, or moved/copied profile) gets one.
-    if (m_biometric_enabled && Keyring::is_available()) {
-        if (auto account = keyring_account(); account && !Keyring::has_secret(KEYRING_SERVICE, *account))
-            store_user_key_in_keyring(*user_key);
-    }
+    // The master password proves the key, so (re)write this profile's keyring item here. Always
+    // overwrite: an existing item may hold a stale key, which would otherwise keep Touch ID failing.
+    if (m_biometric_enabled && Keyring::is_available())
+        store_user_key_in_keyring(*user_key);
 
     finish_unlock(std::move(*user_key));
 }
