@@ -94,6 +94,7 @@ public:
     void on_tab_metadata_changed();
     void on_tab_moved_externally();
     void on_tabs_restored();
+    void on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab>);
 
     void attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu);
     void update_tab_context_menu(Ladybird::Tab& tab);

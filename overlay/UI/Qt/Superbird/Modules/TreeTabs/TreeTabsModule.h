@@ -59,6 +59,7 @@ public:
     virtual void on_tab_metadata_changed() override;
     virtual void on_tab_moved_externally() override;
     virtual void on_tabs_restored() override;
+    virtual void on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab> tabs) override;
 
     virtual void attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu) override;
     virtual void update_tab_context_menu(Ladybird::Tab& tab) override;

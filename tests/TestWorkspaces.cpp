@@ -367,6 +367,53 @@ static void test_presets()
     EXPECT(default_tint_for_new_workspace(TINTS.size() + 2) == TINTS[2].rgb);
 }
 
+static void test_adopt_reopened_tabs()
+{
+    // What the store kept for the window that closed: two workspaces, old tabs 10 and 11 in Work, 12 in Default.
+    WorkspaceModel closed;
+    auto work = closed.create_workspace("Work", "w", 0x112233);
+    closed.add_tab(10, work);
+    closed.add_tab(11, work);
+    closed.add_tab(12);
+    auto saved = closed.snapshot();
+    std::pair<TabKey, TabKey> const reopened[] = { { 10, 100 }, { 11, 101 }, { 12, 102 } };
+
+    // A fresh window takes the saved workspaces as they were, and keeps the tab it already had.
+    {
+        WorkspaceModel fresh;
+        fresh.add_tab(-1);
+        EXPECT(fresh.adopt_reopened_tabs(saved, reopened));
+        EXPECT(fresh.workspaces().size() == 2);
+        EXPECT(fresh.workspace_of(100) == work);
+        EXPECT(fresh.workspace_of(101) == work);
+        EXPECT(fresh.workspace_of(102).has_value() && *fresh.workspace_of(102) != work);
+        EXPECT(fresh.workspace_of(-1).has_value());
+        EXPECT(fresh.workspace(work)->tint == 0x112233u);
+    }
+
+    // A window with its own workspaces puts the tabs in its workspace of the same name, and makes the ones it lacks.
+    {
+        WorkspaceModel busy;
+        auto home = busy.create_workspace("Home");
+        busy.add_tab(1, home);
+        EXPECT(busy.adopt_reopened_tabs(saved, reopened));
+        EXPECT(busy.workspaces().size() == 3);
+        auto adopted_work = busy.workspace_of(100);
+        EXPECT(adopted_work.has_value() && busy.workspace(*adopted_work)->name == "Work");
+        EXPECT(busy.workspace_of(101) == adopted_work);
+        EXPECT(busy.workspace(*busy.workspace_of(102))->name == DEFAULT_WORKSPACE_NAME);
+        EXPECT(busy.workspace_of(1) == home);
+    }
+
+    // Rows that know none of the tabs (a long-gone window whose id was reused) change nothing.
+    {
+        WorkspaceModel fresh;
+        std::pair<TabKey, TabKey> const strangers[] = { { 99, 200 } };
+        EXPECT(!fresh.adopt_reopened_tabs(saved, strangers));
+        EXPECT(fresh.workspaces().size() == 1);
+    }
+}
+
 int main()
 {
     test_glyph_icons_round_trip();
@@ -381,6 +428,7 @@ int main()
     test_remove_workspace_moves_tabs_and_active();
     test_snapshot_and_rows_round_trip();
     test_snapshot_validation();
+    test_adopt_reopened_tabs();
     std::printf("All Workspaces unit tests passed!\n");
     return 0;
 }

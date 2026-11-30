@@ -29,6 +29,13 @@ class URL;
 
 namespace Superbird {
 
+// A tab that came back when a closed tab or window was reopened, with the session id it had before it closed. Reopened
+// tabs get fresh session ids, so this is how modules find what they stored about them.
+struct ReopenedTab {
+    Optional<i64> previous_session_tab_id;
+    Ladybird::Tab* tab { nullptr };
+};
+
 struct ModuleChoice {
     StringView value;
     StringView label;
@@ -98,6 +105,9 @@ public:
     virtual void on_tab_metadata_changed() { }
     virtual void on_tab_moved_externally() { }
     virtual void on_tabs_restored() { }
+    // A closed tab or window (or what a crash left open) came back as these new tabs, in their old order. The unit's
+    // id is the window's session id before it closed.
+    virtual void on_tabs_reopened(i64 /* previous_window_id */, ReadonlySpan<ReopenedTab>) { }
 
     virtual void attach_tab_context_menu(Ladybird::Tab&, QMenu&) { }
     virtual void update_tab_context_menu(Ladybird::Tab&) { }

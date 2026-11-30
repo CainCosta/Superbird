@@ -105,6 +105,12 @@ public:
     Snapshot snapshot() const;
     static WorkspaceModel from_snapshot(Snapshot const&);
 
+    // Puts reopened tabs back in the workspaces they had when they closed. `saved` is what the store kept for their
+    // old window, and `reopened` pairs each tab's old key with its new one. A window that has only its first workspace
+    // takes the saved ones as they were; a window with workspaces of its own gets the reopened tabs in its workspace
+    // of the same name, made if it has none. Returns false if `saved` knows none of the reopened tabs.
+    bool adopt_reopened_tabs(Snapshot const& saved, std::span<std::pair<TabKey, TabKey> const> reopened);
+
 private:
     WorkspaceId next_id();
 

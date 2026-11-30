@@ -211,6 +211,69 @@ void TreeTabController::on_tabs_restored()
     refresh_view();
 }
 
+// Reopened tabs come back as roots with new session ids. Their old ids still key the stored tree, so rebuild the branches
+// among them from it: a tab whose parent came back too goes under it, the rest stay roots.
+void TreeTabController::on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> tabs)
+{
+    auto& store = Application::tree_tab_store(m_window.is_private());
+    auto persisted = store.load_all();
+
+    HashMap<SessionTabId, Tab*> tab_by_previous_id;
+    for (auto const& reopened : tabs) {
+        if (reopened.previous_session_tab_id.has_value() && reopened.tab)
+            tab_by_previous_id.set(*reopened.previous_session_tab_id, reopened.tab);
+    }
+
+    bool changed = false;
+    // NB: The tabs come back in their old order, which puts each parent before its children.
+    for (auto const& reopened : tabs) {
+        if (!reopened.previous_session_tab_id.has_value() || !reopened.tab || reopened.tab->is_pinned())
+            continue;
+        auto saved = persisted.get(*reopened.previous_session_tab_id);
+        if (!saved.has_value() || !saved->parent_session_tab_id.has_value())
+            continue;
+        auto parent_tab = tab_by_previous_id.get(*saved->parent_session_tab_id);
+        if (!parent_tab.has_value() || (*parent_tab)->is_pinned())
+            continue;
+        auto node_id = m_model.node_id_for_tab(reopened.tab);
+        auto parent_node_id = m_model.node_id_for_tab(*parent_tab);
+        if (!node_id.has_value() || !parent_node_id.has_value())
+            continue;
+        auto const* parent_entry = m_model.node(*parent_node_id);
+        if (!parent_entry)
+            continue;
+        changed |= m_model.move_node(*node_id, *parent_node_id, parent_entry->children.size());
+    }
+
+    // Collapsing needs the children in place, so it comes after every branch is rebuilt.
+    for (auto const& reopened : tabs) {
+        if (!reopened.previous_session_tab_id.has_value() || !reopened.tab)
+            continue;
+        auto saved = persisted.get(*reopened.previous_session_tab_id);
+        auto node_id = m_model.node_id_for_tab(reopened.tab);
+        if (!saved.has_value() || !node_id.has_value())
+            continue;
+        changed |= m_model.set_branch_color(*node_id, saved->color);
+        if (saved->collapsed)
+            changed |= m_model.set_collapsed(*node_id, true);
+    }
+
+    // The tab that comes back active stays in view even inside a collapsed branch.
+    if (auto* current = m_window.current_tab(); current && !current->is_pinned()) {
+        if (auto node_id = m_model.node_id_for_tab(current); node_id.has_value())
+            changed |= m_model.reveal_node(*node_id);
+    }
+
+    // The old rows now belong to tabs that no longer exist.
+    for (auto const& [previous_id, tab] : tab_by_previous_id)
+        store.remove_tab(previous_id);
+
+    if (changed)
+        sync_flat_tab_order();
+    schedule_persist();
+    refresh_view();
+}
+
 bool TreeTabController::has_children(Tab const& tab) const
 {
     auto node_id = m_model.node_id_for_tab(&tab);

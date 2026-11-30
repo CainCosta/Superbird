@@ -56,6 +56,7 @@ public:
     virtual void on_tab_session_id_assigned(Ladybird::Tab&) override;
     virtual void on_active_tab_changed(Ladybird::Tab*) override;
     virtual void on_tabs_restored() override;
+    virtual void on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab> tabs) override;
     virtual void attach_tab_context_menu(Ladybird::Tab&, QMenu&) override;
     virtual void update_tab_context_menu(Ladybird::Tab&) override;
     virtual void append_tab_context(Ladybird::Tab&, Vector<String>&) override;
