@@ -65,10 +65,10 @@ index 72ef40c26..93fe3e686 100644
                      const unit = unitForDownloadSize(download.totalSize);
                      const parts = [
 diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
-index 2ee64e3a8..2062cf8c0 100644
+index 56474c121..8a88995ed 100644
 --- a/Base/res/ladybird/about-pages/settings.html
 +++ b/Base/res/ladybird/about-pages/settings.html
-@@ -1354,9 +1354,9 @@
+@@ -1324,9 +1324,9 @@
                      <div class="card-body">
                          <div class="card-group inline-container control-row">
                              <label for="passkeys-show">
@@ -80,7 +80,7 @@ index 2ee64e3a8..2062cf8c0 100644
                                      security key are not listed here.
                                  </p>
                              </label>
-@@ -1368,7 +1368,7 @@
+@@ -1338,7 +1338,7 @@
  
                  <h3 class="card-title">Automatic connections</h3>
                  <p class="description">
@@ -89,7 +89,7 @@ index 2ee64e3a8..2062cf8c0 100644
                      controls do not affect normal browsing or actions you explicitly request, such as updating filter
                      lists.
                  </p>
-@@ -1394,7 +1394,7 @@
+@@ -1364,7 +1364,7 @@
                          <label for="update-checks">
                              Update checks
                              <p id="update-checks-description" class="description">
@@ -494,8 +494,27 @@ index e0be1e8c7..b51bcc0f5 100644
      EXPECT(!popover.findChild<QPushButton*>(QStringLiteral("LadybirdPermissionPromptAllowAlways")));
  
      Recorder recorder;
+diff --git a/UI/Info.plist b/UI/Info.plist
+index 4eb26d1fc..b202cf2c3 100644
+--- a/UI/Info.plist
++++ b/UI/Info.plist
+@@ -33,11 +33,11 @@
+         <key>NSHighResolutionCapable</key>
+         <string>True</string>
+         <key>NSLocationUsageDescription</key>
+-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
++        <string>Superbird needs your location to provide it to websites that request geolocation access.</string>
+         <key>NSLocationWhenInUseUsageDescription</key>
+-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
++        <string>Superbird needs your location to provide it to websites that request geolocation access.</string>
+         <key>NSMicrophoneUsageDescription</key>
+-        <string>Ladybird needs access to your microphone to provide audio capture to websites that request it.</string>
++        <string>Superbird needs access to your microphone to provide audio capture to websites that request it.</string>
+         <key>CFBundleDocumentTypes</key>
+         <array>
+             <dict>
 diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
-index e2ff086b7..e3e376096 100644
+index a0f91213b..60451540d 100644
 --- a/UI/Qt/Application.cpp
 +++ b/UI/Qt/Application.cpp
 @@ -859,9 +859,9 @@ Hub::UIInfo Application::current_ui_info() const
@@ -511,7 +530,7 @@ index e2ff086b7..e3e376096 100644
      dialog.setDefaultButton(dialog.addButton(QMessageBox::Cancel));
      // NB: Nothing else of this launch is on the screen yet, so the question has to be where the user sees it.
      dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
-@@ -1879,7 +1879,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+@@ -1893,7 +1893,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
      Vector<PageCard::Button> buttons;
      buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
      buttons.append({ "Restore tabs", PageCard::ButtonRole::Primary, AK::move(restore_tabs) });
@@ -520,7 +539,7 @@ index e2ff086b7..e3e376096 100644
  }
  
  void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> const& urls)
-@@ -2269,7 +2269,7 @@ bool Application::confirm_stop_active_downloads(QWidget* parent)
+@@ -2286,7 +2286,7 @@ bool Application::confirm_stop_active_downloads(QWidget* parent)
  
      if (downloader.has_unresumable_downloads()) {
          QMessageBox dialog(parent ? parent : active_window_if_any());
@@ -529,7 +548,7 @@ index e2ff086b7..e3e376096 100644
          dialog.setIcon(QMessageBox::Warning);
          dialog.setText("Downloads are still in progress.");
          dialog.setInformativeText("Quitting will cancel downloads that cannot be resumed.");
-@@ -2611,7 +2611,7 @@ static QMessageBox* create_message_box(QMessageBox::Icon icon, StringView text,
+@@ -2628,7 +2628,7 @@ static QMessageBox* create_message_box(QMessageBox::Icon icon, StringView text,
  {
      auto* dialog = new QMessageBox(parent);
      dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -538,7 +557,7 @@ index e2ff086b7..e3e376096 100644
      dialog->setIcon(icon);
      dialog->setTextFormat(Qt::PlainText);
      dialog->setText(qstring_from_ak_string(text));
-@@ -2655,9 +2655,9 @@ void Application::show_openssl_mismatch_card(BrowserWindow& window)
+@@ -2672,9 +2672,9 @@ void Application::show_openssl_mismatch_card(BrowserWindow& window)
  
      Vector<PageCard::Button> buttons;
      buttons.append({ "Dismiss", PageCard::ButtonRole::Primary, {} });
@@ -550,7 +569,7 @@ index e2ff086b7..e3e376096 100644
  }
  
  #if defined(LADYBIRD_HAS_UPDATE_CHECK)
-@@ -2667,13 +2667,13 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+@@ -2684,13 +2684,13 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
  
      switch (kind) {
      case WebView::UpdateCheckResult::Kind::UpToDate:
@@ -567,7 +586,7 @@ index e2ff086b7..e3e376096 100644
          return;
      case WebView::UpdateCheckResult::Kind::UpdateAvailable:
          break;
-@@ -2704,9 +2704,9 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+@@ -2721,9 +2721,9 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
                              HubConnection::the().async_skip_update_version(version);
                      } });
  
@@ -579,7 +598,7 @@ index e2ff086b7..e3e376096 100644
          buttons.append({ "Remind me later", PageCard::ButtonRole::Primary, {} });
  #    if defined(LADYBIRD_HAS_SPARKLE)
      } else if (install_method == WebView::InstallMethod::MacOSApp) {
-@@ -2729,7 +2729,7 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+@@ -2746,7 +2746,7 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
                          } });
      }
  
@@ -588,7 +607,7 @@ index e2ff086b7..e3e376096 100644
  }
  #endif
  
-@@ -2782,8 +2782,8 @@ void Application::offer_restart_after_update()
+@@ -2799,8 +2799,8 @@ void Application::offer_restart_after_update()
      // A temporary profile is gone once Ladybird quits, and its windows and tabs with it. A session that could not be
      // saved, as when its database would not open, is gone as well.
      auto reopens = !m_profile_is_temporary && m_session_store && m_session_store->is_persistent();
