@@ -1644,6 +1644,14 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
         return std::nullopt;
     auto& object = *object_of(root);
 
+    // NB: The server's copy carries the whole cipher again as `data`. The server takes a request's `data` over its
+    //     other fields, so sending it back would quietly undo every change below.
+    std::erase_if(object, [](auto const& entry) {
+        auto const& name = entry.first;
+        return name.size() == 4 && std::tolower(static_cast<unsigned char>(name[0])) == 'd' && std::tolower(static_cast<unsigned char>(name[1])) == 'a'
+            && std::tolower(static_cast<unsigned char>(name[2])) == 't' && std::tolower(static_cast<unsigned char>(name[3])) == 'a';
+    });
+
     // Only an object that we can change in place keeps what we do not model.
     auto& login_node = member(object, "login");
     if (!login_node.is_object())
