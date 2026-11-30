@@ -181,7 +181,17 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
     passkey.discoverable = credential["isResidentCredential"].toBool(true);
     if (credential.contains(QLatin1String("creationTime")))
         passkey.creation_date = QDateTime::fromMSecsSinceEpoch(credential["creationTime"].toInteger()).toUTC().toString(Qt::ISODateWithMs).toStdString();
-    m_service.bitwarden().save_passkey(passkey, std::move(finish));
+    m_service.bitwarden().save_passkey(passkey, [finish = std::move(finish)](bool ok, std::string error) {
+        // NB: The passkey still works, from the keychain of this Mac. Say so, since it will not sync like the others.
+        if (!ok) {
+            auto* message = new QMessageBox(QMessageBox::Information, QStringLiteral("Passkey saved on this Mac only"),
+                QStringLiteral("Bitwarden couldn't take the new passkey, so it is saved on this Mac only and won't sync to your other devices."),
+                QMessageBox::Ok, QApplication::activeWindow());
+            message->setAttribute(Qt::WA_DeleteOnClose);
+            message->open();
+        }
+        finish(ok, std::move(error));
+    });
     passkey.cleanse();
 }
 
