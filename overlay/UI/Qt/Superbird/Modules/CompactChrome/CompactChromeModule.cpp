@@ -315,10 +315,7 @@ void CompactChromeModule::focus_changed()
 {
     if (!m_host)
         return;
-    auto& toolbar = m_window.toolbar();
-    auto* focus = QApplication::focusWidget();
-    auto focus_is_within = focus && (focus == &toolbar || toolbar.isAncestorOf(focus));
-    m_model.set_focus_within(focus_is_within, popup_is_open());
+    m_model.set_focus_within(focus_is_in_toolbar(), popup_is_open());
     update();
 }
 
@@ -326,6 +323,22 @@ void CompactChromeModule::conceal_delay_elapsed()
 {
     m_model.conceal_delay_elapsed(popup_is_open());
     update();
+}
+
+// NB: The address field isn't the toolbar's: it floats over its slot there in a panel of its own, a native child of the
+//     window (see WindowToolbar's FieldPanel), so that it can grow over the page with its suggestions.
+static constexpr char FIELD_PANEL_OBJECT_NAME[] = "LadybirdFieldPanel";
+
+bool CompactChromeModule::focus_is_in_toolbar() const
+{
+    auto& toolbar = m_window.toolbar();
+    for (QWidget* widget = QApplication::focusWidget(); widget; widget = widget->parentWidget()) {
+        if (widget == &toolbar)
+            return true;
+        if (widget->window() == &m_window && widget->objectName() == QLatin1StringView(FIELD_PANEL_OBJECT_NAME))
+            return true;
+    }
+    return false;
 }
 
 // A menu or popover of this window's, such as one from a toolbar button, which hangs from the toolbar.
