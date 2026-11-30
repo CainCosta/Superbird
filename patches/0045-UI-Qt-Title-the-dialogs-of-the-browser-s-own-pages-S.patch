@@ -7,17 +7,27 @@ A confirm on about:settings was titled "about:// says" and offered to
 block further dialogs from the page, as if a site had raised it.
 
 diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
-index c4364af8f..e0df8c0c7 100644
+index c4364af8f..5280e4ac4 100644
 --- a/UI/Qt/Tab.cpp
 +++ b/UI/Qt/Tab.cpp
-@@ -414,15 +414,25 @@ void Tab::initialize(Optional<u64> hub_view_id)
+@@ -19,6 +19,8 @@
+ #include <LibWebView/URL.h>
+ #include <LibWebView/Utilities.h>
+ #include <LibWebView/WebContentClient.h>
++#include <LibWebView/WebContentPage.h>
++#include <LibWebView/WebUI.h>
+ #include <UI/Qt/Application.h>
+ #include <UI/Qt/ApplicationActions.h>
+ #include <UI/Qt/BookmarkPopover.h>
+@@ -414,15 +416,26 @@ void Tab::initialize(Optional<u64> hub_view_id)
          update_tab_icon();
      };
  
 +    // NB: The browser's own pages (about:settings and the like) are part of the browser, so their dialogs are the
-+    //     browser's and do not offer to block further dialogs from the page.
++    //     browser's and do not offer to block further dialogs from the page. Only a page that the browser gave its
++    //     WebUI channel counts: an about:blank popup that a site scripts is the site's.
 +    auto is_browser_page = [this] {
-+        return view().url().scheme() == "about"sv;
++        return view().url().scheme() == "about"sv && view().page().web_ui();
 +    };
 +
      // A dialog from a page says which site it comes from.
