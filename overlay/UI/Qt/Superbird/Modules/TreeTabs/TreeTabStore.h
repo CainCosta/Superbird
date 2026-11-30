@@ -13,6 +13,7 @@
 #include <AK/Optional.h>
 #include <AK/RefPtr.h>
 #include <AK/Span.h>
+#include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <LibDatabase/Database.h>
 #include <UI/Qt/SessionStore.h>
@@ -40,6 +41,11 @@ public:
     void remove_tab(SessionTabId session_tab_id);
     void remove_window(SessionWindowId window_id);
 
+    // A closed tab's row goes as it closes, but the tab can be reopened. Its last state is kept here, in memory only and
+    // for the most recently closed tabs, so that a reopened tab finds its parent and colour again.
+    void remember_closed_tab(PersistedTreeNodeState const&);
+    Optional<PersistedTreeNodeState> take_closed_tab(SessionTabId);
+
 private:
     struct Statements {
         Database::StatementID select_all { 0 };
@@ -53,6 +59,7 @@ private:
 
     RefPtr<Database::Database> m_database;
     Statements m_statements;
+    Vector<PersistedTreeNodeState> m_closed_tabs;
 };
 
 }

@@ -405,6 +405,22 @@ static void test_adopt_reopened_tabs()
         EXPECT(busy.workspace_of(1) == home);
     }
 
+    // A window whose only workspace was customised keeps it and its tabs, and merges the reopened ones in.
+    {
+        WorkspaceModel customised;
+        auto only = customised.workspaces().front().id;
+        EXPECT(customised.rename_workspace(only, "Personal"));
+        EXPECT(customised.set_icon(only, "p"));
+        customised.add_tab(1);
+        EXPECT(customised.adopt_reopened_tabs(saved, reopened));
+        EXPECT(customised.workspace(only) && customised.workspace(only)->name == "Personal");
+        EXPECT(customised.workspace(only)->icon == "p");
+        EXPECT(customised.workspace_of(1) == only);
+        auto adopted_work = customised.workspace_of(100);
+        EXPECT(adopted_work.has_value() && customised.workspace(*adopted_work)->name == "Work");
+        EXPECT(customised.workspace(*customised.workspace_of(102))->name == DEFAULT_WORKSPACE_NAME);
+    }
+
     // Rows that know none of the tabs (a long-gone window whose id was reused) change nothing.
     {
         WorkspaceModel fresh;

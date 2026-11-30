@@ -326,7 +326,13 @@ bool WorkspaceModel::adopt_reopened_tabs(Snapshot const& saved, std::span<std::p
     if (moves.empty())
         return false;
 
-    if (m_workspaces.size() == 1) {
+    // Only a window that never touched its workspaces (just the untouched Default) is fresh. A window whose only
+    // workspace was renamed or styled keeps it, and gets the reopened tabs merged in like any other.
+    auto is_fresh = m_workspaces.size() == 1
+        && m_workspaces.front().name == DEFAULT_WORKSPACE_NAME
+        && m_workspaces.front().icon.empty()
+        && !m_workspaces.front().tint.has_value();
+    if (is_fresh) {
         // The window came back whole (or into a window that never made workspaces): its workspaces return as they were.
         Snapshot restored_snapshot = saved;
         restored_snapshot.assignments = moves;

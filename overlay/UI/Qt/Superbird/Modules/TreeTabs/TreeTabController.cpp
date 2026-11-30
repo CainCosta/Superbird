@@ -103,6 +103,20 @@ void TreeTabController::on_tab_removed(Tab& tab)
 {
     auto node_id = m_model.node_id_for_tab(&tab);
     if (node_id.has_value()) {
+        // The tab can be reopened, so its place in the tree is kept for a while (see on_tabs_reopened()).
+        if (auto const* entry = m_model.node(*node_id); entry && entry->session_tab_id.has_value()) {
+            Optional<SessionTabId> parent_session_tab_id;
+            if (entry->parent_id.has_value()) {
+                if (auto const* parent = m_model.node(*entry->parent_id))
+                    parent_session_tab_id = parent->session_tab_id;
+            }
+            Application::tree_tab_store(m_window.is_private()).remember_closed_tab({
+                .session_tab_id = *entry->session_tab_id,
+                .parent_session_tab_id = parent_session_tab_id,
+                .collapsed = false,
+                .color = entry->color,
+            });
+        }
         auto close_behavior = m_closing_multiple
             ? WebView::TreeTabCloseBehavior::AttachToGrandparent
             : Application::settings().tab_settings().tree_tabs_close_behavior;
@@ -226,9 +240,27 @@ void TreeTabController::on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> ta
 
     HashMap<SessionTabId, Tab*> tab_by_previous_id;
     for (auto const& reopened : tabs) {
-        if (reopened.previous_session_tab_id.has_value() && reopened.tab)
-            tab_by_previous_id.set(*reopened.previous_session_tab_id, reopened.tab);
+        if (!reopened.previous_session_tab_id.has_value() || !reopened.tab)
+            continue;
+        tab_by_previous_id.set(*reopened.previous_session_tab_id, reopened.tab);
+        // A tab closed on its own lost its row as it closed; the store remembers its last state instead.
+        if (!persisted.contains(*reopened.previous_session_tab_id)) {
+            if (auto closed = store.take_closed_tab(*reopened.previous_session_tab_id); closed.has_value())
+                persisted.set(*reopened.previous_session_tab_id, *closed);
+        }
     }
+
+    // A parent either came back too, or (for a tab closed on its own) may still be open in this window.
+    auto parent_tab_for = [&](SessionTabId parent_session_tab_id) -> Tab* {
+        if (auto parent = tab_by_previous_id.get(parent_session_tab_id); parent.has_value())
+            return *parent;
+        for (int i = m_window.pinned_tab_count(); i < m_window.tab_count(); ++i) {
+            auto* tab = m_window.tab_at(i);
+            if (tab && tab->session_tab_id() == parent_session_tab_id)
+                return tab;
+        }
+        return nullptr;
+    };
 
     bool changed = false;
     // NB: The tabs come back in their old order, which puts each parent before its children.
@@ -238,11 +270,11 @@ void TreeTabController::on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> ta
         auto saved = persisted.get(*reopened.previous_session_tab_id);
         if (!saved.has_value() || !saved->parent_session_tab_id.has_value())
             continue;
-        auto parent_tab = tab_by_previous_id.get(*saved->parent_session_tab_id);
-        if (!parent_tab.has_value() || (*parent_tab)->is_pinned())
+        auto* parent_tab = parent_tab_for(*saved->parent_session_tab_id);
+        if (!parent_tab || parent_tab == reopened.tab || parent_tab->is_pinned())
             continue;
         auto node_id = m_model.node_id_for_tab(reopened.tab);
-        auto parent_node_id = m_model.node_id_for_tab(*parent_tab);
+        auto parent_node_id = m_model.node_id_for_tab(parent_tab);
         if (!node_id.has_value() || !parent_node_id.has_value())
             continue;
         auto const* parent_entry = m_model.node(*parent_node_id);
