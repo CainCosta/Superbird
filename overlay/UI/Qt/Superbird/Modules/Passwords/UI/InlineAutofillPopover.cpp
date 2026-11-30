@@ -9,8 +9,10 @@
 #include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
 #include <UI/Qt/Theme.h>
 
+#include <QApplication>
 #include <QKeyEvent>
 #include <QScreen>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace Superbird::Passwords {
@@ -58,8 +60,10 @@ void InlineAutofillPopover::show_credentials(
         QString text = QString::fromStdString(c.username.empty() ? c.name : c.username);
         if (!c.name.empty() && c.name != c.username)
             text += " — " + QString::fromStdString(c.name);
-        text += " [" + QString::fromUtf8(provider_kind_name(c.provider).data()) + "]";
+        auto provider = QString::fromUtf8(provider_kind_name(c.provider).data());
+        text += QStringLiteral(" · ") + provider;
         auto* item = new QListWidgetItem(text, m_list);
+        item->setToolTip(QStringLiteral("From %1").arg(provider));
         item->setSizeHint({ 0, 32 });
         m_entries.push_back({ RowAction::Credential, c });
     }
@@ -103,25 +107,102 @@ void InlineAutofillPopover::show_credentials(
 
 void InlineAutofillPopover::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Escape) {
-        hide();
+    if (handle_navigation_key(event->key()))
         return;
-    }
-    if (event->key() == Qt::Key_Down) {
-        int next = (m_list->currentRow() + 1) % std::max(1, m_list->count());
-        m_list->setCurrentRow(next);
-        return;
-    }
-    if (event->key() == Qt::Key_Up) {
-        int prev = (m_list->currentRow() - 1 + m_list->count()) % std::max(1, m_list->count());
-        m_list->setCurrentRow(prev);
-        return;
-    }
-    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-        activate_current_row();
-        return;
-    }
     QWidget::keyPressEvent(event);
+}
+
+bool InlineAutofillPopover::handle_navigation_key(int key)
+{
+    switch (key) {
+    case Qt::Key_Escape:
+        hide();
+        return true;
+    case Qt::Key_Down:
+        m_list->setCurrentRow((m_list->currentRow() + 1) % std::max(1, m_list->count()));
+        return true;
+    case Qt::Key_Up:
+        m_list->setCurrentRow((m_list->currentRow() - 1 + m_list->count()) % std::max(1, m_list->count()));
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        activate_current_row();
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The dropdown is shown without taking focus, so the keys go to the page's field. While it is up, the keys that act on
+// it are taken before the page sees them, or Return would submit the form instead of filling it.
+void InlineAutofillPopover::showEvent(QShowEvent* event)
+{
+    qApp->installEventFilter(this);
+    QWidget::showEvent(event);
+}
+
+void InlineAutofillPopover::hideEvent(QHideEvent* event)
+{
+    qApp->removeEventFilter(this);
+    QWidget::hideEvent(event);
+}
+
+bool InlineAutofillPopover::eventFilter(QObject* watched, QEvent* event)
+{
+    auto* owner_window = parentWidget() ? parentWidget()->window() : nullptr;
+
+    switch (event->type()) {
+    case QEvent::ShortcutOverride:
+    case QEvent::KeyPress: {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget || !owner_window || widget->window() != owner_window || !isVisible())
+            break;
+        auto* key_event = static_cast<QKeyEvent*>(event);
+        if (key_event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+            break;
+        if (event->type() == QEvent::ShortcutOverride) {
+            // Claim the key, so a shortcut such as Escape's doesn't take it before the key press reaches us.
+            switch (key_event->key()) {
+            case Qt::Key_Escape:
+            case Qt::Key_Down:
+            case Qt::Key_Up:
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+                event->accept();
+                return true;
+            default:
+                break;
+            }
+            break;
+        }
+        if (handle_navigation_key(key_event->key()))
+            return true;
+        break;
+    }
+    case QEvent::WindowDeactivate:
+        // Another window came to the front, such as a private window. The dropdown floats over every window of the
+        // application, so it goes away with its own window. The check waits for the activation to settle, as clicking
+        // the dropdown can briefly deactivate the browser window.
+        if (watched == owner_window)
+            QTimer::singleShot(0, this, [this] { hide_unless_window_is_active(); });
+        break;
+    case QEvent::ApplicationStateChange:
+        if (QGuiApplication::applicationState() != Qt::ApplicationActive)
+            hide();
+        break;
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void InlineAutofillPopover::hide_unless_window_is_active()
+{
+    auto* owner_window = parentWidget() ? parentWidget()->window() : nullptr;
+    auto* active = QApplication::activeWindow();
+    if (active == owner_window || active == this)
+        return;
+    hide();
 }
 
 void InlineAutofillPopover::activate_current_row()
@@ -149,11 +230,11 @@ void InlineAutofillPopover::activate_current_row()
 
 void InlineAutofillPopover::update_chrome_style()
 {
-    auto const& panel = Ladybird::Theme::panel();
+    auto const& panel = panel_colors(*this);
     auto css = [](QColor const& color) { return Ladybird::ChromeStyle::style_sheet_color(color); };
     auto edge = Ladybird::ChromeStyle::mix(panel.surface, panel.edge, panel.edge.alphaF());
 
-    auto style_sheet = panel_controls_style_sheet()
+    auto style_sheet = panel_controls_style_sheet(panel)
         + QString(
             "QWidget#SuperbirdInlineAutofill { background: %1; border: 1px solid %2; border-radius: 8px; }"
             "QListWidget { background: transparent; color: %3; outline: 0; border: 0; }"

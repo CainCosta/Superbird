@@ -38,6 +38,9 @@ public:
 
 protected:
     virtual void keyPressEvent(QKeyEvent*) override;
+    virtual void showEvent(QShowEvent*) override;
+    virtual void hideEvent(QHideEvent*) override;
+    virtual bool eventFilter(QObject*, QEvent*) override;
 
 private:
     enum class RowAction : uint8_t {
@@ -51,6 +54,9 @@ private:
     };
 
     void activate_current_row();
+    // Up, Down, Return, Enter and Escape act on the dropdown. Returns whether the key was handled.
+    bool handle_navigation_key(int key);
+    void hide_unless_window_is_active();
 
     QListWidget* m_list { nullptr };
     std::vector<RowEntry> m_entries;

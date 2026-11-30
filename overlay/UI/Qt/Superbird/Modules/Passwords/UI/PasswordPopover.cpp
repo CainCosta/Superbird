@@ -12,6 +12,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/UI/PasswordsStyle.h>
 #include <UI/Qt/Theme.h>
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -30,7 +31,8 @@ namespace Superbird::Passwords {
 namespace {
 
 constexpr int POPOVER_WIDTH = 368;
-constexpr int MAX_LIST_HEIGHT = 320;
+constexpr int CARD_MARGIN = 14;
+constexpr int MAX_LIST_HEIGHT = 360;
 
 QString provider_badge_text(ProviderKind kind)
 {
@@ -63,7 +65,7 @@ PasswordPopover::PasswordPopover(QWidget* parent)
     card().setFixedWidth(POPOVER_WIDTH);
 
     auto* root = new QVBoxLayout(&card());
-    root->setContentsMargins(14, 14, 14, 14);
+    root->setContentsMargins(CARD_MARGIN, CARD_MARGIN, CARD_MARGIN, CARD_MARGIN);
     root->setSpacing(10);
 
     // Header row
@@ -122,13 +124,19 @@ PasswordPopover::PasswordPopover(QWidget* parent)
     m_tab_gen_btn->setObjectName("SuperbirdPwTabBtn");
     m_tab_gen_btn->setCursor(Qt::PointingHandCursor);
 
-    connect(m_tab_logins_btn, &QPushButton::clicked, this, [this] {
-        m_tab_logins_btn->setChecked(true);
-        m_tab_gen_btn->setChecked(false);
-        m_stack->setCurrentIndex(0);
-    });
-    connect(m_tab_gen_btn, &QPushButton::clicked, this, [this] {
-        show_generator_tab();
+    // The two buttons act as tabs: one is always checked, and the page follows whichever is, however it was checked
+    // (a click, the keyboard or an accessibility action).
+    auto* mode_group = new QButtonGroup(this);
+    mode_group->setExclusive(true);
+    mode_group->addButton(m_tab_logins_btn, 0);
+    mode_group->addButton(m_tab_gen_btn, 1);
+    connect(mode_group, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked)
+            return;
+        m_stack->setCurrentIndex(id);
+        if (id == 1)
+            regenerate_password();
+        fit_to_contents();
     });
 
     mode_row->addWidget(m_tab_logins_btn, 1);
@@ -284,18 +292,16 @@ void PasswordPopover::set_page_url(std::string url)
 void PasswordPopover::focus_search()
 {
     m_tab_logins_btn->setChecked(true);
-    m_tab_gen_btn->setChecked(false);
-    m_stack->setCurrentIndex(0);
     m_search_edit->setFocus();
     m_search_edit->selectAll();
 }
 
 void PasswordPopover::show_generator_tab()
 {
-    m_tab_logins_btn->setChecked(false);
-    m_tab_gen_btn->setChecked(true);
-    m_stack->setCurrentIndex(1);
-    regenerate_password();
+    if (m_tab_gen_btn->isChecked())
+        regenerate_password();
+    else
+        m_tab_gen_btn->setChecked(true);
 }
 
 void PasswordPopover::showEvent(QShowEvent* event)
@@ -319,6 +325,29 @@ void PasswordPopover::refresh()
     m_sync_btn->setVisible(any_unlocked);
     m_search_edit->setVisible(any_unlocked);
     rebuild_logins_content();
+}
+
+void PasswordPopover::fit_to_contents()
+{
+    // A scroll area asks for little room whatever it holds, so the list was squeezed into a short box that had to be
+    // scrolled. It is given the height of its rows instead, up to a limit, with wrapped text measured at the width it
+    // actually gets.
+    if (m_list_layout) {
+        m_list_layout->activate();
+        auto list_width = POPOVER_WIDTH - 2 * CARD_MARGIN;
+        auto list_height = m_list_layout->hasHeightForWidth()
+            ? m_list_layout->totalHeightForWidth(list_width)
+            : m_list_layout->totalSizeHint().height();
+        m_scroll_area->setFixedHeight(std::clamp(list_height, 0, MAX_LIST_HEIGHT));
+    }
+
+    // Only the page in view decides the height, so the Vault page doesn't keep the Generator page's height.
+    for (int i = 0; i < m_stack->count(); ++i) {
+        auto* page = m_stack->widget(i);
+        page->setSizePolicy(QSizePolicy::Preferred, i == m_stack->currentIndex() ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
+    m_stack->adjustSize();
+    card().adjustSize();
     adjustSize();
 }
 
@@ -326,8 +355,11 @@ void PasswordPopover::rebuild_logins_content()
 {
     m_totp_buttons.clear();
     while (QLayoutItem* item = m_list_layout->takeAt(0)) {
-        if (auto* w = item->widget())
+        if (auto* w = item->widget()) {
+            // Hidden now, as it is only deleted later and would otherwise still be drawn under the new rows.
+            w->hide();
             w->deleteLater();
+        }
         delete item;
     }
 
@@ -494,7 +526,7 @@ void PasswordPopover::rebuild_logins_content()
                 top->addWidget(setup_btn);
                 bl->addLayout(top);
                 if (kind == ProviderKind::OnePassword) {
-                    auto* hint = new QLabel("Install `op` CLI & enable Developer integration in 1Password Desktop.", box);
+                    auto* hint = new QLabel("Needs the 1Password command-line tool (op), and Integrate with 1Password CLI turned on in the 1Password app's Developer settings.", box);
                     hint->setObjectName("SuperbirdPwSub");
                     hint->setWordWrap(true);
                     bl->addWidget(hint);
@@ -571,6 +603,7 @@ void PasswordPopover::rebuild_logins_content()
 
     m_list_layout->addStretch(1);
     update_totp_countdowns();
+    fit_to_contents();
 }
 
 void PasswordPopover::update_totp_countdowns()
@@ -608,7 +641,7 @@ void PasswordPopover::regenerate_password()
 
 void PasswordPopover::update_chrome_style()
 {
-    auto const& panel = Ladybird::Theme::panel();
+    auto const& panel = panel_colors(*this);
     auto css = [](QColor const& color) { return Ladybird::ChromeStyle::style_sheet_color(color); };
     auto over_surface = [&](QColor const& color) { return Ladybird::ChromeStyle::mix(panel.surface, color, color.alphaF()); };
 
@@ -620,8 +653,8 @@ void PasswordPopover::update_chrome_style()
     auto primary = css(Ladybird::Theme::primary());
 
     // The plain controls come first, so the rules naming the popover's own widgets below win over them.
-    auto style_sheet = panel_controls_style_sheet()
-        + Ladybird::ChromeStyle::message_popover_style_sheet(palette())
+    auto style_sheet = panel_controls_style_sheet(panel)
+        + Ladybird::ChromeStyle::message_popover_style_sheet(chrome_palette_under(*this))
         + QString(
             "QFrame#SuperbirdPwRow { background: %1; border: 1px solid %3; border-radius: 8px; }"
             "QPushButton#SuperbirdPwFillRow { text-align: left; border: none; background: transparent; color: %2; padding: 2px 4px; }"
