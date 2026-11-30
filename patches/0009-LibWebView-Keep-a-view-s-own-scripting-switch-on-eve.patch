@@ -6,10 +6,10 @@ Subject: [PATCH] LibWebView: Keep a view's own scripting switch on every page
 
 
 diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
-index de838851a..5063f16ed 100644
+index 9a0dbb7ee..897537155 100644
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -3316,6 +3316,8 @@ void ViewImplementation::debug_request(ByteString const& request, ByteString con
+@@ -3317,6 +3317,8 @@ void ViewImplementation::debug_request(ByteString const& request, ByteString con
          dbgln("{}", page().dump_process_tree());
          return;
      }
@@ -18,7 +18,7 @@ index de838851a..5063f16ed 100644
  
      page().async_debug_request(request, argument);
  }
-@@ -4283,6 +4285,8 @@ void ViewImplementation::prepare_page_for_navigable(WebContentPage& page)
+@@ -4284,6 +4286,8 @@ void ViewImplementation::prepare_page_for_navigable(WebContentPage& page)
      if (Application::browser_options().webdriver_browser_endpoint.has_value())
          Application::the().push_webdriver_session_config(page);
      Application::the().apply_view_options({}, *this, page);
@@ -28,10 +28,10 @@ index de838851a..5063f16ed 100644
      send_preferences_to_page(page);
      if (auto screens = screen_rects(); screens.has_value())
 diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
-index f16f257e7..66d4562ed 100644
+index f1cbf4edb..62b39240e 100644
 --- a/Libraries/LibWebView/ViewImplementation.h
 +++ b/Libraries/LibWebView/ViewImplementation.h
-@@ -1134,6 +1134,9 @@ protected:
+@@ -1138,6 +1138,9 @@ protected:
      };
      Vector<InputToOpenLinkInNewTab> m_inputs_to_open_links_in_new_tabs;
      u64 m_next_input_event_id { 1 };

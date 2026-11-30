@@ -322,10 +322,10 @@ index c266fb560..988f12502 100644
      Optional<PendingContentBlockerListUpdate> m_active_content_blocker_list_update;
      ByteBuffer m_content_blocker_list_update_payload;
 diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
-index 5218c38c7..99b68b191 100644
+index 0e5912de7..da57d56eb 100644
 --- a/Libraries/LibWebView/CMakeLists.txt
 +++ b/Libraries/LibWebView/CMakeLists.txt
-@@ -83,6 +83,7 @@ set(SOURCES
+@@ -86,6 +86,7 @@ set(SOURCES
      SiteCompatibility.cpp
      StorageAreaRegistry.cpp
      StorageJar.cpp

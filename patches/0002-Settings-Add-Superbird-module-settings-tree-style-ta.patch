@@ -358,7 +358,7 @@ index b0d4acfa8..1e1567883 100644
      BrowsingBehavior browsing_behavior() const;
      void set_browsing_behavior(BrowsingBehavior);
 diff --git a/Libraries/LibWebView/WebUI/SettingsUI.cpp b/Libraries/LibWebView/WebUI/SettingsUI.cpp
-index 86e123cf4..4eaff1b20 100644
+index 6dd502ddc..eee33217c 100644
 --- a/Libraries/LibWebView/WebUI/SettingsUI.cpp
 +++ b/Libraries/LibWebView/WebUI/SettingsUI.cpp
 @@ -99,6 +99,9 @@ void SettingsUI::register_interfaces()
@@ -410,10 +410,10 @@ index 86e123cf4..4eaff1b20 100644
  {
      auto parsed_browsing_behavior = Settings::parse_browsing_behavior(browsing_behavior);
 diff --git a/Libraries/LibWebView/WebUI/SettingsUI.h b/Libraries/LibWebView/WebUI/SettingsUI.h
-index f7f164562..32320cffb 100644
+index 9e97548cf..9ac7b2fa5 100644
 --- a/Libraries/LibWebView/WebUI/SettingsUI.h
 +++ b/Libraries/LibWebView/WebUI/SettingsUI.h
-@@ -51,6 +51,7 @@ private:
+@@ -52,6 +52,7 @@ private:
      virtual void appearance_changed() override { broadcast_settings_change(); }
      virtual void content_settings_changed() override { broadcast_settings_change(); }
      virtual void tab_settings_changed() override { broadcast_settings_change(); }
@@ -421,7 +421,7 @@ index f7f164562..32320cffb 100644
      virtual void browsing_behavior_changed() override { broadcast_settings_change(); }
      virtual void search_engine_settings_changed() override { broadcast_settings_change(); }
      virtual void autoplay_settings_changed() override { broadcast_settings_change(); }
-@@ -79,6 +80,7 @@ private:
+@@ -80,6 +81,7 @@ private:
      void set_content_settings(JsonValue const&);
      void reset_host_setting(JsonValue const&);
      void set_tab_settings(JsonValue const&);
