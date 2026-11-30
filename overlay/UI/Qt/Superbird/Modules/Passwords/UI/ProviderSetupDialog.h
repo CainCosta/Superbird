@@ -6,12 +6,18 @@
 
 #pragma once
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenProtocol.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordProvider.h>
 
 #include <QDialog>
 
+#include <functional>
+#include <optional>
+#include <string>
+
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -26,7 +32,12 @@ class ProviderSetupDialog final : public QDialog {
 public:
     explicit ProviderSetupDialog(QWidget* parent = nullptr, ProviderKind initial_tab = ProviderKind::Bitwarden);
 
+    virtual ~ProviderSetupDialog() override;
+
     void update_chrome_style();
+
+    // Opens a page for the user (Duo's prompt) somewhere they can reach while this dialog is up.
+    std::function<void(QString const&)> on_open_url;
 
 protected:
     virtual bool event(QEvent*) override;
@@ -36,6 +47,11 @@ private:
     QWidget* build_local_vault_tab();
     QWidget* build_onepassword_tab();
     void refresh_status_labels();
+    void submit_bitwarden(std::optional<int> two_factor_provider, std::optional<std::string> two_factor_token);
+    void show_bitwarden_challenge(BitwardenTwoFactorChallenge const&, std::string const& error);
+    void update_bitwarden_2fa_method(bool send_email_now);
+    void send_bitwarden_email_code();
+    void open_bitwarden_duo();
 
     QTabWidget* m_tabs { nullptr };
     bool m_is_updating_chrome_style { false };
@@ -52,6 +68,13 @@ private:
     QWidget* m_bw_2fa_row { nullptr };
     QComboBox* m_bw_2fa_provider { nullptr };
     QLineEdit* m_bw_2fa_code { nullptr };
+    QFormLayout* m_bw_2fa_form { nullptr };
+    QLabel* m_bw_2fa_hint { nullptr };
+    QPushButton* m_bw_2fa_send_btn { nullptr };
+    QPushButton* m_bw_duo_btn { nullptr };
+    QCheckBox* m_bw_remember { nullptr };
+    QPushButton* m_bw_nd_resend_btn { nullptr };
+    QString m_bw_duo_auth_url;
     QWidget* m_bw_new_device_row { nullptr };
     QLineEdit* m_bw_new_device_otp { nullptr };
     QCheckBox* m_bw_biometric { nullptr };
