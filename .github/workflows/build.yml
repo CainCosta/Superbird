@@ -572,3 +572,17 @@ jobs:
               --title "Superbird $RELEASE_TAG" \
               --generate-notes
           fi
+
+      - name: Tell the Homebrew tap about the release
+        env:
+          # Fine-grained token with Contents read/write on CainCosta/homebrew-superbird. Optional: without it
+          # the tap's hourly check picks the release up instead.
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "HOMEBREW_TAP_TOKEN isn't set; the tap's hourly check will bump the cask."
+            exit 0
+          fi
+          GH_TOKEN="$TAP_TOKEN" gh api repos/CainCosta/homebrew-superbird/dispatches \
+            -f event_type=superbird-release -F "client_payload[tag]=$GITHUB_REF_NAME" \
+            || echo "::warning::Couldn't notify the Homebrew tap; its hourly check will bump the cask."
