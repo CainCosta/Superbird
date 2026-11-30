@@ -150,19 +150,20 @@ bool InlineAutofillPopover::is_in_key_target(QWidget const* widget) const
 void InlineAutofillPopover::showEvent(QShowEvent* event)
 {
     qApp->installEventFilter(this);
-    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+    disconnect(m_focus_changed_connection);
+    m_focus_changed_connection = connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
         // Focus moved out of the page, such as to the address field. A focus change into the dropdown itself, or to
         // no widget while the window deactivates, is left to the deactivation check.
         if (now && now != this && !isAncestorOf(now) && !is_in_key_target(now))
             hide();
-    }, Qt::UniqueConnection);
+    });
     QWidget::showEvent(event);
 }
 
 void InlineAutofillPopover::hideEvent(QHideEvent* event)
 {
     qApp->removeEventFilter(this);
-    disconnect(qApp, &QApplication::focusChanged, this, nullptr);
+    disconnect(m_focus_changed_connection);
     QWidget::hideEvent(event);
 }
 

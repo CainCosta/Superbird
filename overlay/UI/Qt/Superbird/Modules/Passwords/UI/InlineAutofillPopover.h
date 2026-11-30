@@ -69,6 +69,7 @@ private:
 
     QListWidget* m_list { nullptr };
     QPointer<QWidget> m_key_target;
+    QMetaObject::Connection m_focus_changed_connection;
     std::vector<RowEntry> m_entries;
 };
 
