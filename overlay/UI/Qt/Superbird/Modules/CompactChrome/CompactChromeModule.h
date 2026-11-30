@@ -68,6 +68,7 @@ private:
     void update();
     void animate_to(bool shown);
     void place();
+    bool focus_is_in_toolbar() const;
     bool popup_is_open() const;
     void set_page_overlay_height(int);
 
