@@ -1377,13 +1377,14 @@ void BitwardenProvider::save_passkey(BitwardenPasskey const& passkey, PasskeyWri
         }
         if (!req)
             req = BitwardenProtocol::build_create_passkey_cipher_request(endpoints, m_access_token, copy, m_user_key);
+        auto credential_id = copy.credential_id;
         copy.cleanse();
         if (!req) {
             if (callback)
                 callback(false, "Failed to encrypt the passkey for Bitwarden.");
             return;
         }
-        send_cipher_write(*req, std::move(callback));
+        send_cipher_write(*req, std::move(callback), std::move(credential_id), true);
     });
 }
 
@@ -1422,13 +1423,13 @@ void BitwardenProvider::remove_passkey(std::vector<uint8_t> const& credential_id
                 callback(false, "Failed to encrypt the Bitwarden login.");
             return;
         }
-        send_cipher_write(*req, std::move(callback));
+        send_cipher_write(*req, std::move(callback), credential_id, false);
     });
 }
 
-void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback)
+void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback, std::vector<uint8_t> credential_id, bool expect_passkey)
 {
-    send_http(req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+    send_http(req, [this, callback = std::move(callback), credential_id = std::move(credential_id), expect_passkey](int status, std::string body, std::string net_err) {
         if (!net_err.empty()) {
             if (callback)
                 callback(false, net_err);
@@ -1445,6 +1446,13 @@ void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, Passk
             m_logins[dec->summary.id] = std::move(*dec);
         if (on_changed)
             on_changed();
+        // NB: The server answers with what it kept. A write it ignored is a failed write.
+        bool has_passkey = std::any_of(m_passkeys.begin(), m_passkeys.end(), [&](auto const& passkey) { return passkey.credential_id == credential_id; });
+        if (has_passkey != expect_passkey) {
+            if (callback)
+                callback(false, expect_passkey ? "Bitwarden did not keep the passkey." : "Bitwarden kept the passkey.");
+            return;
+        }
         if (callback)
             callback(true, {});
     });
