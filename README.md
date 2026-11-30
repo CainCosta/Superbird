@@ -54,7 +54,7 @@ On an Apple Silicon Mac, install the latest build with [Homebrew](https://brew.s
 brew install --cask caincosta/superbird/superbird
 ```
 
-Superbird isn't signed with an Apple Developer ID or notarized yet, so the cask clears the quarantine flag on `Superbird.app` after installing it. Without that, macOS refuses to open the app. See the [tap's README](https://github.com/CainCosta/homebrew-superbird) for details. You can also download a zip for macOS or Linux from the [releases page](https://github.com/CainCosta/Superbird/releases).
+Superbird isn't signed with an Apple Developer ID or notarized yet, so the cask clears the quarantine flag on `Superbird.app` after installing it. Without that, macOS refuses to open the app. See the [tap's README](https://github.com/CainCosta/homebrew-superbird) for details. You can also download an archive for macOS or Linux from the [releases page](https://github.com/CainCosta/Superbird/releases).
 
 ## Building from Source
 
