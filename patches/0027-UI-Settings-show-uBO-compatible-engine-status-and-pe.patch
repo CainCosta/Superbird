@@ -6,10 +6,10 @@ Subject: [PATCH] UI+Settings: show uBO-compatible engine status and per-site
 
 
 diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
-index 2709547a5..2ee64e3a8 100644
+index e81801e9f..56474c121 100644
 --- a/Base/res/ladybird/about-pages/settings.html
 +++ b/Base/res/ladybird/about-pages/settings.html
-@@ -1481,6 +1481,12 @@
+@@ -1451,6 +1451,12 @@
                          <label for="enable-content-blocking">Block ads, trackers and more</label>
                          <input id="enable-content-blocking" type="checkbox" switch />
                      </div>

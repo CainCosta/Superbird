@@ -6,7 +6,7 @@ Subject: [PATCH] Settings: Add Superbird module settings, tree-style tab
 
 
 diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
-index 9ac5651c2..2709547a5 100644
+index 9ac5651c2..e81801e9f 100644
 --- a/Base/res/ladybird/about-pages/settings.html
 +++ b/Base/res/ladybird/about-pages/settings.html
 @@ -973,6 +973,7 @@
@@ -17,44 +17,7 @@ index 9ac5651c2..2709547a5 100644
              </div>
          </nav>
  
-@@ -1096,6 +1097,36 @@
-                                 </label>
-                             </div>
-                         </div>
-+                        <div class="card-group inline-container control-row hidden">
-+                            <label for="tree-tabs-enabled">
-+                                Organize tabs as a tree
-+                                <p class="description">
-+                                    Nest tabs opened from links underneath their parent tab in the sidebar.
-+                                </p>
-+                            </label>
-+                            <input id="tree-tabs-enabled" type="checkbox" switch />
-+                        </div>
-+                        <div class="card-group inline-container control-row hidden">
-+                            <label for="tree-tabs-close-behavior">When closing a parent tab</label>
-+                            <select id="tree-tabs-close-behavior">
-+                                <option value="promoteFirstChild">Promote first child</option>
-+                                <option value="attachToGrandparent">Attach children to grandparent</option>
-+                                <option value="closeBranch">Close whole branch</option>
-+                            </select>
-+                        </div>
-+                        <div class="card-group inline-container control-row hidden">
-+                            <label for="tree-tabs-child-position">New child tabs open</label>
-+                            <select id="tree-tabs-child-position">
-+                                <option value="bottom">At the bottom of the branch</option>
-+                                <option value="top">At the top of the branch</option>
-+                            </select>
-+                        </div>
-+                        <div class="card-group inline-container control-row hidden">
-+                            <label for="tree-tabs-auto-collapse-siblings">
-+                                Collapse other branches when expanding one
-+                            </label>
-+                            <input id="tree-tabs-auto-collapse-siblings" type="checkbox" switch />
-+                        </div>
-                         <div class="card-group inline-container control-row hidden">
-                             <label for="vertical-tabs-expand-on-hover">
-                                 Expand vertical tabs on hover when collapsed
-@@ -1644,6 +1675,54 @@
+@@ -1644,6 +1645,54 @@
                      </div>
                  </div>
              </div>
@@ -109,7 +72,7 @@ index 9ac5651c2..2709547a5 100644
          </main>
  
          <dialog id="languages-dialog" closedby="any">
-@@ -1836,6 +1915,7 @@
+@@ -1836,6 +1885,7 @@
          <script src="resource://ladybird/about-pages/settings/search.js" type="module"></script>
          <script src="resource://ladybird/about-pages/settings/services.js" type="module"></script>
          <script src="resource://ladybird/about-pages/settings/startup.js" type="module"></script>
@@ -117,71 +80,6 @@ index 9ac5651c2..2709547a5 100644
          <script src="resource://ladybird/about-pages/settings/tabs.js" type="module"></script>
  
          <script type="module">
-diff --git a/Base/res/ladybird/about-pages/settings/tabs.js b/Base/res/ladybird/about-pages/settings/tabs.js
-index 4be57057c..9e3db16be 100644
---- a/Base/res/ladybird/about-pages/settings/tabs.js
-+++ b/Base/res/ladybird/about-pages/settings/tabs.js
-@@ -1,5 +1,9 @@
- const tabLayoutGroup = document.querySelector("#tab-layout-group");
- const tabLayoutInputs = tabLayoutGroup.querySelectorAll('input[name="tab-layout"]');
-+const treeTabsEnabled = document.querySelector("#tree-tabs-enabled");
-+const treeTabsCloseBehavior = document.querySelector("#tree-tabs-close-behavior");
-+const treeTabsChildPosition = document.querySelector("#tree-tabs-child-position");
-+const treeTabsAutoCollapseSiblings = document.querySelector("#tree-tabs-auto-collapse-siblings");
- const verticalTabsExpandOnHover = document.querySelector("#vertical-tabs-expand-on-hover");
- const verticalTabsPosition = document.querySelector("#vertical-tabs-position");
- const showSidebarButtonGroup = document.querySelector("#show-sidebar-button-group");
-@@ -11,6 +15,11 @@ let TAB_SETTINGS = {};
- 
- const updateVerticalTabsDependentSettings = () => {
-     const verticalTabsEnabled = !!TAB_SETTINGS.verticalTabsEnabled && !tabLayoutGroup.classList.contains("hidden");
-+    const treeTabsActive = verticalTabsEnabled && !!TAB_SETTINGS.treeTabsEnabled;
-+    treeTabsEnabled.parentElement.classList.toggle("hidden", !verticalTabsEnabled);
-+    treeTabsCloseBehavior.parentElement.classList.toggle("hidden", !treeTabsActive);
-+    treeTabsChildPosition.parentElement.classList.toggle("hidden", !treeTabsActive);
-+    treeTabsAutoCollapseSiblings.parentElement.classList.toggle("hidden", !treeTabsActive);
-     verticalTabsExpandOnHover.parentElement.classList.toggle("hidden", !verticalTabsEnabled);
-     showSidebarButtonGroup.classList.toggle("hidden", !verticalTabsEnabled);
-     // With everything in the sidebar, the sidebar is always on the left.
-@@ -44,6 +53,10 @@ const loadSettings = settings => {
- 
-     const layout = tabLayout();
-     for (const input of tabLayoutInputs) input.checked = input.value === layout;
-+    treeTabsEnabled.checked = !!TAB_SETTINGS.treeTabsEnabled;
-+    treeTabsCloseBehavior.value = TAB_SETTINGS.treeTabsCloseBehavior || "promoteFirstChild";
-+    treeTabsChildPosition.value = TAB_SETTINGS.treeTabsChildPosition || "bottom";
-+    treeTabsAutoCollapseSiblings.checked = !!TAB_SETTINGS.treeTabsAutoCollapseSiblings;
-     verticalTabsExpandOnHover.checked = !!TAB_SETTINGS.verticalTabsExpandOnHover;
-     verticalTabsPosition.value = TAB_SETTINGS.verticalTabsPosition || "left";
-     const discardMinutes = String(TAB_SETTINGS.discardHiddenTabsAfterMinutes ?? 120);
-@@ -70,6 +83,27 @@ for (const input of tabLayoutInputs) {
-     });
- }
- 
-+treeTabsEnabled.addEventListener("change", () => {
-+    TAB_SETTINGS.treeTabsEnabled = treeTabsEnabled.checked;
-+    updateVerticalTabsDependentSettings();
-+    saveTabSettings();
-+});
-+
-+treeTabsCloseBehavior.addEventListener("change", () => {
-+    TAB_SETTINGS.treeTabsCloseBehavior = treeTabsCloseBehavior.value;
-+    saveTabSettings();
-+});
-+
-+treeTabsChildPosition.addEventListener("change", () => {
-+    TAB_SETTINGS.treeTabsChildPosition = treeTabsChildPosition.value;
-+    saveTabSettings();
-+});
-+
-+treeTabsAutoCollapseSiblings.addEventListener("change", () => {
-+    TAB_SETTINGS.treeTabsAutoCollapseSiblings = treeTabsAutoCollapseSiblings.checked;
-+    saveTabSettings();
-+});
-+
- verticalTabsExpandOnHover.addEventListener("change", () => {
-     TAB_SETTINGS.verticalTabsExpandOnHover = verticalTabsExpandOnHover.checked;
-     saveTabSettings();
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
 index 8a0818f51..2da937179 100644
 --- a/Libraries/LibWebView/Settings.cpp
