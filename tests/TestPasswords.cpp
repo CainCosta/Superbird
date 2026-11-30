@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenProtocol.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/CsvTransfer.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/LocalVaultCrypto.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/OnePasswordParser.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
@@ -275,6 +276,60 @@ void test_local_vault_crypto()
     assert(!LocalVaultCrypto::decrypt_item(dek->span(), "item-001", tampered).has_value());
 
     std::cout << "  [PASS] LocalVaultCrypto (Argon2id KEK, DEK wrap, AES-256-GCM item AAD)\n";
+}
+
+void test_local_vault_dek_check()
+{
+    auto dek = LocalVaultCrypto::generate_dek();
+    auto other_dek = LocalVaultCrypto::generate_dek();
+    assert(dek.has_value() && other_dek.has_value());
+
+    auto check = LocalVaultCrypto::seal_dek_check(dek->span());
+    assert(check.has_value());
+    assert(LocalVaultCrypto::verify_dek_check(dek->span(), *check));
+
+    // Another profile's DEK (what a shared Keychain item would hand back) must be rejected.
+    assert(!LocalVaultCrypto::verify_dek_check(other_dek->span(), *check));
+
+    // A check can't be confused with an item sealed under the same DEK.
+    auto item = LocalVaultCrypto::encrypt_item(dek->span(), "item-001", "{}");
+    assert(item.has_value());
+    assert(!LocalVaultCrypto::verify_dek_check(dek->span(), *item));
+
+    auto tampered = *check;
+    tampered.ciphertext[0] ^= 0x01;
+    assert(!LocalVaultCrypto::verify_dek_check(dek->span(), tampered));
+
+    uint8_t short_key[16] {};
+    assert(!LocalVaultCrypto::seal_dek_check(short_key).has_value());
+    assert(!LocalVaultCrypto::verify_dek_check(short_key, *check));
+
+    std::cout << "  [PASS] LocalVaultCrypto DEK check (rejects another profile's key)\n";
+}
+
+void test_keyring_scope()
+{
+    auto a = generate_keyring_scope();
+    auto b = generate_keyring_scope();
+    assert(a.has_value() && b.has_value());
+    assert(a->size() == 32 && b->size() == 32);
+    assert(*a != *b);
+    for (char c : *a)
+        assert((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+
+    assert(scoped_keyring_account(*a, "vault-dek") == *a + "/vault-dek");
+    assert(scoped_keyring_account(*a, "vault-dek") != scoped_keyring_account(*b, "vault-dek"));
+    assert(scoped_keyring_account(*a, "me@example.com") != "me@example.com");
+
+    std::string const dir = "/Users/me/Library/Application Support/Superbird";
+    assert(keyring_scope_is_current(*a, dir, dir));
+    assert(!keyring_scope_is_current(std::nullopt, dir, dir));
+    assert(!keyring_scope_is_current(std::string {}, dir, dir));
+    assert(!keyring_scope_is_current(*a, std::nullopt, dir));
+    // Copied or moved profile: same stored scope, different directory -> new scope.
+    assert(!keyring_scope_is_current(*a, dir, "/Users/me/superbird-qa-profile"));
+
+    std::cout << "  [PASS] Keyring scope (per-profile account names)\n";
 }
 
 void test_totp_rfc6238()
@@ -921,6 +976,8 @@ int main()
     std::cout << "Running TestPasswords...\n";
     test_bitwarden_crypto();
     test_local_vault_crypto();
+    test_local_vault_dek_check();
+    test_keyring_scope();
     test_totp_rfc6238();
     test_uri_matcher();
     test_password_generator();
