@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 07:10:47 -0600
+Subject: [PATCH] UI: Install the asset catalog only when the build made one
+
+The build keeps just the flat app icon when actool makes no Assets.car,
+but the install still asked for it and failed the macOS bundle on CI.
+
+diff --git a/UI/cmake/InstallRules.cmake b/UI/cmake/InstallRules.cmake
+index d86794879..86e76c06a 100644
+--- a/UI/cmake/InstallRules.cmake
++++ b/UI/cmake/InstallRules.cmake
+@@ -91,8 +91,9 @@ if (APPLE)
+     install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Resources/app_icon.icns" DESTINATION ${bundle_contents_dir}/Resources
+         COMPONENT ladybird_Runtime)
+     if (LADYBIRD_COMPILE_ICON_COMPOSER_ICON)
++        # NB: OPTIONAL, since the build keeps only the flat icon when actool makes no asset catalog. (Superbird)
+         install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Resources/Assets.car" DESTINATION ${bundle_contents_dir}/Resources
+-            COMPONENT ladybird_Runtime)
++            COMPONENT ladybird_Runtime OPTIONAL)
+     endif()
+     if (LADYBIRD_ENABLE_SPARKLE)
+         install(DIRECTORY "${LADYBIRD_BUNDLE_DIR}/Contents/Frameworks/Sparkle.framework"
