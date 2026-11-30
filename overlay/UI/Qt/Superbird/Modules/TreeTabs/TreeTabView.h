@@ -6,12 +6,14 @@
 
 #pragma once
 
+#include <AK/HashMap.h>
 #include <AK/Optional.h>
 #include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabModel.h>
 
 #include <QAbstractScrollArea>
+#include <QAccessible>
 #include <QColor>
 #include <QPoint>
 #include <QPointer>
@@ -53,6 +55,22 @@ public:
 
     virtual QSize sizeHint() const override;
     virtual QSize minimumSizeHint() const override;
+
+    // What the accessibility tree is told about: the tabs the view shows, pinned ones first.
+    struct ShownTab {
+        Tab* tab { nullptr };
+        bool is_pinned { false };
+        int index { -1 }; // pinned index or visible row index
+    };
+    Vector<ShownTab> shown_tabs() const;
+    Optional<ShownTab> shown_tab_for(Tab const*) const;
+    Optional<ShownTab> shown_tab_at(QPoint const& viewport_pos) const;
+    QRect shown_tab_rect(ShownTab const&) const;
+    VisibleTreeRow const* row_for(ShownTab const&) const;
+    void show_context_menu_for(ShownTab const&, QPoint const& global_position);
+    QAccessibleInterface* accessible_item_for(Tab&) const;
+    QLineEdit* filter_field() const { return m_filter_field; }
+    TreeTabController& controller() const { return m_controller; }
 
 protected:
     virtual void paintEvent(QPaintEvent*) override;
@@ -135,6 +153,10 @@ private:
     QTimer* m_auto_expand_timer { nullptr };
     Optional<TreeNodeId> m_auto_expand_node_id;
     QTimer* m_loading_repaint_timer { nullptr };
+
+    void forget_accessible_items(bool all);
+    void notify_accessibility_of_new_rows();
+    mutable HashMap<Tab const*, QAccessible::Id> m_accessible_item_ids;
 };
 
 }
