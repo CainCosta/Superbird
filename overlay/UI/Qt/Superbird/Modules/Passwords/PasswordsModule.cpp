@@ -26,6 +26,7 @@
 #include <UI/Qt/Theme.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QIcon>
 #include <QPainter>
 #include <QPainterPath>
@@ -462,7 +463,13 @@ void PasswordsModule::handle_focused_field_changed(
     }
     state->dismissed_field.clear();
 
+    // The page keeps reporting its focused field after the view itself lost focus, such as to the address field, and
+    // the dropdown only belongs to a page the user is typing into.
+    auto* focus_widget = QApplication::focusWidget();
+    bool view_has_focus = focus_widget && (focus_widget == &tab.view() || tab.view().isAncestorOf(focus_widget));
+
     if (&tab != m_window.current_tab()
+        || !view_has_focus
         || !is_autofill_allowed()
         || !WindowHost::module_option_is_on(MODULE_ID, OPT_INLINE_DROPDOWN)
         || kind == Passwords::AutofillFieldKind::None
