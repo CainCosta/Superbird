@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/HashMap.h>
 #include <AK/StringBuilder.h>
 #include <LibGC/RootVector.h>
 #include <LibWeb/ARIA/AttributeNames.h>
@@ -479,8 +480,22 @@ void report_pending_credentials(DOM::Document& document)
     if (!window || !window->has_transient_activation())
         return;
 
-    if (auto credentials = extract_pending_credentials(document); credentials.has_value())
-        document.page().client().page_did_submit_credentials(credentials->origin, credentials->username, credentials->password);
+    // One report per user activation, so a page that calls history.replaceState() in a loop after a click can't
+    // flood the browser with logins to check.
+    static HashMap<UniqueNodeID, HighResolutionTime::DOMHighResTimeStamp> s_reported_activation;
+    auto activation = window->last_activation_timestamp();
+    auto it = s_reported_activation.find(document.unique_id());
+    if (it != s_reported_activation.end() && it->value == activation)
+        return;
+
+    auto credentials = extract_pending_credentials(document);
+    if (!credentials.has_value())
+        return;
+
+    if (s_reported_activation.size() >= 64)
+        s_reported_activation.clear();
+    s_reported_activation.set(document.unique_id(), activation);
+    document.page().client().page_did_submit_credentials(credentials->origin, credentials->username, credentials->password);
 }
 
 }
