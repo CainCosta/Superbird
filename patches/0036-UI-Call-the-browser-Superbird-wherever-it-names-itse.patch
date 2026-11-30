@@ -342,7 +342,7 @@ index 96439903b..80817faa8 100644
  
  static Optional<String> website_host(String const& website)
 diff --git a/Libraries/LibWebView/WebUI/SettingsUI.cpp b/Libraries/LibWebView/WebUI/SettingsUI.cpp
-index fe8054dc3..e31b675c1 100644
+index 9ef65d27b..6da502126 100644
 --- a/Libraries/LibWebView/WebUI/SettingsUI.cpp
 +++ b/Libraries/LibWebView/WebUI/SettingsUI.cpp
 @@ -427,8 +427,8 @@ void SettingsUI::make_default_browser(JsonValue const&)
@@ -495,10 +495,10 @@ index e0be1e8c7..b51bcc0f5 100644
  
      Recorder recorder;
 diff --git a/UI/Info.plist b/UI/Info.plist
-index 4eb26d1fc..b202cf2c3 100644
+index e1f4f90e4..56a35f731 100644
 --- a/UI/Info.plist
 +++ b/UI/Info.plist
-@@ -33,11 +33,11 @@
+@@ -33,13 +33,13 @@
          <key>NSHighResolutionCapable</key>
          <string>True</string>
          <key>NSLocationUsageDescription</key>
@@ -507,6 +507,9 @@ index 4eb26d1fc..b202cf2c3 100644
          <key>NSLocationWhenInUseUsageDescription</key>
 -        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
 +        <string>Superbird needs your location to provide it to websites that request geolocation access.</string>
+         <key>NSBluetoothAlwaysUsageDescription</key>
+-        <string>Ladybird uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
++        <string>Superbird uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
          <key>NSMicrophoneUsageDescription</key>
 -        <string>Ladybird needs access to your microphone to provide audio capture to websites that request it.</string>
 +        <string>Superbird needs access to your microphone to provide audio capture to websites that request it.</string>
@@ -660,27 +663,62 @@ index 462e4e38d..1915147fc 100644
      setPopupMode(QToolButton::InstantPopup);
      setFixedSize(sizeHint());
 diff --git a/UI/Qt/PasskeyPopover.cpp b/UI/Qt/PasskeyPopover.cpp
-index ed1845b96..097959ba8 100644
+index d5231fa2d..22b80d0f2 100644
 --- a/UI/Qt/PasskeyPopover.cpp
 +++ b/UI/Qt/PasskeyPopover.cpp
-@@ -236,7 +236,7 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
+@@ -301,9 +301,9 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
  {
      if (options.is_empty()) {
-         auto& layout = begin_step(Step::Choice, ChromeIcon::Passkey, QStringLiteral("No passkey for %1").arg(site),
--            QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Ladybird. Sign in another way, then create a passkey here."));
-+            QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Superbird. Sign in another way, then create a passkey here."));
+ #if defined(AK_OS_MACOS)
+-        auto explanation = QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Ladybird. Sign in another way, then create a passkey here.");
++        auto explanation = QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Superbird. Sign in another way, then create a passkey here.");
+ #else
+-        auto explanation = QStringLiteral("Passkeys from other browsers are not available in Ladybird. Sign in another way, then create a passkey here.");
++        auto explanation = QStringLiteral("Passkeys from other browsers are not available in Superbird. Sign in another way, then create a passkey here.");
+ #endif
+         auto& layout = begin_step(Step::Choice, ChromeIcon::Passkey, QStringLiteral("No passkey for %1").arg(site), explanation);
          m_on_choice = AK::move(on_choice);
-         auto& close = add_button(layout, "LadybirdPasskeyPromptClose", QStringLiteral("OK"));
-         QObject::connect(&close, &QPushButton::clicked, this, [this] { leave(); });
-@@ -248,7 +248,7 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
+@@ -317,12 +317,12 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
      bool is_for_new_passkey = kind == WebView::PasskeyChoiceKind::Authenticator || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate;
      auto body = is_for_new_passkey ? QStringLiteral("Choose where to keep the passkey.") : QStringLiteral("Choose a passkey to sign in with.");
      if (is_other_ways)
 -        body = QStringLiteral("Ladybird could not confirm that it is you.");
 +        body = QStringLiteral("Superbird could not confirm that it is you.");
+     if (kind == WebView::PasskeyChoiceKind::PasskeysNotRead) {
+ #if defined(AK_OS_MACOS)
+-        body = QStringLiteral("Ladybird could not read your passkeys from the keychain.");
++        body = QStringLiteral("Superbird could not read your passkeys from the keychain.");
+ #else
+-        body = QStringLiteral("Ladybird could not read your passkeys. The keyring that keeps them can be locked.");
++        body = QStringLiteral("Superbird could not read your passkeys. The keyring that keeps them can be locked.");
+ #endif
+     }
      auto& layout = begin_step(Step::Choice, ChromeIcon::Passkey,
-         is_for_new_passkey ? QStringLiteral("Create a passkey for %1").arg(site) : QStringLiteral("Sign in to %1").arg(site), body);
-     m_on_choice = AK::move(on_choice);
+@@ -439,7 +439,7 @@ void PasskeyPopover::show_phone_state(WebView::PhonePromptState state)
+         status = QStringLiteral("Turn on Bluetooth on this computer to use your phone.");
+         break;
+     case WebView::PhonePromptState::BluetoothIsNotAllowed:
+-        status = QStringLiteral("Allow Ladybird to use Bluetooth in the settings of this computer to use your phone.");
++        status = QStringLiteral("Allow Superbird to use Bluetooth in the settings of this computer to use your phone.");
+         break;
+     case WebView::PhonePromptState::NoBluetooth:
+         status = QStringLiteral("This computer has no Bluetooth, so it cannot use your phone.");
+@@ -475,13 +475,13 @@ void PasskeyPopover::show_pin_prompt(WebView::PinPromptReason reason, QString co
+         break;
+     case WebView::PinPromptReason::NewBrowserPin:
+         title = QStringLiteral("Choose a PIN for your passkeys");
+-        body = QStringLiteral("Ladybird asks for this PIN each time you use a passkey that it keeps. Use at least %1 characters. If you forget the PIN, those passkeys are lost.").arg(WebView::shortest_browser_pin);
++        body = QStringLiteral("Superbird asks for this PIN each time you use a passkey that it keeps. Use at least %1 characters. If you forget the PIN, those passkeys are lost.").arg(WebView::shortest_browser_pin);
+         accessible_name = QStringLiteral("New PIN for your passkeys");
+         break;
+     case WebView::PinPromptReason::BrowserPinRequired:
+     case WebView::PinPromptReason::BrowserPinWrong:
+         title = QStringLiteral("Enter the PIN of your passkeys");
+-        body = QStringLiteral("Ladybird needs the PIN of your passkeys for %1.").arg(site);
++        body = QStringLiteral("Superbird needs the PIN of your passkeys for %1.").arg(site);
+         accessible_name = QStringLiteral("PIN of your passkeys");
+         break;
+     }
 diff --git a/UI/Qt/PermissionPromptPopover.cpp b/UI/Qt/PermissionPromptPopover.cpp
 index 1f138c8fa..ca11ed1c3 100644
 --- a/UI/Qt/PermissionPromptPopover.cpp
@@ -725,10 +763,10 @@ index c57976fce..cbedb9705 100644
      footer_layout->addStretch();
      m_end_action = new QAction(tr("End Process"), this);
 diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
-index fc369267a..ee1b1aa64 100644
+index 752c5ab01..c4364af8f 100644
 --- a/UI/Qt/Tab.cpp
 +++ b/UI/Qt/Tab.cpp
-@@ -664,7 +664,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
+@@ -669,7 +669,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
          m_color_picker_dialog = new QColorDialog(QColor(current_color.red(), current_color.green(), current_color.blue()), &view());
  
          auto& dialog = *m_color_picker_dialog;
@@ -737,7 +775,7 @@ index fc369267a..ee1b1aa64 100644
          dialog.setOption(QColorDialog::ShowAlphaChannel, false);
          QObject::connect(&dialog, &QColorDialog::currentColorChanged, this, [this](QColor const& color) {
              view().color_picker_update(Color(color.red(), color.green(), color.blue()), Web::HTML::ColorPickerUpdateState::Update);
-@@ -726,7 +726,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
+@@ -731,7 +731,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
                                                      : QStringLiteral("HH:mm");
          auto* dialog = new QDialog(&view());
          m_date_picker_dialog = dialog;
@@ -746,7 +784,7 @@ index fc369267a..ee1b1aa64 100644
          auto* layout = new QVBoxLayout(dialog);
  
          QCalendarWidget* calendar = nullptr;
-@@ -1313,7 +1313,7 @@ void Tab::set_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)
+@@ -1318,7 +1318,7 @@ void Tab::set_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)
      case Web::ScreenWakeLockState::Acquired:
          if (m_screen_display_sleep_inhibitor.has_value())
              break;
@@ -755,7 +793,7 @@ index fc369267a..ee1b1aa64 100644
              m_screen_display_sleep_inhibitor = inhibitor.release_value();
          break;
      }
-@@ -1614,7 +1614,7 @@ void Tab::close_popovers()
+@@ -1619,7 +1619,7 @@ void Tab::close_popovers()
  static QString explanation_for_page_without_site(URL::URL const& url)
  {
      if (url.scheme() == "about"sv)

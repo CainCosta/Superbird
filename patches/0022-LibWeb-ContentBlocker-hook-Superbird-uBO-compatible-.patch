@@ -105,7 +105,7 @@ index 6b634caf3..48351e35d 100644
  }
  
 diff --git a/Libraries/LibWeb/Loader/ContentBlocker.h b/Libraries/LibWeb/Loader/ContentBlocker.h
-index 630535d0f..ee327a67e 100644
+index 6d1ceb8cc..b5a7a044d 100644
 --- a/Libraries/LibWeb/Loader/ContentBlocker.h
 +++ b/Libraries/LibWeb/Loader/ContentBlocker.h
 @@ -45,6 +45,7 @@ public:

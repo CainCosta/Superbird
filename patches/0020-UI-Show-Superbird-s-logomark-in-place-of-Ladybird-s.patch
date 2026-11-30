@@ -238,10 +238,10 @@ index c59b025a5..32b426362 100644
                  <h1>Welcome to Ladybird</h1>
                  <p class="muted">You can change any of this later in Settings.</p>
 diff --git a/UI/Qt/Icon.cpp b/UI/Qt/Icon.cpp
-index f5028f878..db3b1cee5 100644
+index a624a7c1e..dd8b5a121 100644
 --- a/UI/Qt/Icon.cpp
 +++ b/UI/Qt/Icon.cpp
-@@ -1116,15 +1116,16 @@ QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio)
+@@ -1151,15 +1151,16 @@ QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio)
      };
  }
  
@@ -264,7 +264,7 @@ index f5028f878..db3b1cee5 100644
      auto scale = min(rect.width() / LOGOMARK_BOUNDS.width(), rect.height() / LOGOMARK_BOUNDS.height());
  
      painter.save();
-@@ -1132,9 +1133,12 @@ void paint_logomark(QPainter& painter, QRectF const& rect, QColor const& color,
+@@ -1167,9 +1168,12 @@ void paint_logomark(QPainter& painter, QRectF const& rect, QColor const& color,
      painter.translate(rect.center());
      painter.scale(scale, scale);
      painter.translate(-LOGOMARK_BOUNDS.center());
