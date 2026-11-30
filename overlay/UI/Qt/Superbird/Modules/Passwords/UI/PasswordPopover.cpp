@@ -542,6 +542,9 @@ void PasswordPopover::rebuild_logins_content()
             auto* top = new QHBoxLayout;
             auto* name_lbl = new QLabel(QString::fromStdString(p->display_label()), box);
             name_lbl->setObjectName("SuperbirdPwName");
+            // A long account email wraps instead of widening the row past the popover's fixed width.
+            name_lbl->setWordWrap(true);
+            name_lbl->setMinimumWidth(0);
             top->addWidget(name_lbl, 1);
 
             if (p->status() == ProviderState::Unconfigured) {
@@ -590,9 +593,12 @@ void PasswordPopover::rebuild_logins_content()
                             refresh();
                         });
                     });
-                    top->addWidget(bio_btn);
+                    bl->addLayout(top);
+                    // On its own line, as next to the vault's name and account it pushed the row past the popover's edge.
+                    bl->addWidget(bio_btn);
+                } else {
+                    bl->addLayout(top);
                 }
-                bl->addLayout(top);
 
                 if (p->kind() != ProviderKind::OnePassword) {
                     auto* pw_row = new QHBoxLayout;
