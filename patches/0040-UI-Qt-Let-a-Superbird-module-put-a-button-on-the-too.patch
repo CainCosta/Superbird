@@ -65,7 +65,7 @@ index 792160f7f..0e63e4256 100644
  {
      if (m_arrangement == ToolbarArrangement::Sidebar)
 diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
-index dd05424c1..d38a0a3ce 100644
+index dd05424c1..b4f8d70fd 100644
 --- a/UI/Qt/WindowToolbar.h
 +++ b/UI/Qt/WindowToolbar.h
 @@ -7,6 +7,7 @@
@@ -89,7 +89,15 @@ index dd05424c1..d38a0a3ce 100644
  private:
      virtual bool event(QEvent*) override;
      virtual bool eventFilter(QObject*, QEvent*) override;
-@@ -186,6 +193,8 @@ private:
+@@ -123,7 +130,6 @@ private:
+     void position_downloads_popover();
+     void show_feedback_popover();
+     void fit_feedback_popover();
+-    void move_popover_to_button(Popover&, QWidget& button);
+     void size_navigation_buttons(QSize, int spacing);
+     void lay_out_as_row();
+     void lay_out_in_sidebar();
+@@ -186,6 +192,8 @@ private:
      FeedbackButton* m_feedback_button { nullptr };
      QPointer<FeedbackPopover> m_feedback_popover;
  
