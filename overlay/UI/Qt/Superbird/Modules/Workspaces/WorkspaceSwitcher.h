@@ -58,6 +58,7 @@ public:
 
 private:
     virtual void paintEvent(QPaintEvent*) override;
+    virtual void resizeEvent(QResizeEvent*) override;
     virtual void mouseMoveEvent(QMouseEvent*) override;
     virtual void leaveEvent(QEvent*) override;
     virtual void mousePressEvent(QMouseEvent*) override;
@@ -67,6 +68,9 @@ private:
     std::vector<Workspaces::Workspace> m_workspaces;
     Workspaces::WorkspaceId m_active { 0 };
     int m_hovered_slot { -1 };
+
+    void notify_accessibility_of_slots();
+    bool m_accessible_slots_compact { false };
 };
 
 }

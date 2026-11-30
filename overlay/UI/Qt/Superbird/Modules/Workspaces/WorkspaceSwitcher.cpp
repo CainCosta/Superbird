@@ -18,6 +18,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QToolTip>
 
 namespace Superbird {
@@ -111,10 +112,41 @@ void WorkspaceSwitcher::set_workspaces(std::vector<Workspaces::Workspace> worksp
     m_hovered_slot = -1;
     updateGeometry();
     update();
-    if (QAccessible::isActive()) {
-        QAccessibleEvent event(this, QAccessible::ObjectReorder);
-        QAccessible::updateAccessibility(&event);
+    notify_accessibility_of_slots();
+}
+
+// The slots may be others now, or have other names, and a workspace may have become or stopped being the current one.
+void WorkspaceSwitcher::notify_accessibility_of_slots()
+{
+    m_accessible_slots_compact = is_compact();
+    if (!QAccessible::isActive())
+        return;
+    QAccessibleEvent reorder(this, QAccessible::ObjectReorder);
+    QAccessible::updateAccessibility(&reorder);
+
+    auto* interface = QAccessible::queryAccessibleInterface(this);
+    if (!interface)
+        return;
+    QAccessible::State changed;
+    changed.checked = true;
+    changed.selected = true;
+    for (int slot = 0; slot < interface->childCount(); ++slot) {
+        auto* child = interface->child(slot);
+        if (!child)
+            continue;
+        QAccessibleEvent name_changed(child, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&name_changed);
+        QAccessibleStateChangeEvent state_changed(child, changed);
+        QAccessible::updateAccessibility(&state_changed);
     }
+}
+
+void WorkspaceSwitcher::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    // Narrower than its badges, the switcher shows the one button for them all instead.
+    if (is_compact() != m_accessible_slots_compact)
+        notify_accessibility_of_slots();
 }
 
 QSize WorkspaceSwitcher::sizeHint() const
