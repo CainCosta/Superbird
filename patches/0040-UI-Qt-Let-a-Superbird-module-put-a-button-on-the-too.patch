@@ -11,7 +11,7 @@ action is visible, and drops it along with the action. Popovers hang
 from it the way they hang from the toolbar's own buttons.
 
 diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
-index 792160f7f..0e63e4256 100644
+index 792160f7f..c598118b7 100644
 --- a/UI/Qt/WindowToolbar.cpp
 +++ b/UI/Qt/WindowToolbar.cpp
 @@ -1438,6 +1438,10 @@ void WindowToolbar::lay_out_as_row()
@@ -36,7 +36,7 @@ index 792160f7f..0e63e4256 100644
      if (m_feedback_button)
          footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
      footer_layout->setContentsMargins(m_sidebar_footer_leading_room, 0, m_sidebar_inset, 0);
-@@ -2208,6 +2216,27 @@ void WindowToolbar::position_downloads_popover()
+@@ -2208,6 +2216,29 @@ void WindowToolbar::position_downloads_popover()
  
  // A button on the toolbar row hangs its popover below it. In the sidebar's footer, at the bottom of the window, the
  // popover stands on the button instead, reaching over the page.
@@ -46,7 +46,9 @@ index 792160f7f..0e63e4256 100644
 +    QObject::connect(&action, &QAction::changed, button, [button, action = &action] {
 +        button->setVisible(action->isVisible());
 +    });
-+    QObject::connect(&action, &QObject::destroyed, button, &QObject::deleteLater);
++    // NB: The button goes at once rather than through deleteLater(), whose deferred delete can wait on an event loop
++    //     level that a change from the settings page never returns to.
++    QObject::connect(&action, &QObject::destroyed, button, [button] { delete button; });
 +    m_module_buttons.append(button);
 +
 +    // The button joins the layout the toolbar is in now: the row, just before the feedback button, or the sidebar footer.

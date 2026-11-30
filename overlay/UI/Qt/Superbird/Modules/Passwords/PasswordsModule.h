@@ -113,6 +113,7 @@ private:
     void update_action(TabState&);
     void update_all_actions();
     void update_toolbar_action();
+    void remove_toolbar_button();
     void open_popover(Ladybird::Tab&, bool focus_search = false, bool show_generator = false);
     void open_setup_dialog(Passwords::ProviderKind initial_tab);
     bool finish_duo_in(Ladybird::Tab&, URL::URL const&);

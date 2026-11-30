@@ -213,6 +213,8 @@ bool PasswordsModule::is_autofill_allowed() const
 void PasswordsModule::install()
 {
     // The key button sits on the toolbar, just before the feedback button, and opens the popover for the current tab.
+    // NB: Only one per window, however often the module is switched on.
+    remove_toolbar_button();
     m_toolbar_action = new QAction(&m_window);
     m_toolbar_action->setCheckable(true);
     QObject::connect(m_toolbar_action, &QAction::triggered, &m_window, [this] {
@@ -240,6 +242,13 @@ void PasswordsModule::install()
     }
 }
 
+void PasswordsModule::remove_toolbar_button()
+{
+    // NB: The button goes first, so that it never shows an action that is gone.
+    delete m_toolbar_button.data();
+    delete m_toolbar_action.data();
+}
+
 void PasswordsModule::uninstall()
 {
     QObject::disconnect(m_service_connection);
@@ -249,8 +258,7 @@ void PasswordsModule::uninstall()
         m_popover->deleteLater();
         m_popover = nullptr;
     }
-    // NB: The toolbar drops the button along with its action.
-    delete m_toolbar_action.data();
+    remove_toolbar_button();
 
     Vector<Ladybird::Tab*> tabs;
     for (auto const& it : m_tabs)
