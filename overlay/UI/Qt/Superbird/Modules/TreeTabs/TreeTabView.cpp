@@ -372,8 +372,10 @@ void TreeTabView::update_chrome_style()
         auto icon = create_chrome_icon(ChromeIcon::Search, colors.muted);
         if (m_filter_search_action)
             m_filter_search_action->setIcon(icon);
-        else
+        else {
             m_filter_search_action = m_filter_field->addAction(icon, QLineEdit::LeadingPosition);
+            m_filter_search_action->setText("Filter tabs");
+        }
     }
     update_filter_bar();
     viewport()->update();

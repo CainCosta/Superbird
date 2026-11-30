@@ -216,12 +216,9 @@ QAccessible::State TreeTabItemAccessible::state() const
 
 QStringList TreeTabItemAccessible::actionNames() const
 {
-    QStringList names { pressAction(), showMenuAction() };
-    if (!isValid())
-        return names;
-    if (auto const* row = m_view->row_for(m_view->shown_tab_for(m_tab).release_value()); row && row->has_children)
-        names.append(toggleAction());
-    return names;
+    // NB: Toggling a branch isn't offered: macOS calls it a press as well, and so couldn't tell it from going to the
+    //     tab. The Collapse / Expand Current Branch command and the Left and Right keys still open and close one.
+    return { pressAction(), showMenuAction() };
 }
 
 void TreeTabItemAccessible::doAction(QString const& action_name)
