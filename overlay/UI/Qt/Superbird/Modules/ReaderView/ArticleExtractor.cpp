@@ -547,15 +547,18 @@ private:
         return false;
     }
 
-    void find_byline_element(Node const& node, std::string& found) const
+    void find_byline_element(Node const& node, std::string& found, bool inside_article = false) const
     {
         for (auto const& child : node.children) {
             if (!found.empty())
                 return;
             if (!child->is_element())
                 continue;
-            // Navigation boxes, sidebars and footers hold links and labels about other pages, never this one's author.
-            if (child->name == "nav" || child->name == "footer" || child->name == "aside" || lowercase(child->attribute("role").value_or("")) == "navigation")
+            // Navigation holds links and labels about other pages, never this one's author. So do the page's own footer
+            // and sidebars, but an article's footer or aside often credits its author.
+            if (child->name == "nav" || lowercase(child->attribute("role").value_or("")) == "navigation")
+                continue;
+            if (!inside_article && (child->name == "footer" || child->name == "aside"))
                 continue;
             auto rel = lowercase(child->attribute("rel").value_or(""));
             auto itemprop = lowercase(child->attribute("itemprop").value_or(""));
@@ -567,7 +570,7 @@ private:
                     return;
                 }
             }
-            find_byline_element(*child, found);
+            find_byline_element(*child, found, inside_article || child->name == "article");
         }
     }
 

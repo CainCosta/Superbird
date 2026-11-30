@@ -209,6 +209,13 @@ static void test_byline_skips_authority_control_and_navigation()
     at = nav_page.find("<meta name=\"author\" content=\"Ada Lovelace\">");
     nav_page.erase(at, std::string("<meta name=\"author\" content=\"Ada Lovelace\">").size());
     EXPECT(extract_article(nav_page, "https://example.com/").byline == "Grace Hopper");
+
+    // An article's own footer can credit its author; the page's footer and sidebars can't.
+    std::string footer_page = article_page("<aside><span class=\"author\">Sidebar Writer</span></aside>",
+        "<article><p>Short.</p><footer><a rel=\"author\" href=\"/u/grace\">Grace Hopper</a></footer></article>");
+    at = footer_page.find("<meta name=\"author\" content=\"Ada Lovelace\">");
+    footer_page.erase(at, std::string("<meta name=\"author\" content=\"Ada Lovelace\">").size());
+    EXPECT(extract_article(footer_page, "https://example.com/").byline == "Grace Hopper");
 }
 
 static void test_scoring_prefers_dense_prose_over_link_lists()
