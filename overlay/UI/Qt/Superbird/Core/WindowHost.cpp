@@ -370,6 +370,17 @@ WindowHost::~WindowHost()
 {
     remove_shortcuts();
     ModuleRegistry::the().remove_observer(*this);
+
+    // A module going away can still make the window lay itself out and paint, and painting asks the modules about the
+    // window's tabs. So each one leaves the list before it's destroyed, the last made going first, and every module a
+    // paint can reach is still whole.
+    while (!m_modules.is_empty()) {
+        auto module = m_modules.take_last();
+#if defined(SUPERBIRD_MODULE_TREE_TABS)
+        if (module.ptr() == m_tree_tabs_module)
+            m_tree_tabs_module = nullptr;
+#endif
+    }
 }
 
 Ladybird::TreeTabController* WindowHost::tree_tab_controller() const
