@@ -232,10 +232,18 @@ index 53cb5b2eb..6c0704d6c 100644
          } else if handled {
              // The page still sees the events of a drag the compositor scrolls for a scrollbar the display list paints.
 diff --git a/Services/Compositor/Rust/src/core/wheel.rs b/Services/Compositor/Rust/src/core/wheel.rs
-index c87dd5c0a..9750c2e92 100644
+index c87dd5c0a..91df54eac 100644
 --- a/Services/Compositor/Rust/src/core/wheel.rs
 +++ b/Services/Compositor/Rust/src/core/wheel.rs
-@@ -528,6 +528,7 @@ impl CompositorCore {
+@@ -141,6 +141,7 @@ impl CompositorCore {
+         AppliedWheelStep {
+             result: ContextUpdateResult {
+                 accepted: result.accepted,
++                wheel_step_moved_nothing: result.wheel_step_moved_nothing,
+                 routing_decision: result.routing_decision,
+                 routed_scroller: if ids_are_of_reporting_process {
+                     result.routed_scroller
+@@ -528,6 +529,7 @@ impl CompositorCore {
          let tracked_scroll_operation = &applied_step.result.tracked_scroll_operation;
          WheelEventAnswer {
              performed_default_action: applied_step.result.accepted,

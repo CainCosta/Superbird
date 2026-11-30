@@ -73,7 +73,10 @@ public:
         m_animation->stop();
         m_leaving = false;
         m_view = &view;
-        m_direction = direction;
+        if (direction != m_direction) {
+            m_direction = direction;
+            update();
+        }
         set_armed(progress >= 1);
         m_shown_progress = progress;
         m_opacity = qBound(0.0, progress * 2, 1.0);
@@ -146,8 +149,11 @@ private:
         move(x, y);
         setMask(QRegion(visible.translated(-x, -y)));
         setWindowOpacity(m_opacity);
-        if (!isVisible())
+        if (!isVisible()) {
+            // NB: A window shown again can present what it last painted, such as the armed arrow of the last swipe.
             show();
+            repaint();
+        }
         raise();
     }
 
