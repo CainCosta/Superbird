@@ -101,6 +101,7 @@ private:
     int filter_bar_height() const;
     void update_drop_target(QPoint const& viewport_pos);
     void clear_drag_state();
+    void update_hover_from_cursor();
     void update_loading_timer();
 
     void paint_pinned_region(QPainter&, PinnedLayout const&, QPalette const&);

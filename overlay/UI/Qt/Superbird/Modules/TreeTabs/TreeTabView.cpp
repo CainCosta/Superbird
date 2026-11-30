@@ -20,6 +20,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -202,7 +203,19 @@ void TreeTabView::rebuild_rows()
     update_size_hint();
     update_scrollbars();
     update_loading_timer();
+    // NB: The hovered row is an index, which now may name another tab, or none.
+    update_hover_from_cursor();
     viewport()->update();
+}
+
+// Hover follows the pointer, but rows can move under a still pointer (a drop, a close, a restore), and a drag that
+// ends outside the list sends no leave event.
+void TreeTabView::update_hover_from_cursor()
+{
+    if (m_dragging)
+        return;
+    auto pos = viewport()->mapFromGlobal(QCursor::pos());
+    m_hover = viewport()->rect().contains(pos) && isVisible() ? hit_test(pos) : HitResult {};
 }
 
 void TreeTabView::update_chrome_style()
@@ -935,6 +948,7 @@ void TreeTabView::clear_drag_state()
     m_auto_expand_timer->stop();
     m_auto_expand_node_id.clear();
     unsetCursor();
+    update_hover_from_cursor();
     viewport()->update();
 }
 
