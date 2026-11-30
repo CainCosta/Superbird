@@ -74,7 +74,7 @@ index da57d56eb..a82c3b1bf 100644
      SystemProbeClient.cpp
      TestSpellChecker.cpp
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index ebeed35ff..8ee348647 100644
+index ebeed35ff..2e5619934 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
 @@ -22,7 +22,9 @@
@@ -97,7 +97,7 @@ index ebeed35ff..8ee348647 100644
 +    auto& store = WebView::SuperbirdPasskeyStore::the();
 +    store.send_write = [](u64 request_id, ByteBuffer request) {
 +        if (auto* connection = ConnectionFromUI::the())
-+            connection->async_superbird_write_external_passkey(request_id, move(request));
++            connection->async_superbird_write_external_passkey(request_id, request.bytes());
 +    };
 +    store.set_external_passkeys(passkeys);
 +    secure_zero(passkeys.data(), passkeys.size());

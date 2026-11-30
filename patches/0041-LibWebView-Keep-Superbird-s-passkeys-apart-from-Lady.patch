@@ -48,7 +48,7 @@ diff --git a/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm b/Librari
 index 33e4c2440..ad9d99712 100644
 --- a/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm
 +++ b/Libraries/LibWebView/PlatformAuthenticatorBackendMacOS.mm
-@@ -21,7 +21,7 @@ namespace WebView {
+@@ -21,7 +21,7 @@
  //        use to the verification of the user, and in the Secure Enclave where there is one. The browser process then
  //        signs through the keychain and never holds the bytes of a private key. This needs the data protection
  //        keychain, which a build has only when it is signed with the entitlements for it.
@@ -57,7 +57,7 @@ index 33e4c2440..ad9d99712 100644
  
  static NSString* ns_string(StringView string)
  {
-@@ -133,8 +133,8 @@ public:
+@@ -133,8 +133,8 @@ virtual bool store_credential(PublicKeyCredentialSource const& credential) overr
          auto data = serialize_credential(credential);
          auto description = this->description(credential);
          auto label = credential.user_name.has_value() && !credential.user_name->is_empty()

@@ -112,7 +112,7 @@ void PasskeyBridge::push()
         return;
     }
     m_last_pushed_digest = digest;
-    hub->async_superbird_set_external_passkeys(MUST(ByteBuffer::copy(json.constData(), static_cast<size_t>(json.size()))));
+    hub->async_superbird_set_external_passkeys(ReadonlyBytes { reinterpret_cast<u8 const*>(json.constData()), static_cast<size_t>(json.size()) });
     cleanse(json);
 }
 
@@ -135,9 +135,9 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
         answer(false);
         return;
     }
-    auto finish = [this, answer](bool ok, std::string error) {
+    auto finish = [answer](bool ok, std::string error) {
         if (!ok)
-            warnln("Superbird: Bitwarden did not take a passkey change: {}", error);
+            warnln("Superbird: Bitwarden did not take a passkey change: {}", StringView { error.data(), error.size() });
         answer(ok);
     };
 
