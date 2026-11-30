@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:21:01 +0000
+Subject: [PATCH] UI/Qt: Tell Superbird which tabs a reopened tab or window
+ came from
+
+Reopening a closed unit (including the tabs a crash left open) creates
+fresh tabs with new session ids, so Superbird's sidecar stores, which
+key tree-tab parents and workspaces by the old ids, had nothing to
+match them against. Carry each closed tab's previous session id and the
+unit's id through ClosedSessionUnit, and hand them to the window's
+Superbird host once the tabs exist.
+
+diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
+index e2ff086b7..a0f91213b 100644
+--- a/UI/Qt/Application.cpp
++++ b/UI/Qt/Application.cpp
+@@ -1858,12 +1858,26 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+         return;
+ 
+     auto restore_tabs = [window = QPointer<BrowserWindow>(&window), unit_ids = AK::move(unit_ids)] {
+-        // A window that still shows only the new tab page it opened with is taken over by the tabs restored first.
++        // A window that still shows only the start page it opened with (the new tab page, or the welcome page on a
++        // first run) is taken over by the tabs restored first. Pinned tabs come back on their own at launch, so they
++        // don't count.
+         QPointer<Tab> new_tab_page;
+-        if (window && window->tab_count() == 1) {
+-            auto* tab = window->tab_at(0);
+-            if (tab->view().url() == Application::settings().new_tab_page_url() && !tab->view().navigate_back_action().enabled())
+-                new_tab_page = tab;
++        if (window) {
++            Tab* only_unpinned_tab = nullptr;
++            size_t unpinned_tab_count = 0;
++            for (int i = 0; i < window->tab_count(); ++i) {
++                auto* tab = window->tab_at(i);
++                if (tab->is_pinned())
++                    continue;
++                ++unpinned_tab_count;
++                only_unpinned_tab = tab;
++            }
++            if (unpinned_tab_count == 1) {
++                auto const& url = only_unpinned_tab->view().url();
++                auto is_start_page = url == Application::settings().new_tab_page_url() || url == URL::about_welcome();
++                if (is_start_page && !only_unpinned_tab->view().navigate_back_action().enabled())
++                    new_tab_page = only_unpinned_tab;
++            }
+         }
+ 
+         // NB: The units are listed most recently closed first, and reopening them oldest first keeps their order.
+@@ -1872,7 +1886,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+             Application::the().reopen_recently_closed_tab(window, unit_ids[i - 1], reopen_closed_window);
+         }
+ 
+-        if (new_tab_page && window->tab_count() > 1)
++        if (new_tab_page && window && window->tab_count() > 1)
+             window->close_tab_without_keeping_it(window->tab_index(new_tab_page));
+     };
+     auto question = tab_count == 1 ? QStringLiteral("Restore the tab you had open?") : qformatted("Restore the {} tabs you had open?", tab_count);
+@@ -2088,6 +2102,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+ 
+     QPointer<Tab> tab_to_activate;
+     i64 restored_tab_index = 0;
++    Vector<Superbird::ReopenedTab> reopened_tabs;
+     for (auto& closed_tab : unit.tabs) {
+         auto location = next_insertion_index.has_value() ? BrowserWindow::TabLocation::at_index(*next_insertion_index) : BrowserWindow::TabLocation::end();
+         auto& tab = window->create_new_tab(Web::HTML::ActivateTab::No, location);
+@@ -2096,6 +2111,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+ 
+         if (restored_tab_index == unit.active_tab_index)
+             tab_to_activate = &tab;
++        reopened_tabs.append({ .previous_session_tab_id = closed_tab.session_tab_id, .tab = &tab });
+ 
+         if (!closed_tab.history.has_value() || tab.view().restore_session_history_from_snapshot(closed_tab.history.release_value()).is_error())
+             tab.navigate(closed_tab.active_url);
+@@ -2115,6 +2131,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
+         if (auto index = window->tab_index(tab_to_activate); index >= 0)
+             window->activate_tab(index);
+     }
++    window->superbird().on_tabs_reopened(unit.id, reopened_tabs);
+ 
+     update_reopen_recently_closed_actions();
+ }
+diff --git a/UI/Qt/BrowserWindow.h b/UI/Qt/BrowserWindow.h
+index 9382d7e00..06f59d9e4 100644
+--- a/UI/Qt/BrowserWindow.h
++++ b/UI/Qt/BrowserWindow.h
+@@ -220,6 +220,8 @@ public:
+     Tab* tab_for_view(RemoteView const&) const;
+     Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id);
+     bool is_window_close_approved() const { return m_window_close_approved; }
++    // While the close check runs, it shows each tab in turn to ask its page, so the current tab changes without the user.
++    bool is_window_close_check_running() const { return m_window_close_coordinator.is_running(); }
+     void report_activation_to_session_store();
+     void cancel_window_close_preflight();
+     void on_tab_load_start(Tab&);
+diff --git a/UI/Qt/SessionStore.cpp b/UI/Qt/SessionStore.cpp
+index 61a8c0e03..8882630f3 100644
+--- a/UI/Qt/SessionStore.cpp
++++ b/UI/Qt/SessionStore.cpp
+@@ -1425,6 +1425,7 @@ ErrorOr<Vector<ClosedSessionTab>> SessionStore::PersistedStorage::take_closed_un
+                 .active_url = tab_row.active_url,
+                 .history = history.is_error() ? Optional<WebView::SessionHistorySnapshot> {} : Optional<WebView::SessionHistorySnapshot> { history.release_value() },
+                 .pinned = tab_row.pinned,
++                .session_tab_id = tab_row.tab_id,
+             });
+         }
+         return database->try_execute_bound_statement(statements.delete_session, [&](auto& bind) -> ErrorOr<void> {
+@@ -2407,6 +2408,7 @@ ErrorOr<Optional<ClosedSessionUnit>> SessionStore::take_closed_unit(SessionWindo
+         .source_tab_index = unit->source_tab_index,
+         .origin = unit->origin,
+         .geometry = unit->geometry,
++        .id = unit_id,
+     };
+ 
+     if (m_persisted_storage.has_value()) {
+@@ -2415,7 +2417,7 @@ ErrorOr<Optional<ClosedSessionUnit>> SessionStore::take_closed_unit(SessionWindo
+     } else {
+         auto taken = m_transient_storage.take_closed_unit(unit_id).release_value();
+         for (auto& tab : taken.tabs)
+-            result.tabs.append({ .active_url = move(tab.active_url), .history = move(tab.history), .pinned = tab.pinned });
++            result.tabs.append({ .active_url = move(tab.active_url), .history = move(tab.history), .pinned = tab.pinned, .session_tab_id = tab.tab_id });
+     }
+ 
+     if (result.tabs.is_empty())
+diff --git a/UI/Qt/SessionStore.h b/UI/Qt/SessionStore.h
+index b057fa837..bafbd074d 100644
+--- a/UI/Qt/SessionStore.h
++++ b/UI/Qt/SessionStore.h
+@@ -40,6 +40,7 @@ struct ClosedSessionTab {
+     URL::URL active_url;
+     Optional<WebView::SessionHistorySnapshot> history;
+     bool pinned { false };
++    Optional<SessionTabId> session_tab_id;
+ };
+ 
+ struct ClosedSessionUnit {
+@@ -55,6 +56,7 @@ struct ClosedSessionUnit {
+     Optional<i64> source_tab_index;
+     Origin origin { Origin::CloseAction };
+     Optional<SessionWindowGeometry> geometry;
++    SessionWindowId id { 0 };
+ };
+ 
+ // A closed tab or window as a list of them shows it: the page its active tab was on, and when it closed.

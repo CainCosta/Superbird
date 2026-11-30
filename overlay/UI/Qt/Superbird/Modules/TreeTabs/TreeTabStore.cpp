@@ -127,6 +127,25 @@ void TreeTabStore::sync_window_nodes(SessionWindowId window_id, ReadonlySpan<Per
         dbgln("TreeTabStore: failed to sync window {} tree state: {}", window_id, result.error());
 }
 
+static constexpr size_t MAXIMUM_REMEMBERED_CLOSED_TABS = 64;
+
+void TreeTabStore::remember_closed_tab(PersistedTreeNodeState const& state)
+{
+    m_closed_tabs.remove_all_matching([&](auto const& closed) { return closed.session_tab_id == state.session_tab_id; });
+    if (m_closed_tabs.size() >= MAXIMUM_REMEMBERED_CLOSED_TABS)
+        m_closed_tabs.remove(0);
+    m_closed_tabs.append(state);
+}
+
+Optional<PersistedTreeNodeState> TreeTabStore::take_closed_tab(SessionTabId session_tab_id)
+{
+    for (size_t i = 0; i < m_closed_tabs.size(); ++i) {
+        if (m_closed_tabs[i].session_tab_id == session_tab_id)
+            return m_closed_tabs.take(i);
+    }
+    return {};
+}
+
 void TreeTabStore::remove_tab(SessionTabId session_tab_id)
 {
     if (!m_database)

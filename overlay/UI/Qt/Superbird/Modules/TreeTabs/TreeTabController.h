@@ -11,6 +11,7 @@
 #include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <LibWebView/Settings.h>
+#include <UI/Qt/Superbird/Core/Module.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabModel.h>
 
 #include <QObject>
@@ -57,6 +58,7 @@ public:
     void on_settings_changed();
     void on_chrome_style_changed();
     void on_tabs_restored();
+    void on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> tabs);
 
     // Tree queries for Tab context menus and view rendering.
     bool has_children(Tab const& tab) const;

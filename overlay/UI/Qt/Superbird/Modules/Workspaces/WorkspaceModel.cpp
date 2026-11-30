@@ -301,6 +301,69 @@ WorkspaceModel WorkspaceModel::from_snapshot(Snapshot const& snapshot)
     return model;
 }
 
+bool WorkspaceModel::adopt_reopened_tabs(Snapshot const& saved, std::span<std::pair<TabKey, TabKey> const> reopened)
+{
+    auto saved_workspace_of = [&](TabKey old_key) -> std::optional<WorkspaceId> {
+        for (auto const& [tab, workspace] : saved.assignments) {
+            if (tab == old_key)
+                return workspace;
+        }
+        return {};
+    };
+    auto saved_workspace = [&](WorkspaceId id) -> Workspace const* {
+        for (auto const& workspace : saved.workspaces) {
+            if (workspace.id == id)
+                return &workspace;
+        }
+        return nullptr;
+    };
+
+    std::vector<std::pair<TabKey, WorkspaceId>> moves;
+    for (auto const& [old_key, new_key] : reopened) {
+        if (auto workspace = saved_workspace_of(old_key); workspace.has_value() && saved_workspace(*workspace))
+            moves.emplace_back(new_key, *workspace);
+    }
+    if (moves.empty())
+        return false;
+
+    // Only a window that never touched its workspaces (just the untouched Default) is fresh. A window whose only
+    // workspace was renamed or styled keeps it, and gets the reopened tabs merged in like any other.
+    auto is_fresh = m_workspaces.size() == 1
+        && m_workspaces.front().name == DEFAULT_WORKSPACE_NAME
+        && m_workspaces.front().icon.empty()
+        && !m_workspaces.front().tint.has_value();
+    if (is_fresh) {
+        // The window came back whole (or into a window that never made workspaces): its workspaces return as they were.
+        Snapshot restored_snapshot = saved;
+        restored_snapshot.assignments = moves;
+        auto restored = from_snapshot(restored_snapshot);
+        if (restored.m_workspaces.empty())
+            return false;
+        for (auto const& [tab, workspace] : m_tab_workspace) {
+            if (!restored.workspace_of(tab).has_value())
+                restored.add_tab(tab);
+        }
+        restored.m_pinned_tabs_are_global = m_pinned_tabs_are_global;
+        *this = std::move(restored);
+        return true;
+    }
+
+    for (auto const& [new_key, saved_id] : moves) {
+        auto const* workspace = saved_workspace(saved_id);
+        std::optional<WorkspaceId> target;
+        for (auto const& existing : m_workspaces) {
+            if (existing.name == clean_name(workspace->name)) {
+                target = existing.id;
+                break;
+            }
+        }
+        if (!target.has_value())
+            target = create_workspace(workspace->name, workspace->icon, workspace->tint);
+        add_tab(new_key, *target);
+    }
+    return true;
+}
+
 WorkspaceRows snapshot_to_rows(WindowKey window, WorkspaceModel::Snapshot const& snapshot)
 {
     WorkspaceRows rows;

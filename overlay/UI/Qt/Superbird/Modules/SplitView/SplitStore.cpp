@@ -95,7 +95,13 @@ Optional<ByteString> SplitStore::load_window(i64 window)
         m_statements.select_layout,
         [&](auto& bind) -> ErrorOr<void> { return bind("session_window_id"sv, window); },
         [&](Database::ResultRow& row) -> ErrorOr<void> {
-            layout = TRY(row.read_text("layout"sv, MAXIMUM_LAYOUT_BYTES)).to_byte_string();
+            // Older builds bound the layout as ByteString, which SQLite keeps as a BLOB.
+            if (auto text = row.read_text("layout"sv, MAXIMUM_LAYOUT_BYTES); !text.is_error()) {
+                layout = text.value().to_byte_string();
+            } else {
+                auto blob = TRY(row.read_blob("layout"sv, MAXIMUM_LAYOUT_BYTES));
+                layout = ByteString(blob.bytes());
+            }
             return {};
         });
     if (result.is_error())
@@ -117,7 +123,7 @@ void SplitStore::save_window(i64 window, Optional<ByteString> const& layout)
     if (layout.has_value()) {
         result = m_database->try_execute_bound_statement(m_statements.upsert_layout, [&](auto& bind) -> ErrorOr<void> {
             TRY(bind("session_window_id"sv, window));
-            TRY(bind("layout"sv, *layout));
+            TRY(bind("layout"sv, TRY(String::from_byte_string(*layout))));
             return {};
         });
     } else {

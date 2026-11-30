@@ -145,6 +145,11 @@ void TreeTabsModule::on_tabs_restored()
     m_controller->on_tabs_restored();
 }
 
+void TreeTabsModule::on_tabs_reopened(i64, ReadonlySpan<ReopenedTab> tabs)
+{
+    m_controller->on_tabs_reopened(tabs);
+}
+
 void TreeTabsModule::attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu)
 {
     auto* new_child_tab_action = new QAction("New &Child Tab", &tab);

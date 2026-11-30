@@ -268,6 +268,9 @@ void WorkspacesModule::load_restored_state()
         return;
     m_loaded = true;
 
+    // Restored tabs never pass through on_tab_added(), so give each its key now.
+    strip_order();
+
     auto rows = WorkspaceStore::the(m_window.is_private() == WebView::IsPrivate::Yes).load_window(*window_id);
     if (rows.workspaces.empty())
         return;
@@ -421,13 +424,55 @@ void WorkspacesModule::on_tabs_restored()
     changed();
 }
 
+// Reopened tabs (a closed window, or what a crash left open) have new session ids, so the store finds their workspaces
+// under their old window and old ids.
+void WorkspacesModule::on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab> tabs)
+{
+    if (!is_enabled())
+        return;
+    auto& store = WorkspaceStore::the(m_window.is_private() == WebView::IsPrivate::Yes);
+    auto rows = store.load_window(previous_window_id);
+    if (rows.workspaces.empty())
+        return;
+
+    std::vector<std::pair<Workspaces::TabKey, Workspaces::TabKey>> reopened;
+    for (auto const& tab : tabs) {
+        if (tab.previous_session_tab_id.has_value() && tab.tab)
+            reopened.emplace_back(*tab.previous_session_tab_id, key_for(*tab.tab));
+    }
+    // NB: Session ids are reused, so rows that know none of these tabs belong to some other, long-gone window.
+    if (!m_model.adopt_reopened_tabs(Workspaces::rows_to_snapshot(previous_window_id, rows), reopened))
+        return;
+    m_loaded = true;
+
+    // The old window is gone; its rows would only be found again by a window that reuses its id.
+    if (m_window.session_window_id() != previous_window_id)
+        store.save_window(previous_window_id, {});
+
+    // The window shows its current tab's workspace.
+    if (auto* current = m_window.current_tab()) {
+        if (auto workspace = m_model.workspace_of(key_for(*current)); workspace.has_value() && *workspace != m_model.active_workspace()) {
+            auto order = strip_order();
+            m_switching = true;
+            m_model.activate(*workspace, order);
+            m_switching = false;
+        }
+    }
+    changed();
+}
+
 bool WorkspacesModule::is_tab_hidden(Ladybird::Tab& tab) const
 {
     if (!is_enabled())
         return false;
+    // NB: Restored tabs never pass through on_tab_added(), so a tab may have no key yet; its session id is the key
+    //     key_for() would give it, and without one the model can't know it either.
     auto key = m_keys.get(&tab);
-    if (!key.has_value())
-        return false;
+    if (!key.has_value()) {
+        if (!tab.session_tab_id().has_value())
+            return false;
+        key = *tab.session_tab_id();
+    }
     return !m_model.is_visible(*key, tab.is_pinned());
 }
 

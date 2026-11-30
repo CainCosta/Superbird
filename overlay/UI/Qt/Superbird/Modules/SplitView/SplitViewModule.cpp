@@ -527,6 +527,42 @@ void SplitViewModule::on_tabs_restored()
     m_window.superbird().tab_markers_changed();
 }
 
+// A reopened window's tabs come back with new session ids, and its split is still saved under the old window's id with
+// the old tab ids, so it is rebuilt from the tabs that came back.
+void SplitViewModule::on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab> tabs)
+{
+    if (!is_enabled() || m_layout)
+        return;
+    auto& store = SplitStore::the(m_window.is_private() == WebView::IsPrivate::Yes);
+    auto text = store.load_window(previous_window_id);
+    if (!text.has_value())
+        return;
+
+    // NB: Session ids are reused, so a saved split that names none of these tabs belongs to some other window, and
+    //     deserializing drops any pane whose tab didn't come back.
+    auto restored = Split::SplitLayout::deserialize(std::string_view(text->characters(), text->length()),
+        [&](int64_t previous_session_tab_id) -> std::optional<Split::PaneId> {
+            for (auto const& reopened : tabs) {
+                if (reopened.tab && reopened.previous_session_tab_id == previous_session_tab_id)
+                    return pane_for(*reopened.tab);
+            }
+            return {};
+        });
+    if (!restored || restored->pane_count() < 2)
+        return;
+    m_layout = AK::move(*restored);
+
+    // The old window is gone; its row would only be found again by a window that reuses its id.
+    if (m_window.session_window_id() != previous_window_id)
+        store.save_window(previous_window_id, {});
+
+    if (auto* current = m_window.current_tab(); current && m_layout->contains(pane_for(*current))) {
+        show_split();
+        focus_pane(pane_for(*current));
+    }
+    layout_changed();
+}
+
 Optional<u32> SplitViewModule::tab_marker_rgb(Ladybird::Tab& tab) const
 {
     if (!m_layout)

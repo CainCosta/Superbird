@@ -473,6 +473,12 @@ void WindowHost::on_tabs_restored()
         module->on_tabs_restored();
 }
 
+void WindowHost::on_tabs_reopened(i64 previous_window_id, ReadonlySpan<ReopenedTab> tabs)
+{
+    for (auto& module : m_modules)
+        module->on_tabs_reopened(previous_window_id, tabs);
+}
+
 void WindowHost::attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu)
 {
     for (auto& module : m_modules)
