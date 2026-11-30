@@ -1337,8 +1337,9 @@ std::optional<std::string> BitwardenProvider::login_for_new_passkey(BitwardenPas
             continue;
         if (!UriMatcher::match_credential(site_url, login.summary).matched)
             continue;
-        bool has_passkey = std::any_of(m_passkeys.begin(), m_passkeys.end(), [&](auto const& existing) { return existing.cipher_id == id; });
-        if (has_passkey)
+        // NB: Counted in the server's copy, so that a passkey Superbird cannot read counts too.
+        auto raw_it = m_raw_ciphers.find(id);
+        if (raw_it == m_raw_ciphers.end() || BitwardenProtocol::stored_passkey_count(raw_it->second) > 0)
             continue;
         if (found.has_value())
             return std::nullopt;

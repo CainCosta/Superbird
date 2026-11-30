@@ -1204,13 +1204,16 @@ void test_bitwarden_passkeys()
     auto removed_login = BitwardenProtocol::decrypt_cipher(*removed_raw, *user_key, no_org_keys, "ana@example.com");
     assert(removed_login && removed_login->secret.password == "old-pass");
 
-    // Setting a passkey replaces the one the login had.
+    // A login that already has a passkey is never overwritten; one without gets the new passkey.
     BitwardenPasskey replacement = passkey;
     replacement.credential_id = long_id;
     replacement.counter = 0;
     BitwardenCipherEdit set;
     set.set_passkey = replacement;
-    auto replaced = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, set, *user_key, no_org_keys);
+    assert(BitwardenProtocol::stored_passkey_count(*raw) == 1);
+    assert(!BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *raw, set, *user_key, no_org_keys));
+    assert(BitwardenProtocol::stored_passkey_count(*removed_raw) == 0);
+    auto replaced = BitwardenProtocol::build_edit_cipher_request(endpoints, "token", *removed_raw, set, *user_key, no_org_keys);
     assert(replaced);
     auto replaced_raw = BitwardenProtocol::parse_single_cipher_response(200, replaced->body);
     auto replaced_keys = BitwardenProtocol::decrypt_passkeys(*replaced_raw, *user_key, no_org_keys);

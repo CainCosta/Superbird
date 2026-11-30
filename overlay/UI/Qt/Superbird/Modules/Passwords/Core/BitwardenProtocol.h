@@ -133,7 +133,8 @@ struct BitwardenPasskey {
 struct BitwardenCipherEdit {
     // The login fields as they should be after the update.
     std::optional<NewLogin> login;
-    // Puts the passkey in the login, in place of any passkey that it had (Bitwarden keeps one per login).
+    // Puts the passkey in a login that has none yet (Bitwarden keeps one per login). A login with any passkey, even
+    // one Superbird cannot read, is never changed this way.
     std::optional<BitwardenPasskey> set_passkey;
     // Takes the passkey with this credential ID out of the login.
     std::optional<std::vector<uint8_t>> remove_passkey_id;
@@ -290,6 +291,9 @@ public:
         BitwardenRawCipher const& cipher,
         BitwardenSymmetricKey const& user_key,
         std::map<std::string, BitwardenSymmetricKey> const& org_keys);
+
+    // How many passkeys the server's copy of a login holds, also ones that decrypt_passkeys leaves out.
+    static size_t stored_passkey_count(BitwardenRawCipher const& cipher);
 
     // Bitwarden's text form of a credential ID: a UUID when it is 16 bytes, else "b64." and base64url.
     static std::string passkey_credential_id_to_string(std::span<uint8_t const> credential_id);

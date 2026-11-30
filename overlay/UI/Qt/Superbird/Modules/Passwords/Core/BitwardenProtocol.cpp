@@ -1505,6 +1505,20 @@ std::string trim_slash(std::string_view url)
 
 }
 
+size_t BitwardenProtocol::stored_passkey_count(BitwardenRawCipher const& cipher)
+{
+    if (cipher.raw_json.empty())
+        return 0;
+    auto root = BwJsonParser(cipher.raw_json).parse();
+    if (!root)
+        return 0;
+    auto const* login = root->get_ci("login");
+    auto const* credentials = login ? login->get_ci("fido2Credentials") : nullptr;
+    if (!credentials || !credentials->is_array())
+        return 0;
+    return credentials->as_array()->size();
+}
+
 std::string BitwardenProtocol::passkey_credential_id_to_string(std::span<uint8_t const> credential_id)
 {
     if (credential_id.size() != 16)
@@ -1724,10 +1738,13 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
             });
         }
         if (edit.set_passkey.has_value()) {
+            // NB: Never replace a passkey, not even one that Superbird cannot read (another key type, or one that
+            //     does not decrypt): other Bitwarden clients may still sign in with it.
+            if (!credentials.empty())
+                return std::nullopt;
             auto node = encrypted_passkey_node(*edit.set_passkey, *key);
             if (!node)
                 return std::nullopt;
-            credentials.clear();
             credentials.push_back(std::move(*node));
         }
         credentials_node = BwJson { std::move(credentials) };
