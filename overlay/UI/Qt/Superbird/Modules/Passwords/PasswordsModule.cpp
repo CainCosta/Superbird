@@ -5,6 +5,7 @@
  */
 
 #include <AK/Array.h>
+#include <LibURL/Parser.h>
 #include <UI/Qt/Actions.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
@@ -31,8 +32,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
+#include <QTimer>
 
 #include <chrono>
+#include <memory>
 
 namespace Superbird {
 
@@ -46,10 +50,12 @@ constexpr StringView OPT_INLINE_DROPDOWN = "inline_dropdown"sv;
 constexpr StringView OPT_SAVE_PROMPTS = "save_prompts"sv;
 constexpr StringView OPT_PRIVATE_AUTOFILL = "private_window_autofill"sv;
 
-constexpr Array<ModuleChoice, 4> AUTO_LOCK_CHOICES { {
+constexpr Array<ModuleChoice, 6> AUTO_LOCK_CHOICES { {
     { .value = "5m"sv, .label = "5 minutes"sv },
     { .value = "15m"sv, .label = "15 minutes"sv },
     { .value = "60m"sv, .label = "1 hour"sv },
+    { .value = "4h"sv, .label = "4 hours"sv },
+    { .value = "24h"sv, .label = "1 day"sv },
     { .value = "never"sv, .label = "On quit"sv },
 } };
 
@@ -57,7 +63,7 @@ constexpr Array<ModuleOption, 7> OPTIONS { {
     { .id = OPT_PROVIDER_BITWARDEN, .label = "Bitwarden / Vaultwarden"sv, .description = "Native zero-knowledge client for Bitwarden Cloud (US/EU) and self-hosted Vaultwarden."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_LOCAL_VAULT, .label = "Built-in Local Vault"sv, .description = "Encrypted local vault in Passwords.db with Argon2id + AES-256-GCM and CSV import/export."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PROVIDER_ONEPASSWORD, .label = "1Password (CLI v2)"sv, .description = "Connect to the running 1Password desktop app through its official command-line tool (op)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
-    { .id = OPT_AUTO_LOCK_TIMEOUT, .label = "Auto-lock vaults after"sv, .description = "Lock unlocked vaults and cleanse keys from memory after inactivity."sv, .kind = ModuleOption::Kind::Choice, .default_value = "15m"sv, .choices = AUTO_LOCK_CHOICES.span() },
+    { .id = OPT_AUTO_LOCK_TIMEOUT, .label = "Auto-lock vaults after"sv, .description = "Lock unlocked vaults and cleanse keys from memory after this long without using the browser."sv, .kind = ModuleOption::Kind::Choice, .default_value = "15m"sv, .choices = AUTO_LOCK_CHOICES.span() },
     { .id = OPT_INLINE_DROPDOWN, .label = "Show inline autofill dropdown"sv, .description = "Anchor a matching logins menu below focused username, password, and OTP fields."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_SAVE_PROMPTS, .label = "Offer to save and update logins"sv, .description = "Show a bar to save new logins or update changed passwords after form submission (never in private windows)."sv, .kind = ModuleOption::Kind::Switch, .default_value = "true"sv },
     { .id = OPT_PRIVATE_AUTOFILL, .label = "Allow autofill in private windows"sv, .description = "Off by default. Private windows never offer to save passwords."sv, .kind = ModuleOption::Kind::Switch, .default_value = "false"sv },
@@ -307,8 +313,10 @@ void PasswordsModule::attach_view(TabState& state)
     tab->location_edit().add_page_action(action);
 
     state.navigation_listener_id = tab->view().add_navigation_listener({
-        .on_load_start = [this, tab_ptr = QPointer(tab)](URL::URL const&) {
+        .on_load_start = [this, tab_ptr = QPointer(tab)](URL::URL const& url) {
             if (!tab_ptr)
+                return;
+            if (finish_duo_in(*tab_ptr, url))
                 return;
             hide_inline_popover();
             if (auto* st = state_for(tab_ptr.data())) {
@@ -318,8 +326,10 @@ void PasswordsModule::attach_view(TabState& state)
                 update_action(*st);
             }
         },
-        .on_load_finish = [this, tab_ptr = QPointer(tab)](URL::URL const&) {
+        .on_load_finish = [this, tab_ptr = QPointer(tab)](URL::URL const& url) {
             if (!tab_ptr)
+                return;
+            if (finish_duo_in(*tab_ptr, url))
                 return;
             if (auto* st = state_for(tab_ptr.data()))
                 update_action(*st);
@@ -512,6 +522,15 @@ void PasswordsModule::handle_focused_field_changed(
                 fill_credential(*current, cred);
         };
         m_inline_popover->on_request_unlock = [this] {
+            hide_inline_popover();
+            // With Touch ID set up, unlock right here; the dropdown comes back on the next focus.
+            if (unlock_with_biometrics([this](bool ok) {
+                    if (!ok) {
+                        if (auto* current = m_window.current_tab())
+                            open_popover(*current);
+                    }
+                }))
+                return;
             if (auto* current = m_window.current_tab())
                 open_popover(*current);
         };
@@ -739,9 +758,51 @@ void PasswordsModule::open_popover(Ladybird::Tab& tab, bool focus_search, bool s
         m_popover->focus_search();
 }
 
+bool PasswordsModule::unlock_with_biometrics(Function<void(bool ok)> on_done)
+{
+    auto& svc = Passwords::PasswordManagerService::the();
+    for (auto* p : svc.enabled_providers()) {
+        if (p->kind() == Passwords::ProviderKind::OnePassword || p->status() != Passwords::ProviderState::Locked)
+            continue;
+        if (!p->capabilities().supports_biometric_unlock)
+            continue;
+        Passwords::UnlockRequest req;
+        req.method = Passwords::UnlockMethod::Biometric;
+        auto shared_done = std::make_shared<Function<void(bool)>>(move(on_done));
+        p->unlock(req, [shared_done](bool ok, std::string) {
+            if (*shared_done)
+                (*shared_done)(ok);
+        });
+        return true;
+    }
+    return false;
+}
+
+bool PasswordsModule::finish_duo_in(Ladybird::Tab& tab, URL::URL const& url)
+{
+    if (!Passwords::PasswordManagerService::the().offer_navigation(url_to_std_string(url)))
+        return false;
+    // The Duo window has done its job; close its tab before the page hands off to bitwarden://.
+    QTimer::singleShot(0, &m_window, [this, tab_ptr = QPointer(&tab)] {
+        if (!tab_ptr)
+            return;
+        if (auto index = m_window.tab_index(tab_ptr.data()); index >= 0)
+            m_window.request_to_close_tab(index);
+    });
+    return true;
+}
+
 void PasswordsModule::open_setup_dialog(Passwords::ProviderKind initial_tab)
 {
     Passwords::ProviderSetupDialog dialog(&m_window, initial_tab);
+    // Block only this window, so Duo's sign-in window stays usable while the dialog waits.
+    dialog.setWindowModality(Qt::WindowModal);
+    dialog.on_open_url = [](QString const& url) {
+        auto parsed = URL::Parser::basic_parse(ak_string_from_qstring(url));
+        if (!parsed.has_value())
+            return;
+        Ladybird::Application::the().new_window({ parsed.release_value() }, {}, Ladybird::BrowserWindow::IsPopupWindow::Yes);
+    };
     m_setup_dialog = &dialog;
     dialog.exec();
     m_setup_dialog = nullptr;
@@ -755,7 +816,17 @@ void PasswordsModule::autofill_top_match_or_open(Ladybird::Tab& tab)
 
     auto& svc = Passwords::PasswordManagerService::the();
     if (!svc.any_provider_unlocked()) {
-        open_popover(tab);
+        // The autofill shortcut goes straight to Touch ID when a vault has it, then fills.
+        bool started = unlock_with_biometrics([this, tab_ptr = QPointer(&tab)](bool ok) {
+            if (!tab_ptr)
+                return;
+            if (ok && Passwords::PasswordManagerService::the().any_provider_unlocked())
+                autofill_top_match_or_open(*tab_ptr);
+            else
+                open_popover(*tab_ptr);
+        });
+        if (!started)
+            open_popover(tab);
         return;
     }
 

@@ -53,6 +53,7 @@ private:
     void fit_to_contents();
     void regenerate_password();
     void update_totp_countdowns();
+    void add_account_notices();
 
     std::string m_page_url;
     QPushButton* m_tab_logins_btn { nullptr };
@@ -67,6 +68,8 @@ private:
     QWidget* m_list_container { nullptr };
     QVBoxLayout* m_list_layout { nullptr };
     QLabel* m_feedback_label { nullptr };
+    // Providers just unlocked with their password, offered Touch ID for next time.
+    std::vector<ProviderKind> m_biometric_offers;
 
     // Generator tab
     QLineEdit* m_gen_output { nullptr };

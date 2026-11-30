@@ -745,6 +745,7 @@ void test_mock_bitwarden_server_e2e()
     assert(listen(listen_fd, 16) == 0);
 
     std::atomic<bool> stop { false };
+    std::atomic<int> email_codes_sent { 0 };
     std::string stored_created_body;
     std::string stored_updated_body;
 
@@ -818,11 +819,14 @@ void test_mock_bitwarden_server_e2e()
                         resp_body = R"({"error":"invalid_grant"})";
                     }
                 } else if (body.find("grant_type=password") != std::string::npos) {
-                    if (body.find("twoFactorToken=123456") != std::string::npos && body.find("newDeviceOtp=998877") != std::string::npos) {
+                    bool remembered = body.find("twoFactorProvider=5") != std::string::npos && body.find("twoFactorToken=rem-1") != std::string::npos;
+                    if (remembered || (body.find("twoFactorToken=123456") != std::string::npos && body.find("newDeviceOtp=998877") != std::string::npos)) {
                         status = 200;
+                        bool issue_remember = !remembered && body.find("twoFactorRemember=1") != std::string::npos;
                         resp_body = std::string(R"({"access_token":"tok-full","refresh_token":"ref-001","expires_in":3600,"Key":")")
                             + BitwardenProtocol::json_escape(*protected_user_key)
                             + R"(","PrivateKey":")" + BitwardenProtocol::json_escape(*enc_private_key)
+                            + (issue_remember ? R"(","TwoFactorToken":"rem-1)" : "")
                             + R"(","Kdf":1,"KdfIterations":2,"KdfMemory":1,"KdfParallelism":1})";
                     } else if (body.find("twoFactorToken=123456") != std::string::npos) {
                         status = 400;
@@ -832,6 +836,15 @@ void test_mock_bitwarden_server_e2e()
                         resp_body = R"({"error":"invalid_grant","error_description":"Two factor required.","TwoFactorProviders2":{"0":null,"1":{"Email":"a***@vault.local"}}})";
                     }
                 }
+            } else if (method == "POST" && (path == "/api/two-factor/send-email-login" || path == "/api/accounts/resend-new-device-otp")) {
+                // Both are anonymous and scope the code to the Device-Identifier header.
+                bool ok = req_raw.find("Device-Identifier: dev-1") != std::string::npos
+                    && body.find("\"email\":\"alice@vault.local\"") != std::string::npos
+                    && body.find("\"masterPasswordHash\":\"" + *expected_mp_hash + "\"") != std::string::npos;
+                status = ok ? 200 : 400;
+                resp_body = ok ? "" : R"({"message":"bad request"})";
+                if (ok && path.ends_with("send-email-login"))
+                    email_codes_sent.fetch_add(1);
             } else if (method == "GET" && path.starts_with("/api/sync")) {
                 if (req_raw.find("Authorization: Bearer tok-full") != std::string::npos) {
                     status = 200;
@@ -890,16 +903,36 @@ void test_mock_bitwarden_server_e2e()
     auto tok1 = BitwardenProtocol::parse_token_response(tok1_reply.status, tok1_reply.body);
     assert(!tok1.ok && tok1.challenge.has_value() && !tok1.challenge->is_new_device_verification);
     assert(tok1.challenge->available_providers.size() == 2 && tok1.challenge->available_providers[0] == 0);
+    assert(tok1.challenge->email_hint == "a***@vault.local");
+    assert(tok1.challenge->preferred_provider(false) == BitwardenTwoFactorProvider::Authenticator);
 
     // 3. Retry with 2FA -> New Device Verification challenge
     auto tok2_reply = send_loopback_http(port, BitwardenProtocol::build_password_token_request(endpoints, email, *expected_mp_hash, "dev-1", "Superbird", 0, "123456"));
     auto tok2 = BitwardenProtocol::parse_token_response(tok2_reply.status, tok2_reply.body);
     assert(!tok2.ok && tok2.challenge.has_value() && tok2.challenge->is_new_device_verification);
+    assert(!tok2.error.empty() && tok2.error == tok2.challenge->message);
 
     // 4. Retry with 2FA + newDeviceOtp -> full token + protected symmetric key
     auto tok3_reply = send_loopback_http(port, BitwardenProtocol::build_password_token_request(endpoints, email, *expected_mp_hash, "dev-1", "Superbird", 0, "123456", "998877"));
     auto tok3 = BitwardenProtocol::parse_token_response(tok3_reply.status, tok3_reply.body);
     assert(tok3.ok && tok3.access_token == "tok-full" && tok3.refresh_token == "ref-001");
+
+    // 4b. Asking to remember the device returns a TwoFactorToken that skips two-step login next time.
+    auto rem_reply = send_loopback_http(port, BitwardenProtocol::build_password_token_request(endpoints, email, *expected_mp_hash, "dev-1", "Superbird", 0, "123456", "998877", true));
+    auto rem_tok = BitwardenProtocol::parse_token_response(rem_reply.status, rem_reply.body);
+    assert(rem_tok.ok && rem_tok.two_factor_remember_token == "rem-1");
+    assert(tok3.two_factor_remember_token.empty());
+    auto skip_reply = send_loopback_http(port, BitwardenProtocol::build_password_token_request(endpoints, email, *expected_mp_hash, "dev-1", "Superbird", static_cast<int>(BitwardenTwoFactorProvider::Remember), "rem-1", std::nullopt, true));
+    auto skip_tok = BitwardenProtocol::parse_token_response(skip_reply.status, skip_reply.body);
+    assert(skip_tok.ok && skip_tok.access_token == "tok-full" && skip_tok.two_factor_remember_token.empty());
+
+    // 4c. Email codes and new-device codes are asked for explicitly, from this device.
+    auto email_reply = send_loopback_http(port, BitwardenProtocol::build_send_email_login_request(endpoints, email, *expected_mp_hash, "dev-1"));
+    assert(email_reply.status == 200 && email_codes_sent.load() == 1);
+    auto wrong_device = send_loopback_http(port, BitwardenProtocol::build_send_email_login_request(endpoints, email, *expected_mp_hash, "dev-2"));
+    assert(wrong_device.status == 400 && email_codes_sent.load() == 1);
+    auto resend_reply = send_loopback_http(port, BitwardenProtocol::build_resend_new_device_otp_request(endpoints, email, *expected_mp_hash, "dev-1"));
+    assert(resend_reply.status == 200);
 
     // 5. API Key login path
     auto api_reply = send_loopback_http(port, BitwardenProtocol::build_api_key_token_request(endpoints, "user.test", "sec123", "dev-1", "Superbird"));
@@ -910,6 +943,12 @@ void test_mock_bitwarden_server_e2e()
     auto ref_reply = send_loopback_http(port, BitwardenProtocol::build_refresh_token_request(endpoints, tok3.refresh_token));
     auto ref_tok = BitwardenProtocol::parse_token_response(ref_reply.status, ref_reply.body);
     assert(ref_tok.ok && ref_tok.access_token == "tok-refreshed" && ref_tok.refresh_token == "ref-002");
+    // A refresh token the server no longer accepts ends the session for good.
+    auto dead_reply = send_loopback_http(port, BitwardenProtocol::build_refresh_token_request(endpoints, "ref-expired"));
+    auto dead_tok = BitwardenProtocol::parse_token_response(dead_reply.status, dead_reply.body);
+    assert(!dead_tok.ok && dead_tok.credentials_rejected);
+    auto bad_api = send_loopback_http(port, BitwardenProtocol::build_api_key_token_request(endpoints, "user.test", "wrong", "dev-1", "Superbird"));
+    assert(BitwardenProtocol::parse_token_response(bad_api.status, bad_api.body).credentials_rejected);
 
     // 7. Sync + decrypt user key + RSA-OAEP org key + per-cipher key + org cipher
     auto sync_reply = send_loopback_http(port, BitwardenProtocol::build_sync_request(endpoints, tok3.access_token));
@@ -969,6 +1008,104 @@ void test_mock_bitwarden_server_e2e()
     std::cout << "  [PASS] Mock Bitwarden/Vaultwarden HTTP server E2E (prelogin -> 2FA/newDeviceOtp/APIKey/refresh -> sync -> decrypt -> create/update)\n";
 }
 
+void test_bitwarden_two_factor_details()
+{
+    // A challenge as Bitwarden's server builds it: every enabled method with its own details.
+    std::string challenge_json = R"({
+      "error":"invalid_grant","error_description":"Two factor required.",
+      "TwoFactorProviders":["0","1","2","7"],
+      "TwoFactorProviders2":{
+        "0":null,
+        "1":{"Email":"c***@example.com"},
+        "2":{"Host":"api-1234abcd.duosecurity.com","AuthUrl":"https://api-1234abcd.duosecurity.com/oauth/v1/authorize?client_id=x&request=y"},
+        "7":{"challenge":"q83vEjRWeJA","timeout":60000,"rpId":"bitwarden.com","allowCredentials":[{"type":"public-key","id":"AAEC"}],"userVerification":"discouraged","extensions":{"appid":"https://vault.bitwarden.com/app-id.json"}}
+      },
+      "SsoEmail2faSessionToken":"sso-tok","Email":"caio@example.com",
+      "MasterPasswordPolicy":{"Object":"masterPasswordPolicy"}
+    })";
+    auto res = BitwardenProtocol::parse_token_response(400, challenge_json);
+    assert(!res.ok && res.challenge.has_value());
+    auto const& c = *res.challenge;
+    assert(c.available_providers == (std::vector<int> { 0, 1, 2, 7 }));
+    assert(c.email_hint == "c***@example.com");
+    assert(c.duo_auth_url.starts_with("https://api-1234abcd.duosecurity.com/oauth/v1/authorize"));
+    assert(c.sso_email_2fa_session_token == "sso-tok");
+    assert(c.webauthn_options_json.find("\"challenge\":\"q83vEjRWeJA\"") != std::string::npos);
+    assert(c.webauthn_options_json.find("\"timeout\":60000") != std::string::npos);
+    assert(c.webauthn_options_json.find("\"allowCredentials\":[{\"id\":\"AAEC\",\"type\":\"public-key\"}]") != std::string::npos);
+    // Security keys rank above Duo once supported; until then Duo comes first.
+    assert(c.preferred_provider(true) == BitwardenTwoFactorProvider::WebAuthn);
+    assert(c.preferred_provider(false) == BitwardenTwoFactorProvider::Duo);
+
+    // An organization's Duo wins over the member's own.
+    auto org = BitwardenProtocol::parse_token_response(400, R"({"TwoFactorProviders2":{"2":{"AuthUrl":"https://api-aaaa.duosecurity.com/a"},"6":{"AuthUrl":"https://api-bbbb.duosecurity.com/b"}}})");
+    assert(org.challenge && org.challenge->duo_auth_url == "https://api-bbbb.duosecurity.com/b");
+    assert(org.challenge->preferred_provider(false) == BitwardenTwoFactorProvider::OrganizationDuo);
+
+    // New-device verification keeps its message after the challenge moves into the result.
+    auto nd = BitwardenProtocol::parse_token_response(400, R"({"error":"invalid_grant","error_description":"New device verification required","ErrorModel":{"Message":"new device verification required","Object":"error"}})");
+    assert(nd.challenge && nd.challenge->is_new_device_verification && !nd.challenge->message.empty() && nd.error == nd.challenge->message);
+    // A wrong password is an error, not a challenge.
+    auto wrong = BitwardenProtocol::parse_token_response(400, R"({"error":"invalid_grant","error_description":"invalid_username_or_password","ErrorModel":{"Message":"Username or password is incorrect. Try again."}})");
+    assert(!wrong.challenge && wrong.error == "Username or password is incorrect. Try again.");
+    auto server_error = BitwardenProtocol::parse_token_response(500, R"({"message":"oops"})");
+    assert(!server_error.credentials_rejected);
+
+    // Remember tokens are sent as provider 5, never asking to remember again.
+    auto endpoints = BitwardenEndpoints::for_region(BitwardenRegion::EU);
+    assert(endpoints.vault_url == "https://vault.bitwarden.eu");
+    auto remember_req = BitwardenProtocol::build_password_token_request(endpoints, "a@b.c", "hash", "dev", "Superbird", 5, "rem", std::nullopt, true);
+    assert(remember_req.body.find("twoFactorProvider=5&twoFactorToken=rem&twoFactorRemember=0") != std::string::npos);
+    auto totp_req = BitwardenProtocol::build_password_token_request(endpoints, "a@b.c", "hash", "dev", "Superbird", 0, "123456", std::nullopt, true);
+    assert(totp_req.body.find("twoFactorRemember=1") != std::string::npos);
+
+    auto email_req = BitwardenProtocol::build_send_email_login_request(endpoints, "A@B.c", "hash", "dev-9", "sso");
+    assert(email_req.url == "https://api.bitwarden.eu/two-factor/send-email-login");
+    assert(email_req.body == R"({"email":"a@b.c","masterPasswordHash":"hash","deviceIdentifier":"dev-9","ssoEmail2FaSessionToken":"sso"})");
+    bool has_device_header = false;
+    for (auto const& [k, v] : email_req.headers)
+        has_device_header |= (k == "Device-Identifier" && v == "dev-9");
+    assert(has_device_header);
+    auto resend = BitwardenProtocol::build_resend_new_device_otp_request(endpoints, "a@b.c", "hash", "dev-9");
+    assert(resend.url == "https://api.bitwarden.eu/accounts/resend-new-device-otp");
+
+    // Duo hands back code and state on the web vault's connector page.
+    auto us = BitwardenEndpoints::for_region(BitwardenRegion::US);
+    assert(BitwardenProtocol::duo_token_from_redirect("https://vault.bitwarden.com/duo-redirect-connector.html?client=desktop&code=abc%2B1&state=xyz", us) == std::optional<std::string>("abc+1|xyz"));
+    assert(BitwardenProtocol::duo_token_from_redirect("bitwarden://duo-callback?code=c1&state=s1", us) == std::optional<std::string>("c1|s1"));
+    assert(!BitwardenProtocol::duo_token_from_redirect("https://vault.bitwarden.eu/duo-redirect-connector.html?code=a&state=b", us));
+    assert(!BitwardenProtocol::duo_token_from_redirect("https://evil.example/duo-redirect-connector.html?code=a&state=b", us));
+    assert(!BitwardenProtocol::duo_token_from_redirect("https://vault.bitwarden.com/duo-redirect-connector.html?code=a", us));
+    assert(!BitwardenProtocol::duo_token_from_redirect("https://vault.bitwarden.com/other.html?code=a&state=b", us));
+    auto self_hosted = BitwardenEndpoints::for_region(BitwardenRegion::Custom, "https://Example.com/bw/");
+    assert(BitwardenProtocol::duo_token_from_redirect("https://example.com/bw/duo-redirect-connector.html?code=a&state=b#x", self_hosted) == std::optional<std::string>("a|b"));
+
+    assert(BitwardenProtocol::is_valid_duo_auth_url("https://api-1234abcd.duosecurity.com/oauth/v1/authorize?x=1"));
+    assert(BitwardenProtocol::is_valid_duo_auth_url("https://api-9f.duofederal.com/x"));
+    assert(!BitwardenProtocol::is_valid_duo_auth_url("http://api-1234abcd.duosecurity.com/x"));
+    assert(!BitwardenProtocol::is_valid_duo_auth_url("https://api-12.duosecurity.com.evil.com/x"));
+    assert(!BitwardenProtocol::is_valid_duo_auth_url("https://user@api-12.duosecurity.com/x"));
+    assert(!BitwardenProtocol::is_valid_duo_auth_url("https://api-12.duosecurity.com:8443/x"));
+    assert(!BitwardenProtocol::is_valid_duo_auth_url("https://evil.com/api-12.duosecurity.com"));
+
+    // Security keys: the options become a CTAP request, and the answer becomes Bitwarden's token.
+    auto wa = BitwardenProtocol::parse_webauthn_options(c.webauthn_options_json);
+    assert(wa.has_value() && wa->rp_id == "bitwarden.com" && wa->challenge == "q83vEjRWeJA");
+    assert(wa->app_id == "https://vault.bitwarden.com/app-id.json" && wa->user_verification == "discouraged");
+    assert(wa->allow_credential_ids.size() == 1 && wa->allow_credential_ids[0] == (std::vector<uint8_t> { 0, 1, 2 }));
+    assert(!BitwardenProtocol::parse_webauthn_options(R"({"challenge":"abc","rpId":"bitwarden.com","allowCredentials":[]})"));
+    assert(BitwardenProtocol::webauthn_origin(us) == "https://vault.bitwarden.com");
+    assert(BitwardenProtocol::webauthn_origin(self_hosted) == "https://example.com");
+    auto client_data = BitwardenProtocol::build_webauthn_client_data(wa->challenge, "https://vault.bitwarden.com");
+    assert(client_data == R"({"type":"webauthn.get","challenge":"q83vEjRWeJA","origin":"https://vault.bitwarden.com","crossOrigin":false})");
+    assert(BitwardenProtocol::sha256("abc").size() == 32 && BitwardenProtocol::sha256("abc")[0] == 0xba);
+    std::vector<uint8_t> cred { 0xfb, 0xff }, auth { 1, 2, 3 }, sig { 0xff };
+    auto wa_token = BitwardenProtocol::build_webauthn_token(cred, auth, "{}", sig, true);
+    assert(wa_token == R"({"id":"-_8","rawId":"-_8","type":"public-key","extensions":{"appid":true},"response":{"authenticatorData":"AQID","clientDataJson":"e30","signature":"_w"}})");
+
+    std::cout << "  [PASS] Bitwarden two-step login details (methods, remember device, email codes, Duo redirect)\n";
+}
+
 } // namespace
 
 int main()
@@ -984,6 +1121,7 @@ int main()
     test_csv_transfer();
     test_onepassword_parser();
     test_passwords_actions();
+    test_bitwarden_two_factor_details();
     test_mock_bitwarden_server_e2e();
     std::cout << "All TestPasswords checks passed!\n";
     return 0;
