@@ -321,14 +321,17 @@ QWidget* ProviderSetupDialog::build_local_vault_tab()
         auto& lv = PasswordManagerService::the().local_vault();
         if (!lv.is_configured())
             return;
-        if (lv.enable_biometric_unlock(checked)) {
+        bool ok = lv.enable_biometric_unlock(checked);
+        // Refresh first (it resets the checkbox to the stored setting and rewrites the status
+        // line for an unlocked vault), then show what happened so the message isn't overwritten.
+        refresh_status_labels();
+        if (ok) {
             m_lv_status->setText(checked ? "Touch ID / OS Keyring unlock turned on." : "Touch ID / OS Keyring unlock turned off.");
         } else {
             m_lv_status->setText(lv.status() == ProviderState::Unlocked
                     ? "Couldn't save the vault key to the OS keyring."
                     : "Unlock Local Vault to change Touch ID / OS Keyring unlock.");
         }
-        refresh_status_labels();
     });
 
     m_lv_status = new QLabel(page);
