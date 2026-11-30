@@ -6,28 +6,164 @@ Subject: [PATCH] UI/Qt: Title the dialogs of the browser's own pages Superbird
 A confirm on about:settings was titled "about:// says" and offered to
 block further dialogs from the page, as if a site had raised it.
 
-diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
-index c4364af8f..5280e4ac4 100644
---- a/UI/Qt/Tab.cpp
-+++ b/UI/Qt/Tab.cpp
-@@ -19,6 +19,8 @@
- #include <LibWebView/URL.h>
- #include <LibWebView/Utilities.h>
- #include <LibWebView/WebContentClient.h>
+diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
+index f1583bb50..9f2c4d783 100644
+--- a/Services/Hub/HubClient.ipc
++++ b/Services/Hub/HubClient.ipc
+@@ -389,9 +389,9 @@ endpoint HubClient
+     view_enter_tooltip_area(u64 view_id, ByteString tooltip) =|
+     view_leave_tooltip_area(u64 view_id) =|
+     view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) =|
+-    view_request_alert(u64 view_id, Utf16String message) =|
+-    view_request_confirm(u64 view_id, Utf16String message) =|
+-    view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value) =|
++    view_request_alert(u64 view_id, Utf16String message, bool is_browser_page) =|
++    view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page) =|
++    view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page) =|
+     view_request_set_prompt_text(u64 view_id, Utf16String message) =|
+     view_before_browser_initiated_navigation(u64 view_id) =|
+     view_request_accept_dialog(u64 view_id) =|
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+index b69285f25..7903e42b2 100644
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -8,6 +8,8 @@
+ #include <Hub/ConnectionFromUI.h>
+ #include <Hub/View.h>
+ #include <LibWebView/PageTranslation.h>
 +#include <LibWebView/WebContentPage.h>
 +#include <LibWebView/WebUI.h>
- #include <UI/Qt/Application.h>
- #include <UI/Qt/ApplicationActions.h>
- #include <UI/Qt/BookmarkPopover.h>
-@@ -414,15 +416,26 @@ void Tab::initialize(Optional<u64> hub_view_id)
+ 
+ namespace Hub {
+ 
+@@ -491,24 +493,30 @@ void View::forward_callbacks_to_ui(bool is_tab)
+         }
+     };
+ 
+-    on_request_alert = [this](auto const&... arguments) {
++    // NB: The browser's own pages (about:settings and the like) are part of the browser. Only a page that holds the
++    //     browser's WebUI channel counts: an about:blank popup that a site scripts is the site's.
++    auto is_browser_page = [this] {
++        return url().scheme() == "about"sv && page().web_ui();
++    };
++
++    on_request_alert = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_alert(view_id(), arguments...);
++            ui->async_view_request_alert(view_id(), arguments..., is_browser_page());
+         }
+     };
+ 
+-    on_request_confirm = [this](auto const&... arguments) {
++    on_request_confirm = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_confirm(view_id(), arguments...);
++            ui->async_view_request_confirm(view_id(), arguments..., is_browser_page());
+         }
+     };
+ 
+-    on_request_prompt = [this](auto const&... arguments) {
++    on_request_prompt = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_prompt(view_id(), arguments...);
++            ui->async_view_request_prompt(view_id(), arguments..., is_browser_page());
+         }
+     };
+ 
+diff --git a/UI/Qt/HubConnection.cpp b/UI/Qt/HubConnection.cpp
+index 2e003218f..ded21ef39 100644
+--- a/UI/Qt/HubConnection.cpp
++++ b/UI/Qt/HubConnection.cpp
+@@ -1088,22 +1088,28 @@ void HubConnection::view_content_blocking_change(u64 view_id, WebView::ContentBl
+         view->on_content_blocking_change(move(snapshot));
+ }
+ 
+-void HubConnection::view_request_alert(u64 view_id, Utf16String message)
++void HubConnection::view_request_alert(u64 view_id, Utf16String message, bool is_browser_page)
+ {
+-    if (auto* view = RemoteView::find(view_id); view && view->on_request_alert)
++    if (auto* view = RemoteView::find(view_id); view && view->on_request_alert) {
++        view->set_dialog_is_from_browser_page(is_browser_page);
+         view->on_request_alert(move(message));
++    }
+ }
+ 
+-void HubConnection::view_request_confirm(u64 view_id, Utf16String message)
++void HubConnection::view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page)
+ {
+-    if (auto* view = RemoteView::find(view_id); view && view->on_request_confirm)
++    if (auto* view = RemoteView::find(view_id); view && view->on_request_confirm) {
++        view->set_dialog_is_from_browser_page(is_browser_page);
+         view->on_request_confirm(move(message));
++    }
+ }
+ 
+-void HubConnection::view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value)
++void HubConnection::view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page)
+ {
+-    if (auto* view = RemoteView::find(view_id); view && view->on_request_prompt)
++    if (auto* view = RemoteView::find(view_id); view && view->on_request_prompt) {
++        view->set_dialog_is_from_browser_page(is_browser_page);
+         view->on_request_prompt(move(message), move(default_value));
++    }
+ }
+ 
+ void HubConnection::view_request_set_prompt_text(u64 view_id, Utf16String message)
+diff --git a/UI/Qt/HubConnection.h b/UI/Qt/HubConnection.h
+index dcf8e4b68..19beeebb9 100644
+--- a/UI/Qt/HubConnection.h
++++ b/UI/Qt/HubConnection.h
+@@ -217,9 +217,9 @@ private:
+     virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
+     virtual void view_leave_tooltip_area(u64 view_id) override;
+     virtual void view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) override;
+-    virtual void view_request_alert(u64 view_id, Utf16String message) override;
+-    virtual void view_request_confirm(u64 view_id, Utf16String message) override;
+-    virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value) override;
++    virtual void view_request_alert(u64 view_id, Utf16String message, bool is_browser_page) override;
++    virtual void view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page) override;
++    virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page) override;
+     virtual void view_request_set_prompt_text(u64 view_id, Utf16String message) override;
+     virtual void view_before_browser_initiated_navigation(u64 view_id) override;
+     virtual void view_request_accept_dialog(u64 view_id) override;
+diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
+index 4726a3c9e..7918c6ebb 100644
+--- a/UI/Qt/RemoteView.h
++++ b/UI/Qt/RemoteView.h
+@@ -264,6 +264,10 @@ public:
+ 
+     bool scales_frames_to_fit() const { return m_scales_frames_to_fit; }
+ 
++    // Whether the dialog that the page asks for now comes from one of the browser's own pages, as the Hub says.
++    bool dialog_is_from_browser_page() const { return m_dialog_is_from_browser_page; }
++    void set_dialog_is_from_browser_page(bool value) { m_dialog_is_from_browser_page = value; }
++
+     void did_install_backing_stores(u64 page_id, Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores);
+     void did_add_backing_stores(Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores)
+     {
+@@ -350,6 +354,7 @@ private:
+     Queue<PendingExternalURL> m_pending_external_urls;
+     bool m_external_url_pending { false };
+     bool m_scales_frames_to_fit { false };
++    bool m_dialog_is_from_browser_page { false };
+     Hub::ViewState m_state;
+     HashMap<u64, NavigationListener> m_navigation_listeners;
+     HashMap<u64, NonnullRefPtr<Core::Promise<ByteString>>> m_pending_selected_text;
+diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
+index c4364af8f..04e8e89a9 100644
+--- a/UI/Qt/Tab.cpp
++++ b/UI/Qt/Tab.cpp
+@@ -414,15 +414,25 @@ void Tab::initialize(Optional<u64> hub_view_id)
          update_tab_icon();
      };
  
 +    // NB: The browser's own pages (about:settings and the like) are part of the browser, so their dialogs are the
-+    //     browser's and do not offer to block further dialogs from the page. Only a page that the browser gave its
-+    //     WebUI channel counts: an about:blank popup that a site scripts is the site's.
++    //     browser's and do not offer to block further dialogs from the page. The Hub tells which pages those are.
 +    auto is_browser_page = [this] {
-+        return view().url().scheme() == "about"sv && view().page().web_ui();
++        return view().dialog_is_from_browser_page();
 +    };
 +
      // A dialog from a page says which site it comes from.
