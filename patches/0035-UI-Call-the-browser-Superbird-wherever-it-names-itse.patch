@@ -1,0 +1,766 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:28:49 +0000
+Subject: [PATCH] UI: Call the browser Superbird wherever it names itself
+
+Every user-visible string that names the browser (the welcome, About,
+certificate, downloads, crash and settings pages, the menu button,
+dialogs and page cards, permission prompts, passkey and process
+manager text, the macOS download quarantine agent, the audio client
+and media session names, and command-line help) now says Superbird.
+
+Left as Ladybird on purpose: the engine's default content blocker, the
+thank-you notes after sending a crash or web-compat report (those go to
+the Ladybird project), internal identifiers, log lines, report formats,
+the Orca toolkit name and default bookmarks pointing at ladybird.org.
+
+diff --git a/Base/res/ladybird/about-pages/certificate.html b/Base/res/ladybird/about-pages/certificate.html
+index b0255cbdc..ccaaac138 100644
+--- a/Base/res/ladybird/about-pages/certificate.html
++++ b/Base/res/ladybird/about-pages/certificate.html
+@@ -140,7 +140,7 @@
+                 <h1>Your connection to <span class="host"></span> is not secure</h1>
+             </header>
+             <div class="warning">
+-                <p>Ladybird couldn't verify the certificate of <strong class="host"></strong>:</p>
++                <p>Superbird couldn't verify the certificate of <strong class="host"></strong>:</p>
+                 <ul id="reasons"></ul>
+                 <p>
+                     Someone might be intercepting your connection to access private information, like passwords,
+@@ -149,8 +149,8 @@
+             </div>
+             <p class="secondary">
+                 Only continue if you know why the certificate fails, as on a local or development server you control.
+-                Trusting lets Ladybird accept this certificate from <span id="origin"></span>, in spite of what is
+-                listed above, until Ladybird is closed. Any other certificate the site presents is still verified as
++                Trusting lets Superbird accept this certificate from <span id="origin"></span>, in spite of what is
++                listed above, until Superbird is closed. Any other certificate the site presents is still verified as
+                 usual.
+             </p>
+             <p class="secondary" id="resends-form" hidden>Trusting sends the form you submitted again.</p>
+diff --git a/Base/res/ladybird/about-pages/crashes.html b/Base/res/ladybird/about-pages/crashes.html
+index 64fe19102..0777270c4 100644
+--- a/Base/res/ladybird/about-pages/crashes.html
++++ b/Base/res/ladybird/about-pages/crashes.html
+@@ -352,7 +352,7 @@
+                     <pre class="report-text hidden"></pre>
+                     <div class="report-footer">
+                         <span class="report-included">
+-                            Crash details, Ladybird version and the kind of system it runs on.
++                            Crash details, Superbird version and the kind of system it runs on.
+                             <button class="report-show">Show report</button>
+                         </span>
+                         <button class="quiet-button report-delete">Delete</button>
+diff --git a/Base/res/ladybird/about-pages/downloads.html b/Base/res/ladybird/about-pages/downloads.html
+index 72ef40c26..93fe3e686 100644
+--- a/Base/res/ladybird/about-pages/downloads.html
++++ b/Base/res/ladybird/about-pages/downloads.html
+@@ -253,7 +253,7 @@
+                 if (download.status === "failed") return download.error || "The download failed.";
+                 if (download.status === "paused" && download.error) return download.error;
+                 if (download.status === "in-progress" && download.isWaitingToRetry)
+-                    return "The server asked us to slow down, so Ladybird is waiting to retry.";
++                    return "The server asked us to slow down, so Superbird is waiting to retry.";
+                 if (download.status !== "completed" && download.totalSize > 0) {
+                     const unit = unitForDownloadSize(download.totalSize);
+                     const parts = [
+diff --git a/Base/res/ladybird/about-pages/settings.html b/Base/res/ladybird/about-pages/settings.html
+index 56474c121..8a88995ed 100644
+--- a/Base/res/ladybird/about-pages/settings.html
++++ b/Base/res/ladybird/about-pages/settings.html
+@@ -1324,9 +1324,9 @@
+                     <div class="card-body">
+                         <div class="card-group inline-container control-row">
+                             <label for="passkeys-show">
+-                                Passkeys in Ladybird
++                                Passkeys in Superbird
+                                 <p id="passkeys-description" class="description">
+-                                    Ladybird keeps the passkeys that you create with it on this device. Passkeys on a
++                                    Superbird keeps the passkeys that you create with it on this device. Passkeys on a
+                                     security key are not listed here.
+                                 </p>
+                             </label>
+@@ -1338,7 +1338,7 @@
+ 
+                 <h3 class="card-title">Automatic connections</h3>
+                 <p class="description">
+-                    Services are automatic connections Ladybird makes for browser features in the background. These
++                    Services are automatic connections Superbird makes for browser features in the background. These
+                     controls do not affect normal browsing or actions you explicitly request, such as updating filter
+                     lists.
+                 </p>
+@@ -1364,7 +1364,7 @@
+                         <label for="update-checks">
+                             Update checks
+                             <p id="update-checks-description" class="description">
+-                                Ladybird tells you when a newer version is available. Shares your version and system
++                                Superbird tells you when a newer version is available. Shares your version and system
+                                 type, without an identifier.
+                             </p>
+                         </label>
+diff --git a/Base/res/ladybird/about-pages/settings/privacy.js b/Base/res/ladybird/about-pages/settings/privacy.js
+index 6613f5313..6ec75d254 100644
+--- a/Base/res/ladybird/about-pages/settings/privacy.js
++++ b/Base/res/ladybird/about-pages/settings/privacy.js
+@@ -125,7 +125,7 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }
+ function updatePasskeys(data) {
+     passkeysList.replaceChildren();
+     if (!data.available) {
+-        passkeysDescription.textContent = "Ladybird cannot keep passkeys on this device yet.";
++        passkeysDescription.textContent = "Superbird cannot keep passkeys on this device yet.";
+         passkeysShow.disabled = true;
+         return;
+     }
+@@ -133,7 +133,7 @@ function updatePasskeys(data) {
+     if (data.failed) {
+         const failure = document.createElement("p");
+         failure.className = "card-group description";
+-        failure.textContent = "Ladybird could not read the passkeys on this device. Try again.";
++        failure.textContent = "Superbird could not read the passkeys on this device. Try again.";
+         passkeysList.appendChild(failure);
+         return;
+     }
+@@ -142,7 +142,7 @@ function updatePasskeys(data) {
+     if (data.passkeys.length === 0) {
+         const empty = document.createElement("p");
+         empty.className = "card-group description";
+-        empty.textContent = "There are no passkeys in Ladybird.";
++        empty.textContent = "There are no passkeys in Superbird.";
+         passkeysList.appendChild(empty);
+         return;
+     }
+@@ -205,6 +205,6 @@ document.addEventListener("WebUIMessage", event => {
+     } else if (event.detail.name === "loadPasskeys") {
+         updatePasskeys(event.detail.data);
+     } else if (event.detail.name === "passkeyRemovalFailed") {
+-        window.alert("Ladybird could not remove the passkey. It is still on this device.");
++        window.alert("Superbird could not remove the passkey. It is still on this device.");
+     }
+ });
+diff --git a/Base/res/ladybird/about-pages/settings/services.js b/Base/res/ladybird/about-pages/settings/services.js
+index df6d57fac..3e3b1b540 100644
+--- a/Base/res/ladybird/about-pages/settings/services.js
++++ b/Base/res/ladybird/about-pages/settings/services.js
+@@ -31,7 +31,7 @@ document.addEventListener("WebUIMessage", event => {
+         updateChecks.checked = false;
+         updateChecks.disabled = true;
+         document.querySelector("#update-checks-description").textContent =
+-            "Updates for this build of Ladybird are managed externally.";
++            "Updates for this build of Superbird are managed externally.";
+     }
+     document.querySelector("#services-paused-note").classList.toggle("hidden", settings.enabled);
+ });
+diff --git a/Base/res/ladybird/about-pages/settings/startup.js b/Base/res/ladybird/about-pages/settings/startup.js
+index 0307993f1..a02729fa4 100644
+--- a/Base/res/ladybird/about-pages/settings/startup.js
++++ b/Base/res/ladybird/about-pages/settings/startup.js
+@@ -7,9 +7,9 @@ const defaultBrowserStatus = document.querySelector("#default-browser-status");
+ const makeDefaultBrowser = document.querySelector("#make-default-browser");
+ 
+ const DEFAULT_BROWSER_STATUS = {
+-    default: "Links from other apps open in Ladybird.",
++    default: "Links from other apps open in Superbird.",
+     "not-default": "Links from other apps open in another browser.",
+-    unavailable: "Ladybird cannot determine or set the default browser on this system.",
++    unavailable: "Superbird cannot determine or set the default browser on this system.",
+ };
+ 
+ let defaultBrowser;
+diff --git a/Base/res/ladybird/about-pages/version.html b/Base/res/ladybird/about-pages/version.html
+index ae8f8e690..7404c3b28 100644
+--- a/Base/res/ladybird/about-pages/version.html
++++ b/Base/res/ladybird/about-pages/version.html
+@@ -3,7 +3,7 @@
+     <head>
+         <meta charset="UTF-8" />
+         <meta name="color-scheme" content="light dark" />
+-        <title>About Ladybird</title>
++        <title>About Superbird</title>
+         <link rel="icon" type="image/png" href="resource://icons/48x48/app-browser.png" />
+         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+         <style>
+@@ -161,7 +161,7 @@
+             <path class="star" d="M512.00 463.68L532.59 513.19L586.03 517.47L545.32 552.35L557.76 604.50L512.00 576.56L466.24 604.50L478.68 552.35L437.97 517.47L491.41 513.19Z" />
+         </svg>
+         <div class="name">
+-            <h1 id="browser-name">Ladybird</h1>
++            <h1 id="browser-name">Superbird</h1>
+             <span class="badge" id="release-stage" hidden></span>
+         </div>
+         <p class="tagline">A truly independent web browser.</p>
+diff --git a/Base/res/ladybird/about-pages/welcome.html b/Base/res/ladybird/about-pages/welcome.html
+index ce50058fc..c7dfd0fc3 100644
+--- a/Base/res/ladybird/about-pages/welcome.html
++++ b/Base/res/ladybird/about-pages/welcome.html
+@@ -25,7 +25,7 @@ SPDX-License-Identifier: BSD-2-Clause
+                     <path class="bird" d="M512.00 444.89L176.47 214.05L265.05 337.52L138.89 321.42L251.63 442.21L146.94 452.95L431.47 589.84L455.63 809.95L512.00 742.85L568.37 809.95L592.53 589.84L877.06 452.95L772.37 442.21L885.11 321.42L758.95 337.52L847.53 214.05Z" />
+                     <path class="star" d="M512.00 463.68L532.59 513.19L586.03 517.47L545.32 552.35L557.76 604.50L512.00 576.56L466.24 604.50L478.68 552.35L437.97 517.47L491.41 513.19Z" />
+                 </svg>
+-                <h1>Welcome to Ladybird</h1>
++                <h1>Welcome to Superbird</h1>
+                 <p class="muted">You can change any of this later in Settings.</p>
+             </header>
+             <fieldset id="setup-options" disabled>
+@@ -139,7 +139,7 @@ SPDX-License-Identifier: BSD-2-Clause
+                         <label for="enable-update-checks">
+                             <h2 id="update-checks-title">Check for updates</h2>
+                             <p class="muted small description">
+-                                Ladybird tells you when a newer version is available. Shares your version and system
++                                Superbird tells you when a newer version is available. Shares your version and system
+                                 type, without an identifier.
+                             </p>
+                         </label>
+diff --git a/Base/res/ladybird/about-pages/welcome.js b/Base/res/ladybird/about-pages/welcome.js
+index c3fafd3ca..34a2b1877 100644
+--- a/Base/res/ladybird/about-pages/welcome.js
++++ b/Base/res/ladybird/about-pages/welcome.js
+@@ -112,7 +112,7 @@ function updateDefaultBrowser() {
+     defaultBrowser.classList.toggle("hidden", !isDefault && !canMakeDefault);
+     defaultBrowserDescription.textContent =
+         defaultBrowserFailure ??
+-        (isDefault ? "Links from other apps open in Ladybird." : "Open links from other apps in Ladybird.");
++        (isDefault ? "Links from other apps open in Superbird." : "Open links from other apps in Superbird.");
+     makeDefaultBrowser.classList.toggle("hidden", !canMakeDefault);
+ 
+     // A control row is filled under the pointer, and a click anywhere on it reaches the control its label names. This
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 2a9a9d98f..f7e4c2d30 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -391,12 +391,12 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+     bool file_scheme_urls_have_tuple_origins = false;
+ 
+     Core::ArgsParser args_parser;
+-    args_parser.set_general_help("The Ladybird web browser :^)");
++    args_parser.set_general_help("The Superbird web browser :^)");
+     args_parser.add_positional_argument(raw_urls, "URLs to open", "url", Core::ArgsParser::Required::No);
+ 
+     args_parser.add_option(Core::ArgsParser::Option {
+         .argument_mode = Core::ArgsParser::OptionArgumentMode::Optional,
+-        .help_string = "Run Ladybird without a browser window. Mode may be 'screenshot' (default), 'layout-tree', 'text', 'manual', or 'terminal'.",
++        .help_string = "Run Superbird without a browser window. Mode may be 'screenshot' (default), 'layout-tree', 'text', 'manual', or 'terminal'.",
+         .long_name = "headless",
+         .value_name = "mode",
+         .accept_value = [&](StringView value) {
+diff --git a/Libraries/LibWebView/AudioDaemonSocket.cpp b/Libraries/LibWebView/AudioDaemonSocket.cpp
+index e4e340c09..e63f195be 100644
+--- a/Libraries/LibWebView/AudioDaemonSocket.cpp
++++ b/Libraries/LibWebView/AudioDaemonSocket.cpp
+@@ -45,7 +45,7 @@ ErrorOr<ByteString> audio_daemon_socket_path()
+         return Error::from_string_literal("Unable to create a PulseAudio main loop");
+     ScopeGuard free_main_loop = [&] { pa_mainloop_free(main_loop); };
+ 
+-    auto* context = pa_context_new(pa_mainloop_get_api(main_loop), "Ladybird");
++    auto* context = pa_context_new(pa_mainloop_get_api(main_loop), "Superbird");
+     if (!context)
+         return Error::from_string_literal("Unable to create a PulseAudio context");
+     ScopeGuard free_context = [&] {
+diff --git a/Libraries/LibWebView/FileDownloader.cpp b/Libraries/LibWebView/FileDownloader.cpp
+index 50b1e31ba..f4d6ad48d 100644
+--- a/Libraries/LibWebView/FileDownloader.cpp
++++ b/Libraries/LibWebView/FileDownloader.cpp
+@@ -179,7 +179,7 @@ static void mark_as_downloaded([[maybe_unused]] Core::File& file, [[maybe_unused
+ 
+     // Without a quarantine event the system tells the user that we created the file, but it does check the file. These
+     // are the quarantine flags of a download, and the time of the download in hexadecimal seconds.
+-    auto quarantine = ByteString::formatted("0083;{:08x};Ladybird;", UnixDateTime::now().seconds_since_epoch());
++    auto quarantine = ByteString::formatted("0083;{:08x};Superbird;", UnixDateTime::now().seconds_since_epoch());
+     if (::fsetxattr(file.fd(), "com.apple.quarantine", quarantine.characters(), quarantine.length(), 0, 0) < 0)
+         dbgln("Unable to quarantine a download: {}", Error::from_errno(errno));
+ #endif
+diff --git a/Libraries/LibWebView/MediaSessionCoordinator.cpp b/Libraries/LibWebView/MediaSessionCoordinator.cpp
+index 6c9bc667b..f16d4b709 100644
+--- a/Libraries/LibWebView/MediaSessionCoordinator.cpp
++++ b/Libraries/LibWebView/MediaSessionCoordinator.cpp
+@@ -96,7 +96,7 @@ NowPlayingState MediaSessionCoordinator::now_playing_state_for(SourceState const
+ {
+     auto state = source.state;
+     if (source.source.is_private) {
+-        state.title = "Ladybird"_string;
++        state.title = "Superbird"_string;
+         state.artist = {};
+         state.album = {};
+         state.artwork = nullptr;
+diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
+index 8071501be..23c40be28 100644
+--- a/Libraries/LibWebView/Settings.cpp
++++ b/Libraries/LibWebView/Settings.cpp
+@@ -141,7 +141,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
+         .id = ConfigVariableID::ShowAdvancedDebugMenu,
+         .name = "debug.ui.show_advanced_debug_menu"sv,
+         .title = "Show Debug menu"sv,
+-        .description = "Show the Debug menu, with tools for inspecting Ladybird itself."sv,
++        .description = "Show the Debug menu, with tools for inspecting Superbird itself."sv,
+         .default_value = false,
+         .array_element_type = {},
+     },
+@@ -229,7 +229,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
+         .id = ConfigVariableID::OfferToTrustSelfSignedCertificates,
+         .name = "security.certificates.offer_to_trust_self_signed"sv,
+         .title = "Offer to trust self-signed certificates"sv,
+-        .description = "When a site presents a self-signed certificate, ask whether to trust it until Ladybird is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
++        .description = "When a site presents a self-signed certificate, ask whether to trust it until Superbird is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
+         .default_value = false,
+         .array_element_type = {},
+     },
+@@ -237,7 +237,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
+         .id = ConfigVariableID::OfferToTrustInvalidCertificates,
+         .name = "security.certificates.offer_to_trust_invalid"sv,
+         .title = "Offer to trust any certificate that fails verification"sv,
+-        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Ladybird doesn't trust. Any of these may mean someone is intercepting the connection."sv,
++        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Superbird doesn't trust. Any of these may mean someone is intercepting the connection."sv,
+         .default_value = false,
+         .array_element_type = {},
+         .depends_on = ConfigVariableID::OfferToTrustSelfSignedCertificates,
+diff --git a/Libraries/LibWebView/WebUI/CertificateUI.cpp b/Libraries/LibWebView/WebUI/CertificateUI.cpp
+index 767cd8691..61a480ff8 100644
+--- a/Libraries/LibWebView/WebUI/CertificateUI.cpp
++++ b/Libraries/LibWebView/WebUI/CertificateUI.cpp
+@@ -43,9 +43,9 @@ static JsonArray certificate_error_reasons(BrowsingSession::CertificateException
+ 
+     JsonArray reasons;
+     if (has_flag(certificate.errors, SelfSigned))
+-        reasons.must_append("It is self-signed, or its chain ends at a self-signed root that Ladybird doesn't trust."sv);
++        reasons.must_append("It is self-signed, or its chain ends at a self-signed root that Superbird doesn't trust."sv);
+     if (has_flag(certificate.errors, UnknownIssuer))
+-        reasons.must_append("It comes from an issuer that Ladybird doesn't know or doesn't trust."sv);
++        reasons.must_append("It comes from an issuer that Superbird doesn't know or doesn't trust."sv);
+     if (has_flag(certificate.errors, Expired))
+         reasons.must_append("It has expired. If the date and time of this computer are wrong, correct them instead."sv);
+     if (has_flag(certificate.errors, NotYetValid))
+diff --git a/Libraries/LibWebView/WebUI/CrashReportsUI.cpp b/Libraries/LibWebView/WebUI/CrashReportsUI.cpp
+index 96439903b..80817faa8 100644
+--- a/Libraries/LibWebView/WebUI/CrashReportsUI.cpp
++++ b/Libraries/LibWebView/WebUI/CrashReportsUI.cpp
+@@ -37,7 +37,7 @@ static StringView plain_process_name(StringView process)
+         return "Video decoder"sv;
+     if (process == "ladybird-webrtc"sv || process == "WebRTCClient"sv)
+         return "WebRTC process"sv;
+-    return "Ladybird"sv;
++    return "Superbird"sv;
+ }
+ 
+ static Optional<String> website_host(String const& website)
+diff --git a/Libraries/LibWebView/WebUI/SettingsUI.cpp b/Libraries/LibWebView/WebUI/SettingsUI.cpp
+index fe8054dc3..e31b675c1 100644
+--- a/Libraries/LibWebView/WebUI/SettingsUI.cpp
++++ b/Libraries/LibWebView/WebUI/SettingsUI.cpp
+@@ -427,8 +427,8 @@ void SettingsUI::make_default_browser(JsonValue const&)
+         }
+ 
+         auto failure = result.system_message.has_value()
+-            ? MUST(String::formatted("Could not make Ladybird the default browser. The system reported: {}", *result.system_message))
+-            : "Could not make Ladybird the default browser. Choose it in your system settings instead."_string;
++            ? MUST(String::formatted("Could not make Superbird the default browser. The system reported: {}", *result.system_message))
++            : "Could not make Superbird the default browser. Choose it in your system settings instead."_string;
+         self->async_send_message("defaultBrowserResult"sv, move(failure));
+     });
+ }
+diff --git a/Tests/LibWebView/TestFileDownloader.cpp b/Tests/LibWebView/TestFileDownloader.cpp
+index 0519fc5e6..bfd4f2c0e 100644
+--- a/Tests/LibWebView/TestFileDownloader.cpp
++++ b/Tests/LibWebView/TestFileDownloader.cpp
+@@ -407,7 +407,7 @@ void expect_file_is_quarantined(ByteString const& path, QuarantineEvent event)
+     // With a quarantine event the system picks the agent, which is the quarantine identifier of this process if it
+     // inherited one from whatever launched it.
+     if (event == QuarantineEvent::No)
+-        VERIFY(fields[2] == "Ladybird"sv);
++        VERIFY(fields[2] == "Superbird"sv);
+ }
+ #endif
+ 
+diff --git a/Tests/LibWebView/TestMediaSessionCoordinator.cpp b/Tests/LibWebView/TestMediaSessionCoordinator.cpp
+index a98701249..078306a11 100644
+--- a/Tests/LibWebView/TestMediaSessionCoordinator.cpp
++++ b/Tests/LibWebView/TestMediaSessionCoordinator.cpp
+@@ -182,7 +182,7 @@ TEST_CASE(private_media_session_hides_metadata_and_preserves_controls)
+     fixture.coordinator.update(private_source, state, "private tab title"_string);
+ 
+     auto const& published = *fixture.updates.last();
+-    EXPECT_EQ(published.title, "Ladybird"sv);
++    EXPECT_EQ(published.title, "Superbird"sv);
+     EXPECT(published.artist.is_empty());
+     EXPECT(published.album.is_empty());
+     EXPECT(!published.artwork);
+@@ -203,7 +203,7 @@ TEST_CASE(private_media_session_hides_metadata_and_preserves_controls)
+     fixture.coordinator.update(source_b, state, "public tab title"_string);
+     EXPECT(*fixture.updates.last() == state);
+     fixture.coordinator.remove(source_b);
+-    EXPECT_EQ(fixture.updates.last()->title, "Ladybird"sv);
++    EXPECT_EQ(fixture.updates.last()->title, "Superbird"sv);
+     fixture.coordinator.remove(private_source);
+     EXPECT(!fixture.updates.last().has_value());
+ }
+@@ -213,10 +213,10 @@ TEST_CASE(private_media_session_does_not_publish_fallback_title)
+     CoordinatorFixture fixture;
+     MediaSessionSource private_source { 1, Web::PageId { 1 }, true };
+     fixture.coordinator.update(private_source, playing_state(), "private tab title"_string);
+-    EXPECT_EQ(fixture.updates.last()->title, "Ladybird"sv);
++    EXPECT_EQ(fixture.updates.last()->title, "Superbird"sv);
+     fixture.coordinator.set_fallback_title(private_source.view_id, "changed private title"_string);
+     EXPECT_EQ(fixture.updates.size(), 1u);
+-    EXPECT_EQ(fixture.coordinator.now_playing_state()->title, "Ladybird"sv);
++    EXPECT_EQ(fixture.coordinator.now_playing_state()->title, "Superbird"sv);
+ }
+ 
+ TEST_CASE(media_session_actions_follow_the_selected_source_and_supported_actions)
+diff --git a/Tests/LibWebView/test-webdriver-default-browser.py b/Tests/LibWebView/test-webdriver-default-browser.py
+index 1930739fb..079967093 100644
+--- a/Tests/LibWebView/test-webdriver-default-browser.py
++++ b/Tests/LibWebView/test-webdriver-default-browser.py
+@@ -37,7 +37,7 @@ CLICK = """
+ """
+ 
+ # What a headless browser answers, as it has no UI to ask the system.
+-FAILURE = "Could not make Ladybird the default browser. Choose it in your system settings instead."
++FAILURE = "Could not make Superbird the default browser. Choose it in your system settings instead."
+ 
+ 
+ def run_test(webdriver_binary):
+@@ -118,7 +118,7 @@ def run_test(webdriver_binary):
+             )
+             assert row(settings_row) == {
+                 "shown": True,
+-                "text": "Ladybird cannot determine or set the default browser on this system.",
++                "text": "Superbird cannot determine or set the default browser on this system.",
+                 "offersToMakeDefault": False,
+                 "labelNamesButton": False,
+                 "actsAsOneControl": False,
+@@ -150,7 +150,7 @@ def run_test(webdriver_binary):
+             report("default")
+             assert row(settings_row) == {
+                 "shown": True,
+-                "text": "Links from other apps open in Ladybird.",
++                "text": "Links from other apps open in Superbird.",
+                 "offersToMakeDefault": False,
+                 "labelNamesButton": False,
+                 "actsAsOneControl": False,
+@@ -190,7 +190,7 @@ def run_test(webdriver_binary):
+ 
+             offered = {
+                 "shown": True,
+-                "text": "Open links from other apps in Ladybird.",
++                "text": "Open links from other apps in Superbird.",
+                 "offersToMakeDefault": True,
+                 "labelNamesButton": True,
+                 "actsAsOneControl": True,
+@@ -210,7 +210,7 @@ def run_test(webdriver_binary):
+             report("default")
+             assert row(welcome_row) == {
+                 "shown": True,
+-                "text": "Links from other apps open in Ladybird.",
++                "text": "Links from other apps open in Superbird.",
+                 "offersToMakeDefault": False,
+                 "labelNamesButton": False,
+                 "actsAsOneControl": False,
+diff --git a/Tests/UI/Qt/TestPermissionPromptPopover.cpp b/Tests/UI/Qt/TestPermissionPromptPopover.cpp
+index e0be1e8c7..b51bcc0f5 100644
+--- a/Tests/UI/Qt/TestPermissionPromptPopover.cpp
++++ b/Tests/UI/Qt/TestPermissionPromptPopover.cpp
+@@ -219,13 +219,13 @@ TEST_CASE(notifications_prompt_has_two_answers)
+ TEST_CASE(hint_text_names_the_feature)
+ {
+     PermissionPromptPopover location(nullptr, request_for("https://maps.example.com/"sv, PermissionName::Geolocation, true));
+-    EXPECT_EQ(child<QLabel>(location, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Ladybird know your location."));
++    EXPECT_EQ(child<QLabel>(location, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Superbird know your location."));
+ 
+     PermissionPromptPopover microphone(nullptr, request_for("https://talk.example.org/"sv, PermissionName::Microphone, true));
+-    EXPECT_EQ(child<QLabel>(microphone, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Ladybird use your microphone."));
++    EXPECT_EQ(child<QLabel>(microphone, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Superbird use your microphone."));
+ 
+     PermissionPromptPopover notifications(nullptr, request_for("https://mail.example.com/"sv, PermissionName::Notifications, true));
+-    EXPECT_EQ(child<QLabel>(notifications, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Ladybird send you notifications."));
++    EXPECT_EQ(child<QLabel>(notifications, "LadybirdPermissionPromptHint").text(), QStringLiteral("Your system will then ask you to let Superbird send you notifications."));
+ }
+ 
+ TEST_CASE(hint_shows_only_when_requested)
+@@ -236,7 +236,7 @@ TEST_CASE(hint_shows_only_when_requested)
+     PermissionPromptPopover with_hint(nullptr, request_for("https://maps.example.com/"sv, PermissionName::Geolocation, true));
+     auto& hint = child<QLabel>(with_hint, "LadybirdPermissionPromptHint");
+     EXPECT(!hint.isHidden());
+-    EXPECT_EQ(hint.text(), QStringLiteral("Your system will then ask you to let Ladybird know your location."));
++    EXPECT_EQ(hint.text(), QStringLiteral("Your system will then ask you to let Superbird know your location."));
+ }
+ 
+ TEST_CASE(suspending_hides_without_an_answer)
+@@ -303,8 +303,8 @@ TEST_CASE(queued_requests_show_one_at_a_time)
+ TEST_CASE(a_notice_tells_and_offers_the_setting)
+ {
+     PermissionPromptPopover popover(nullptr, notice_for("https://talk.example.org/"sv));
+-    EXPECT_EQ(child<QLabel>(popover, "LadybirdPermissionPromptTitle").text(), QStringLiteral("Ladybird can't use your microphone"));
+-    EXPECT_EQ(child<QLabel>(popover, "LadybirdPermissionPromptBody").text(), QStringLiteral("Your system's privacy settings don't let Ladybird use your microphone."));
++    EXPECT_EQ(child<QLabel>(popover, "LadybirdPermissionPromptTitle").text(), QStringLiteral("Superbird can't use your microphone"));
++    EXPECT_EQ(child<QLabel>(popover, "LadybirdPermissionPromptBody").text(), QStringLiteral("Your system's privacy settings don't let Superbird use your microphone."));
+     EXPECT(!popover.findChild<QPushButton*>(QStringLiteral("LadybirdPermissionPromptAllowAlways")));
+ 
+     Recorder recorder;
+diff --git a/UI/Info.plist b/UI/Info.plist
+index 4eb26d1fc..b202cf2c3 100644
+--- a/UI/Info.plist
++++ b/UI/Info.plist
+@@ -33,11 +33,11 @@
+         <key>NSHighResolutionCapable</key>
+         <string>True</string>
+         <key>NSLocationUsageDescription</key>
+-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
++        <string>Superbird needs your location to provide it to websites that request geolocation access.</string>
+         <key>NSLocationWhenInUseUsageDescription</key>
+-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
++        <string>Superbird needs your location to provide it to websites that request geolocation access.</string>
+         <key>NSMicrophoneUsageDescription</key>
+-        <string>Ladybird needs access to your microphone to provide audio capture to websites that request it.</string>
++        <string>Superbird needs access to your microphone to provide audio capture to websites that request it.</string>
+         <key>CFBundleDocumentTypes</key>
+         <array>
+             <dict>
+diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
+index a0f91213b..60451540d 100644
+--- a/UI/Qt/Application.cpp
++++ b/UI/Qt/Application.cpp
+@@ -859,9 +859,9 @@ Hub::UIInfo Application::current_ui_info() const
+ {
+     QMessageBox dialog;
+     dialog.setIcon(QMessageBox::Warning);
+-    dialog.setText(QObject::tr("Ladybird is already running, but it is not responding."));
+-    dialog.setInformativeText(QObject::tr("To open Ladybird with this profile, the Ladybird that is running must be closed first. What its pages have not saved will be lost."));
+-    auto* close_button = dialog.addButton(QObject::tr("Close Ladybird"), QMessageBox::DestructiveRole);
++    dialog.setText(QObject::tr("Superbird is already running, but it is not responding."));
++    dialog.setInformativeText(QObject::tr("To open Superbird with this profile, the Superbird that is running must be closed first. What its pages have not saved will be lost."));
++    auto* close_button = dialog.addButton(QObject::tr("Close Superbird"), QMessageBox::DestructiveRole);
+     dialog.setDefaultButton(dialog.addButton(QMessageBox::Cancel));
+     // NB: Nothing else of this launch is on the screen yet, so the question has to be where the user sees it.
+     dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
+@@ -1893,7 +1893,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
+     Vector<PageCard::Button> buttons;
+     buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
+     buttons.append({ "Restore tabs", PageCard::ButtonRole::Primary, AK::move(restore_tabs) });
+-    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, "Ladybird quit unexpectedly", question, AK::move(buttons));
++    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, "Superbird quit unexpectedly", question, AK::move(buttons));
+ }
+ 
+ void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> const& urls)
+@@ -2286,7 +2286,7 @@ bool Application::confirm_stop_active_downloads(QWidget* parent)
+ 
+     if (downloader.has_unresumable_downloads()) {
+         QMessageBox dialog(parent ? parent : active_window_if_any());
+-        dialog.setWindowTitle("Ladybird");
++        dialog.setWindowTitle("Superbird");
+         dialog.setIcon(QMessageBox::Warning);
+         dialog.setText("Downloads are still in progress.");
+         dialog.setInformativeText("Quitting will cancel downloads that cannot be resumed.");
+@@ -2628,7 +2628,7 @@ static QMessageBox* create_message_box(QMessageBox::Icon icon, StringView text,
+ {
+     auto* dialog = new QMessageBox(parent);
+     dialog->setAttribute(Qt::WA_DeleteOnClose);
+-    dialog->setWindowTitle("Ladybird");
++    dialog->setWindowTitle("Superbird");
+     dialog->setIcon(icon);
+     dialog->setTextFormat(Qt::PlainText);
+     dialog->setText(qstring_from_ak_string(text));
+@@ -2672,9 +2672,9 @@ void Application::show_openssl_mismatch_card(BrowserWindow& window)
+ 
+     Vector<PageCard::Button> buttons;
+     buttons.append({ "Dismiss", PageCard::ButtonRole::Primary, {} });
+-    auto text = qformatted("Ladybird was built against OpenSSL {}, but your system's curl uses OpenSSL {}. Secure connections work without some of Ladybird's own checks until Ladybird is rebuilt.",
++    auto text = qformatted("Superbird was built against OpenSSL {}, but your system's curl uses OpenSSL {}. Secure connections work without some of Superbird's own checks until Superbird is rebuilt.",
+         mismatch.linked_openssl_version, mismatch.curl_openssl_version);
+-    window.show_page_card(BrowserWindow::PageCardSlot::RebuildNeeded, "This build of Ladybird is out of date", text, move(buttons));
++    window.show_page_card(BrowserWindow::PageCardSlot::RebuildNeeded, "This build of Superbird is out of date", text, move(buttons));
+ }
+ 
+ #if defined(LADYBIRD_HAS_UPDATE_CHECK)
+@@ -2684,13 +2684,13 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+ 
+     switch (kind) {
+     case WebView::UpdateCheckResult::Kind::UpToDate:
+-        create_message_box(QMessageBox::Information, MUST(String::formatted("Ladybird {} is the newest version.", current_version)), active_window_if_any())->open();
++        create_message_box(QMessageBox::Information, MUST(String::formatted("Superbird {} is the newest version.", current_version)), active_window_if_any())->open();
+         return;
+     case WebView::UpdateCheckResult::Kind::DevelopmentBuild:
+-        create_message_box(QMessageBox::Information, "Development builds of Ladybird do not check for updates."sv, active_window_if_any())->open();
++        create_message_box(QMessageBox::Information, "Development builds of Superbird do not check for updates."sv, active_window_if_any())->open();
+         return;
+     case WebView::UpdateCheckResult::Kind::Failed:
+-        display_error_dialog("Ladybird could not check for updates. Check your internet connection, and try again."sv);
++        display_error_dialog("Superbird could not check for updates. Check your internet connection, and try again."sv);
+         return;
+     case WebView::UpdateCheckResult::Kind::UpdateAvailable:
+         break;
+@@ -2721,9 +2721,9 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+                             HubConnection::the().async_skip_update_version(version);
+                     } });
+ 
+-    auto text = qformatted("You have Ladybird {}.", current_version);
++    auto text = qformatted("You have Superbird {}.", current_version);
+     if (first_is_one_of(install_method, WebView::InstallMethod::DEB, WebView::InstallMethod::RPM, WebView::InstallMethod::Flatpak)) {
+-        text = qformatted("You have Ladybird {}. Update it with your system's software updater.", current_version);
++        text = qformatted("You have Superbird {}. Update it with your system's software updater.", current_version);
+         buttons.append({ "Remind me later", PageCard::ButtonRole::Primary, {} });
+ #    if defined(LADYBIRD_HAS_SPARKLE)
+     } else if (install_method == WebView::InstallMethod::MacOSApp) {
+@@ -2746,7 +2746,7 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
+                         } });
+     }
+ 
+-    window->show_page_card(BrowserWindow::PageCardSlot::Update, qformatted("Ladybird {} is available", *version), text, move(buttons));
++    window->show_page_card(BrowserWindow::PageCardSlot::Update, qformatted("Superbird {} is available", *version), text, move(buttons));
+ }
+ #endif
+ 
+@@ -2799,8 +2799,8 @@ void Application::offer_restart_after_update()
+     // A temporary profile is gone once Ladybird quits, and its windows and tabs with it. A session that could not be
+     // saved, as when its database would not open, is gone as well.
+     auto reopens = !m_profile_is_temporary && m_session_store && m_session_store->is_persistent();
+-    auto text = reopens ? "Restart Ladybird to use the new version. Your windows and tabs will reopen, except private ones."_string : "Restart Ladybird to use the new version."_string;
+-    window->show_page_card(BrowserWindow::PageCardSlot::Update, "Ladybird was updated", qstring_from_ak_string(text), move(buttons));
++    auto text = reopens ? "Restart Superbird to use the new version. Your windows and tabs will reopen, except private ones."_string : "Restart Superbird to use the new version."_string;
++    window->show_page_card(BrowserWindow::PageCardSlot::Update, "Superbird was updated", qstring_from_ak_string(text), move(buttons));
+ }
+ 
+ void Application::restart()
+diff --git a/UI/Qt/ApplicationActions.cpp b/UI/Qt/ApplicationActions.cpp
+index 39b861f93..4a0f05927 100644
+--- a/UI/Qt/ApplicationActions.cpp
++++ b/UI/Qt/ApplicationActions.cpp
+@@ -137,7 +137,7 @@ ApplicationActions::ApplicationActions(PageOptions const& options)
+         HubConnection::the().async_view_select_all(view.view_id());
+     }));
+ 
+-    m_open_about_page_action = Action::create("About Ladybird"sv, ActionID::OpenAboutPage, [] {
++    m_open_about_page_action = Action::create("About Superbird"sv, ActionID::OpenAboutPage, [] {
+         Application::the().activate_or_open_tab_with_url(URL::about_version());
+     });
+     m_open_downloads_page_action = Action::create("Downloads"sv, ActionID::ViewDownloads, [] {
+diff --git a/UI/Qt/CrashReportReviewWidget.cpp b/UI/Qt/CrashReportReviewWidget.cpp
+index cc0308ec3..b2d616226 100644
+--- a/UI/Qt/CrashReportReviewWidget.cpp
++++ b/UI/Qt/CrashReportReviewWidget.cpp
+@@ -73,7 +73,7 @@ CrashReportReviewWidget::CrashReportReviewWidget(QString exit_text, QWidget* par
+ 
+     auto* contents = new QWidget(m_review_page);
+     auto* contents_layout = create_group_layout(contents);
+-    auto* contents_summary = create_label(tr("Includes technical crash details, your Ladybird version and the kind of system it runs on."), contents);
++    auto* contents_summary = create_label(tr("Includes technical crash details, your Superbird version and the kind of system it runs on."), contents);
+     contents_summary->setForegroundRole(QPalette::PlaceholderText);
+     contents_layout->addWidget(contents_summary);
+     m_details = create_details_panel(contents);
+diff --git a/UI/Qt/LadybirdButton.cpp b/UI/Qt/LadybirdButton.cpp
+index 462e4e38d..1915147fc 100644
+--- a/UI/Qt/LadybirdButton.cpp
++++ b/UI/Qt/LadybirdButton.cpp
+@@ -106,8 +106,8 @@ LadybirdButton::LadybirdButton(WebView::IsPrivate is_private, QWidget* parent)
+     , m_is_private(is_private)
+ {
+     setObjectName("LadybirdButton");
+-    setAccessibleName(is_private == WebView::IsPrivate::Yes ? "Ladybird menu, private window" : "Ladybird menu");
+-    setToolTip(is_private == WebView::IsPrivate::Yes ? "Ladybird menu, private window" : "Ladybird menu");
++    setAccessibleName(is_private == WebView::IsPrivate::Yes ? "Superbird menu, private window" : "Superbird menu");
++    setToolTip(is_private == WebView::IsPrivate::Yes ? "Superbird menu, private window" : "Superbird menu");
+     setFocusPolicy(Qt::TabFocus);
+     setPopupMode(QToolButton::InstantPopup);
+     setFixedSize(sizeHint());
+diff --git a/UI/Qt/PasskeyPopover.cpp b/UI/Qt/PasskeyPopover.cpp
+index ed1845b96..097959ba8 100644
+--- a/UI/Qt/PasskeyPopover.cpp
++++ b/UI/Qt/PasskeyPopover.cpp
+@@ -236,7 +236,7 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
+ {
+     if (options.is_empty()) {
+         auto& layout = begin_step(Step::Choice, ChromeIcon::Passkey, QStringLiteral("No passkey for %1").arg(site),
+-            QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Ladybird. Sign in another way, then create a passkey here."));
++            QStringLiteral("Passkeys from other browsers and from iCloud Keychain are not available in Superbird. Sign in another way, then create a passkey here."));
+         m_on_choice = AK::move(on_choice);
+         auto& close = add_button(layout, "LadybirdPasskeyPromptClose", QStringLiteral("OK"));
+         QObject::connect(&close, &QPushButton::clicked, this, [this] { leave(); });
+@@ -248,7 +248,7 @@ void PasskeyPopover::show_choice(WebView::PasskeyChoiceKind kind, QString const&
+     bool is_for_new_passkey = kind == WebView::PasskeyChoiceKind::Authenticator || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate;
+     auto body = is_for_new_passkey ? QStringLiteral("Choose where to keep the passkey.") : QStringLiteral("Choose a passkey to sign in with.");
+     if (is_other_ways)
+-        body = QStringLiteral("Ladybird could not confirm that it is you.");
++        body = QStringLiteral("Superbird could not confirm that it is you.");
+     auto& layout = begin_step(Step::Choice, ChromeIcon::Passkey,
+         is_for_new_passkey ? QStringLiteral("Create a passkey for %1").arg(site) : QStringLiteral("Sign in to %1").arg(site), body);
+     m_on_choice = AK::move(on_choice);
+diff --git a/UI/Qt/PermissionPromptPopover.cpp b/UI/Qt/PermissionPromptPopover.cpp
+index 1f138c8fa..ca11ed1c3 100644
+--- a/UI/Qt/PermissionPromptPopover.cpp
++++ b/UI/Qt/PermissionPromptPopover.cpp
+@@ -97,7 +97,7 @@ PermissionPromptPopover::PermissionPromptPopover(QWidget* parent, WebView::Permi
+     header->addWidget(m_icon_tile, 0, Qt::AlignTop);
+     auto is_notice = request.kind == WebView::PermissionPromptKind::SystemDeniedNotice;
+     auto title_text = is_notice
+-        ? QStringLiteral("Ladybird can't %1").arg(feature_text(request.name))
++        ? QStringLiteral("Superbird can't %1").arg(feature_text(request.name))
+         : QStringLiteral("%1 wants to %2").arg(requester_text(request), feature_text(request.name));
+     auto* title = new QLabel(title_text, &card());
+     title->setObjectName("LadybirdPermissionPromptTitle");
+@@ -107,14 +107,14 @@ PermissionPromptPopover::PermissionPromptPopover(QWidget* parent, WebView::Permi
+     layout->addLayout(header);
+ 
+     // Shown while the system hasn't yet been asked whether Ladybird may use the feature: it asks right after this prompt.
+-    auto* hint = new QLabel(QStringLiteral("Your system will then ask you to let Ladybird %1.").arg(feature_text(request.name)), &card());
++    auto* hint = new QLabel(QStringLiteral("Your system will then ask you to let Superbird %1.").arg(feature_text(request.name)), &card());
+     hint->setObjectName("LadybirdPermissionPromptHint");
+     hint->setWordWrap(true);
+     hint->setVisible(request.show_os_hint);
+     layout->addWidget(hint);
+ 
+     if (is_notice) {
+-        auto* body = new QLabel(QStringLiteral("Your system's privacy settings don't let Ladybird %1.").arg(feature_text(request.name)), &card());
++        auto* body = new QLabel(QStringLiteral("Your system's privacy settings don't let Superbird %1.").arg(feature_text(request.name)), &card());
+         body->setObjectName("LadybirdPermissionPromptBody");
+         body->setWordWrap(true);
+         layout->addWidget(body);
+diff --git a/UI/Qt/ProcessManagerWindow.cpp b/UI/Qt/ProcessManagerWindow.cpp
+index c57976fce..cbedb9705 100644
+--- a/UI/Qt/ProcessManagerWindow.cpp
++++ b/UI/Qt/ProcessManagerWindow.cpp
+@@ -555,7 +555,7 @@ ProcessManagerWindow::ProcessManagerWindow(Source source)
+     m_summary = new QLabel(m_footer);
+     m_summary->setObjectName("LadybirdTaskManagerSummary");
+     m_summary->setTextFormat(Qt::RichText);
+-    m_summary->setToolTip(tr("Total CPU and memory for all Ladybird processes. Updates every second."));
++    m_summary->setToolTip(tr("Total CPU and memory for all Superbird processes. Updates every second."));
+     footer_layout->addWidget(m_summary);
+     footer_layout->addStretch();
+     m_end_action = new QAction(tr("End Process"), this);
+diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
+index fc369267a..ee1b1aa64 100644
+--- a/UI/Qt/Tab.cpp
++++ b/UI/Qt/Tab.cpp
+@@ -664,7 +664,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
+         m_color_picker_dialog = new QColorDialog(QColor(current_color.red(), current_color.green(), current_color.blue()), &view());
+ 
+         auto& dialog = *m_color_picker_dialog;
+-        dialog.setWindowTitle("Ladybird");
++        dialog.setWindowTitle("Superbird");
+         dialog.setOption(QColorDialog::ShowAlphaChannel, false);
+         QObject::connect(&dialog, &QColorDialog::currentColorChanged, this, [this](QColor const& color) {
+             view().color_picker_update(Color(color.red(), color.green(), color.blue()), Web::HTML::ColorPickerUpdateState::Update);
+@@ -726,7 +726,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
+                                                     : QStringLiteral("HH:mm");
+         auto* dialog = new QDialog(&view());
+         m_date_picker_dialog = dialog;
+-        dialog->setWindowTitle("Ladybird");
++        dialog->setWindowTitle("Superbird");
+         auto* layout = new QVBoxLayout(dialog);
+ 
+         QCalendarWidget* calendar = nullptr;
+@@ -1313,7 +1313,7 @@ void Tab::set_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)
+     case Web::ScreenWakeLockState::Acquired:
+         if (m_screen_display_sleep_inhibitor.has_value())
+             break;
+-        if (auto inhibitor = WakeLock::DisplaySleepInhibitor::create("Ladybird Content"sv); !inhibitor.is_error())
++        if (auto inhibitor = WakeLock::DisplaySleepInhibitor::create("Superbird Content"sv); !inhibitor.is_error())
+             m_screen_display_sleep_inhibitor = inhibitor.release_value();
+         break;
+     }
+@@ -1614,7 +1614,7 @@ void Tab::close_popovers()
+ static QString explanation_for_page_without_site(URL::URL const& url)
+ {
+     if (url.scheme() == "about"sv)
+-        return QStringLiteral("Ladybird pages have no site settings.");
++        return QStringLiteral("Superbird pages have no site settings.");
+     if (url.scheme() == "file"sv)
+         return QStringLiteral("Files on this computer have no site settings.");
+     // NB: A page from a website can still have no origin of its own to keep settings for, for example when its
