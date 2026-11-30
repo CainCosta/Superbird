@@ -429,10 +429,22 @@ void PasswordPopover::rebuild_logins_content()
                 auto* fill_btn = new QPushButton(row);
                 fill_btn->setObjectName("SuperbirdPwFillRow");
                 fill_btn->setCursor(Qt::PointingHandCursor);
-                QString label = QString::fromStdString(cred.name.empty() ? cred.username : cred.name);
-                if (!cred.username.empty() && cred.username != cred.name)
-                    label += "\n" + QString::fromStdString(cred.username);
+                // A long name or username is cut short with an ellipsis rather than widening every row past the
+                // popover's edge, which hid the copy buttons. The button takes what width the row leaves it.
+                auto text_room = POPOVER_WIDTH - 2 * CARD_MARGIN - 190;
+                auto metrics = fill_btn->fontMetrics();
+                QString name = QString::fromStdString(cred.name.empty() ? cred.username : cred.name);
+                QString label = metrics.elidedText(name, Qt::ElideRight, text_room);
+                QString tooltip = name;
+                if (!cred.username.empty() && cred.username != cred.name) {
+                    auto user = QString::fromStdString(cred.username);
+                    label += "\n" + metrics.elidedText(user, Qt::ElideRight, text_room);
+                    tooltip += "\n" + user;
+                }
                 fill_btn->setText(label);
+                fill_btn->setToolTip(tooltip);
+                fill_btn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                fill_btn->setMinimumWidth(0);
                 connect(fill_btn, &QPushButton::clicked, this, [this, cred] {
                     if (on_fill_credential)
                         on_fill_credential(cred);
