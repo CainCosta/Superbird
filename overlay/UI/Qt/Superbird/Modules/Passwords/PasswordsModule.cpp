@@ -780,7 +780,7 @@ void PasswordsModule::create_login(Ladybird::Tab& tab, PendingLogin const& login
     Passwords::PasswordManagerService::the().create_login(
         kind,
         new_login,
-        [this, tab_ptr = QPointer(&tab), login, kind](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
+        [this, tab_ptr = QPointer(&tab), login = login, kind](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
             if (tab_ptr) {
                 if (auto* bar = save_bar_for(*tab_ptr)) {
                     if (saved.has_value()) {
@@ -812,7 +812,7 @@ void PasswordsModule::update_login(Ladybird::Tab& tab, PendingLogin const& login
     Passwords::PasswordManagerService::the().update_login(
         existing,
         update,
-        [this, tab_ptr = QPointer(&tab), login, existing](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
+        [this, tab_ptr = QPointer(&tab), login = login, existing](std::optional<Passwords::CredentialSummary> saved, std::string const& error) mutable {
             if (tab_ptr) {
                 if (auto* bar = save_bar_for(*tab_ptr)) {
                     if (saved.has_value()) {
