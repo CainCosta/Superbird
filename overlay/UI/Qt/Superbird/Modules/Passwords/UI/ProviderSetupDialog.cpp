@@ -200,6 +200,8 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
         m_bw_region->setCurrentIndex(static_cast<int>(bw.region()));
         m_bw_custom_url->setText(QString::fromStdString(bw.custom_server_url()));
         m_bw_email->setText(QString::fromStdString(bw.email()));
+        // Show the account's current choice; signing in again keeps or changes it.
+        m_bw_biometric->setChecked(bw.biometric_unlock_enabled());
     }
 
     connect(m_bw_signin_btn, &QPushButton::clicked, this, [this] {
@@ -310,6 +312,27 @@ QWidget* ProviderSetupDialog::build_local_vault_tab()
     m_lv_biometric->setChecked(false);
     m_lv_biometric->setEnabled(Keyring::is_available());
     layout->addWidget(m_lv_biometric);
+
+    // For a vault that already exists the box is a live setting, not a setup option: it shows
+    // the vault's current choice and turns Touch ID on or off right away (needs it unlocked,
+    // since enabling stores the decrypted vault key). `clicked` only fires on user input, so
+    // refresh_status_labels() can set the state without looping back here.
+    connect(m_lv_biometric, &QCheckBox::clicked, this, [this](bool checked) {
+        auto& lv = PasswordManagerService::the().local_vault();
+        if (!lv.is_configured())
+            return;
+        bool ok = lv.enable_biometric_unlock(checked);
+        // Refresh first (it resets the checkbox to the stored setting and rewrites the status
+        // line for an unlocked vault), then show what happened so the message isn't overwritten.
+        refresh_status_labels();
+        if (ok) {
+            m_lv_status->setText(checked ? "Touch ID / OS Keyring unlock turned on." : "Touch ID / OS Keyring unlock turned off.");
+        } else {
+            m_lv_status->setText(lv.status() == ProviderState::Unlocked
+                    ? "Couldn't save the vault key to the OS keyring."
+                    : "Unlock Local Vault to change Touch ID / OS Keyring unlock.");
+        }
+    });
 
     m_lv_status = new QLabel(page);
     m_lv_status->setWordWrap(true);
@@ -472,6 +495,19 @@ void ProviderSetupDialog::refresh_status_labels()
 
     auto& lv = svc.local_vault();
     m_lv_reset_btn->setEnabled(lv.is_configured());
+    if (lv.is_configured()) {
+        m_lv_biometric->setChecked(lv.biometric_unlock_enabled());
+        bool can_change = Keyring::is_available() && lv.status() == ProviderState::Unlocked;
+        m_lv_biometric->setEnabled(can_change);
+        m_lv_biometric->setToolTip(can_change || !Keyring::is_available() ? QString {} : "Unlock Local Vault to change this.");
+    } else {
+        // Back to a setup option, off by default (e.g. right after Reset Vault).
+        if (m_lv_was_configured)
+            m_lv_biometric->setChecked(false);
+        m_lv_biometric->setEnabled(Keyring::is_available());
+        m_lv_biometric->setToolTip({});
+    }
+    m_lv_was_configured = lv.is_configured();
     m_lv_import_btn->setEnabled(lv.status() == ProviderState::Unlocked);
     m_lv_export_btn->setEnabled(lv.status() == ProviderState::Unlocked);
     if (lv.status() == ProviderState::Unlocked)

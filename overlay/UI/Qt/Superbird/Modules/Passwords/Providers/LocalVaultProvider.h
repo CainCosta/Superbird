@@ -53,6 +53,8 @@ public:
     // Local Vault management
     bool is_configured() const;
     bool has_biometric_unlock() const;
+    // The user's Touch ID / OS Keyring choice for this vault (independent of whether the item exists).
+    bool biometric_unlock_enabled() const { return biometric_enabled_in_store(); }
     bool setup_vault(std::string_view master_passphrase, bool enable_biometric, std::string& error_out);
     bool enable_biometric_unlock(bool enable);
     bool delete_login(std::string_view id);
