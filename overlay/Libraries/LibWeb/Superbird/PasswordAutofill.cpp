@@ -16,6 +16,7 @@
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Window.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Superbird/PasswordAutofill.h>
@@ -471,6 +472,13 @@ Optional<SubmittedCredentials> extract_pending_credentials(DOM::Document& docume
 
 void report_pending_credentials(DOM::Document& document)
 {
+    // A page can fill its own fields and move on with no user involved. Only a page the user just clicked or typed
+    // in (within the window's transient activation) gets to report a login, so script alone can't raise a save bar
+    // with values it chose.
+    auto window = document.window();
+    if (!window || !window->has_transient_activation())
+        return;
+
     if (auto credentials = extract_pending_credentials(document); credentials.has_value())
         document.page().client().page_did_submit_credentials(credentials->origin, credentials->username, credentials->password);
 }
