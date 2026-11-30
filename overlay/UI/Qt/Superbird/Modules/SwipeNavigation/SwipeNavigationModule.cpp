@@ -20,11 +20,14 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QTimer>
 #include <QVariantAnimation>
 #include <QWheelEvent>
 #include <QWidget>
 
 namespace Superbird {
+
+static constexpr int SETTLE_TIMEOUT_MS = 300;
 
 using SwipeNavigation::Direction;
 using SwipeNavigation::SwipeTracker;
@@ -284,6 +287,10 @@ void SwipeNavigationModule::install()
         return;
     m_event_filter = new SwipeEventFilter(&m_window, m_window, *this);
     qApp->installEventFilter(m_event_filter);
+    m_settle_timer = new QTimer(m_event_filter);
+    m_settle_timer->setSingleShot(true);
+    m_settle_timer->setInterval(SETTLE_TIMEOUT_MS);
+    QObject::connect(m_settle_timer, &QTimer::timeout, m_event_filter, [this] { finish_gesture(m_tracker.answers_timed_out()); });
 }
 
 void SwipeNavigationModule::uninstall()
@@ -292,8 +299,9 @@ void SwipeNavigationModule::uninstall()
         qApp->removeEventFilter(m_event_filter);
         delete m_event_filter.data();
     }
+    // NB: A tab that moved to another window is that window's to listen to now.
     for (auto const& view : m_listened_views) {
-        if (view)
+        if (view && view->window() == &m_window)
             view->on_finish_handling_mouse_event = nullptr;
     }
     m_listened_views.clear();
@@ -319,6 +327,9 @@ void SwipeNavigationModule::listen_to_page_answers(Ladybird::WebContentView& vie
 
 void SwipeNavigationModule::begin_gesture(Ladybird::WebContentView& view)
 {
+    // Fingers that touch down again before the last swipe settled take it back.
+    if (m_tracker.state() == SwipeTracker::State::Settling)
+        finish_gesture(SwipeTracker::Outcome::Cancel);
     m_gesture_view = &view;
     listen_to_page_answers(view);
     m_tracker.begin(view.can_navigate_back(), view.can_navigate_forward());
@@ -333,9 +344,42 @@ void SwipeNavigationModule::page_answered(Ladybird::WebContentView const& view, 
     if (event.scroll_gesture_phase != Web::ScrollGesturePhase::Ongoing || event.wheel_delta_x == 0 || event.wheel_delta_y != 0)
         return;
     if (result == Web::EventResult::Dropped)
+        m_tracker.page_dropped_step();
+    else
+        m_tracker.page_answered(result == Web::EventResult::Handled || result == Web::EventResult::Cancelled);
+    if (auto outcome = m_tracker.take_settled_outcome(); outcome.has_value()) {
+        finish_gesture(*outcome);
         return;
-    m_tracker.page_answered(result == Web::EventResult::Handled || result == Web::EventResult::Cancelled);
+    }
     update_indicator();
+}
+
+void SwipeNavigationModule::count_step_sent(QWheelEvent const& event, bool sent_sideways_only)
+{
+    // The view sends the page the steps that move it, and the page answers for each that goes sideways only.
+    if (event.pixelDelta().x() == 0 || (!sent_sideways_only && event.pixelDelta().y() != 0))
+        return;
+    m_tracker.step_sent();
+}
+
+void SwipeNavigationModule::finish_gesture(SwipeTracker::Outcome outcome)
+{
+    if (m_settle_timer)
+        m_settle_timer->stop();
+    auto direction = m_tracker.direction();
+    if (outcome == SwipeTracker::Outcome::AwaitingAnswers) {
+        // The swipe's last steps are still on their way to the page, and any of them may say it scrolled after all.
+        if (m_settle_timer)
+            m_settle_timer->start();
+        return;
+    }
+    if (outcome == SwipeTracker::Outcome::Navigate && direction.has_value() && m_gesture_view) {
+        m_last_navigation_time_ms = m_last_lift_time_ms;
+        navigate(*m_gesture_view, *direction);
+    } else if (m_indicator) {
+        m_indicator->retreat();
+    }
+    m_gesture_view = nullptr;
 }
 
 bool SwipeNavigationModule::send_step_sideways_only(Ladybird::WebContentView& view, QWheelEvent const& event)
@@ -360,19 +404,25 @@ bool SwipeNavigationModule::handle_wheel_event(Ladybird::WebContentView& view, Q
     auto time_ms = static_cast<double>(event.timestamp());
     switch (event.phase()) {
     case Qt::ScrollBegin: {
+        // NB: The lift of a swipe that is still settling stays as it is, as the momentum after it begins no gesture.
+        auto is_settling = m_tracker.state() == SwipeTracker::State::Settling;
         if (event.modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
-            m_tracker.reset();
+            if (!is_settling)
+                m_tracker.reset();
             break;
         }
         // Momentum that Qt reports as a scroll of its own, or the tail of the swipe that just navigated, isn't fingers.
         auto follows_navigation = m_last_navigation_time_ms >= 0 && time_ms - m_last_navigation_time_ms < 500;
         if (SwipeNavigation::current_scroll_event_is_momentum() || follows_navigation || !SwipeNavigation::system_swipes_between_pages_with_scrolls()) {
-            m_tracker.reset();
+            if (!is_settling)
+                m_tracker.reset();
             break;
         }
         begin_gesture(view);
-        if (!event.pixelDelta().isNull())
+        if (!event.pixelDelta().isNull()) {
             m_tracker.move(event.pixelDelta().x(), event.pixelDelta().y(), time_ms);
+            count_step_sent(event, false);
+        }
         break;
     }
     case Qt::ScrollUpdate: {
@@ -380,22 +430,21 @@ bool SwipeNavigationModule::handle_wheel_event(Ladybird::WebContentView& view, Q
             break;
         m_tracker.move(event.pixelDelta().x(), event.pixelDelta().y(), time_ms);
         update_indicator();
-        if (m_tracker.keeps_steps_sideways())
-            return send_step_sideways_only(view, event);
+        if (m_tracker.keeps_steps_sideways()) {
+            auto sent_sideways_only = send_step_sideways_only(view, event);
+            count_step_sent(event, sent_sideways_only);
+            return sent_sideways_only;
+        }
+        count_step_sent(event, false);
         break;
     }
     case Qt::ScrollEnd: {
         if (&view != m_gesture_view.data())
             break;
-        auto direction = m_tracker.direction();
-        auto outcome = m_tracker.end(time_ms);
-        if (outcome == SwipeTracker::Outcome::Navigate && direction.has_value()) {
-            m_last_navigation_time_ms = time_ms;
-            navigate(view, *direction);
-        } else if (m_indicator) {
-            m_indicator->retreat();
-        }
-        m_gesture_view = nullptr;
+        if (m_tracker.state() == SwipeTracker::State::Settling)
+            break;
+        m_last_lift_time_ms = time_ms;
+        finish_gesture(m_tracker.end(time_ms));
         break;
     }
     case Qt::ScrollMomentum:

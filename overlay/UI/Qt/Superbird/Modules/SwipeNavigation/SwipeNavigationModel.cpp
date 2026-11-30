@@ -26,6 +26,8 @@ void SwipeTracker::reset()
     m_can_go_forward = false;
     m_page_declined_early = false;
     m_page_used_early = false;
+    m_unanswered_steps = 0;
+    m_settled_outcome.clear();
     m_total_dx = 0;
     m_total_dy = 0;
     m_recent.clear();
@@ -33,7 +35,7 @@ void SwipeTracker::reset()
 
 void SwipeTracker::move(double content_dx, double content_dy, double time_ms)
 {
-    if (m_state == State::Idle || m_state == State::Ignored || m_state == State::Ended)
+    if (m_state == State::Idle || m_state == State::Ignored || m_state == State::Settling || m_state == State::Ended)
         return;
 
     m_total_dx += content_dx;
@@ -65,8 +67,16 @@ void SwipeTracker::lock_axis()
     m_state = m_page_declined_early ? State::Tracking : State::AwaitingPage;
 }
 
+void SwipeTracker::step_sent()
+{
+    if (m_state != State::Idle && m_state != State::Ended)
+        ++m_unanswered_steps;
+}
+
 void SwipeTracker::page_answered(bool page_used_step)
 {
+    if (m_unanswered_steps > 0)
+        --m_unanswered_steps;
     switch (m_state) {
     case State::Deciding:
         if (page_used_step)
@@ -82,11 +92,45 @@ void SwipeTracker::page_answered(bool page_used_step)
         if (page_used_step)
             m_state = State::Ignored;
         break;
+    case State::Settling:
+        if (page_used_step) {
+            m_state = State::Ended;
+            m_settled_outcome = Outcome::Cancel;
+        } else if (m_unanswered_steps == 0) {
+            m_state = State::Ended;
+            m_settled_outcome = Outcome::Navigate;
+        }
+        break;
     case State::Idle:
     case State::Ignored:
     case State::Ended:
         break;
     }
+}
+
+void SwipeTracker::page_dropped_step()
+{
+    if (m_unanswered_steps > 0)
+        --m_unanswered_steps;
+    if (m_state == State::Settling && m_unanswered_steps == 0) {
+        m_state = State::Ended;
+        m_settled_outcome = Outcome::Navigate;
+    }
+}
+
+Optional<SwipeTracker::Outcome> SwipeTracker::take_settled_outcome()
+{
+    auto outcome = m_settled_outcome;
+    m_settled_outcome.clear();
+    return outcome;
+}
+
+SwipeTracker::Outcome SwipeTracker::answers_timed_out()
+{
+    if (m_state != State::Settling)
+        return Outcome::None;
+    m_state = State::Ended;
+    return Outcome::Cancel;
 }
 
 double SwipeTracker::travel() const
@@ -98,7 +142,7 @@ double SwipeTracker::travel() const
 
 double SwipeTracker::progress() const
 {
-    if (m_state != State::Tracking)
+    if (m_state != State::Tracking && m_state != State::Settling)
         return 0;
     return std::fmax(0, travel() / COMMIT_DISTANCE);
 }
@@ -126,8 +170,16 @@ SwipeTracker::Outcome SwipeTracker::end(double time_ms)
     }
     auto progress = this->progress();
     auto navigates = progress >= 1 || (progress >= FLICK_MINIMUM_PROGRESS && velocity_toward_direction(time_ms) >= FLICK_VELOCITY);
+    if (!navigates) {
+        m_state = State::Ended;
+        return Outcome::Cancel;
+    }
+    if (m_unanswered_steps > 0) {
+        m_state = State::Settling;
+        return Outcome::AwaitingAnswers;
+    }
     m_state = State::Ended;
-    return navigates ? Outcome::Navigate : Outcome::Cancel;
+    return Outcome::Navigate;
 }
 
 }

@@ -16,6 +16,7 @@
 
 class QNativeGestureEvent;
 class QObject;
+class QTimer;
 class QWheelEvent;
 
 namespace Ladybird {
@@ -70,6 +71,8 @@ private:
     void listen_to_page_answers(Ladybird::WebContentView&);
     void page_answered(Ladybird::WebContentView const&, Web::MouseEvent const&, Web::EventResult);
     bool send_step_sideways_only(Ladybird::WebContentView&, QWheelEvent const&);
+    void count_step_sent(QWheelEvent const&, bool sent_sideways_only);
+    void finish_gesture(SwipeNavigation::SwipeTracker::Outcome);
     void navigate(Ladybird::WebContentView&, SwipeNavigation::Direction);
     void update_indicator();
 
@@ -79,9 +82,12 @@ private:
     Vector<QPointer<Ladybird::WebContentView>> m_listened_views;
     QPointer<QObject> m_event_filter;
     QPointer<SwipeIndicator> m_indicator;
+    // How long a swipe that lifted waits for the page's last answers before it counts as one the page took.
+    QPointer<QTimer> m_settle_timer;
     bool m_sending_step { false };
     // When the last swipe went back or forward, so that the momentum of its fingers starts no swipe of its own.
     double m_last_navigation_time_ms { -1 };
+    double m_last_lift_time_ms { -1 };
 };
 
 }

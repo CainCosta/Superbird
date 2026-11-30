@@ -53,6 +53,9 @@ public:
         // Not a swipe (the gesture was up or down, the page used it, or there's no page to go to), or a swipe that has
         // ended. Nothing more happens until the next gesture.
         Ignored,
+        // The fingers lifted far or fast enough to navigate, but the page has yet to answer for some of the steps, any
+        // of which may say it scrolled after all.
+        Settling,
         Ended,
     };
 
@@ -63,14 +66,26 @@ public:
         Navigate,
         // A swipe that didn't go far or fast enough.
         Cancel,
+        // Navigate once the page has answered for every step without using one (see settled_outcome()).
+        AwaitingAnswers,
     };
 
     // Fingers touched down. Navigation happens only toward a page that's there.
     void begin(bool can_go_back, bool can_go_forward);
     // The fingers moved the content by this much, right and down positive (Qt's pixel delta), at this time.
     void move(double content_dx, double content_dy, double time_ms);
+    // A sideways-only step of this gesture went to the page, which will answer for it.
+    void step_sent();
     // The page's answer for a sideways-only step of this gesture: whether it scrolled by it, or prevented it.
     void page_answered(bool page_used_step);
+    // The page dropped a sideways-only step (it was between documents, say), which says nothing about its edge.
+    void page_dropped_step();
+    // How a gesture that ended awaiting answers came out, once it has: Navigate when the last answer said the page
+    // used none of it, Cancel when one said it did. Empty until then, and once taken.
+    Optional<Outcome> take_settled_outcome();
+    // The page never answered for some steps while the gesture was settling. A step it doesn't answer for is one that
+    // a scroller took without asking the page, so the swipe doesn't go.
+    Outcome answers_timed_out();
     // The fingers lifted.
     Outcome end(double time_ms);
     // Forget the gesture, as if it never started.
@@ -81,7 +96,7 @@ public:
     // How far along the swipe is: 0 at the start, 1 or more where letting go navigates. 0 if it's no swipe.
     double progress() const;
     // Whether the indicator shows: a swipe is going, and has gone some way.
-    bool is_swiping() const { return m_state == State::Tracking && progress() > 0; }
+    bool is_swiping() const { return (m_state == State::Tracking || m_state == State::Settling) && progress() > 0; }
     // While a sideways gesture may be a swipe, its steps go to the page sideways only, so that a bit of the fingers'
     // drift up or down does not scroll the page and count as the page using the gesture.
     bool keeps_steps_sideways() const { return m_state == State::AwaitingPage || m_state == State::Tracking; }
@@ -104,6 +119,8 @@ private:
     // The page answered before the axis was decided.
     bool m_page_declined_early { false };
     bool m_page_used_early { false };
+    int m_unanswered_steps { 0 };
+    Optional<Outcome> m_settled_outcome;
     double m_total_dx { 0 };
     double m_total_dy { 0 };
     Vector<Sample, 8> m_recent;

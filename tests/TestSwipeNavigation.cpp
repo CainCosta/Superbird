@@ -202,8 +202,72 @@ static void test_answers_outside_a_gesture_are_ignored()
     EXPECT(tracker.state() == State::Ended);
 }
 
+// Steps that go to the page, each of which it answers for in time.
+static double slide_sent(SwipeTracker& tracker, double step, int steps, double time = 0)
+{
+    for (int i = 0; i < steps; ++i) {
+        time += 16;
+        tracker.move(step, 0, time);
+        tracker.step_sent();
+    }
+    return time;
+}
+
+static void test_lift_waits_for_the_last_answers()
+{
+    SwipeTracker tracker;
+    tracker.begin(true, false);
+    auto time = slide_sent(tracker, 10, 14);
+    tracker.page_answered(false);
+    EXPECT(tracker.state() == State::Tracking);
+    // Twelve of the fourteen answers are in when the fingers lift.
+    for (int i = 0; i < 11; ++i)
+        tracker.page_answered(false);
+    EXPECT(tracker.end(time + 200) == Outcome::AwaitingAnswers);
+    EXPECT(tracker.state() == State::Settling);
+    EXPECT(tracker.is_swiping());
+    EXPECT(!tracker.take_settled_outcome().has_value());
+    tracker.page_answered(false);
+    EXPECT(!tracker.take_settled_outcome().has_value());
+    tracker.page_dropped_step();
+    EXPECT(tracker.take_settled_outcome() == Outcome::Navigate);
+    EXPECT(!tracker.take_settled_outcome().has_value());
+    EXPECT(tracker.state() == State::Ended);
+}
+
+static void test_late_answer_that_the_page_scrolled_cancels()
+{
+    SwipeTracker tracker;
+    tracker.begin(true, false);
+    auto time = slide_sent(tracker, 10, 14);
+    tracker.page_answered(false);
+    EXPECT(tracker.end(time + 200) == Outcome::AwaitingAnswers);
+    tracker.page_answered(true);
+    EXPECT(tracker.take_settled_outcome() == Outcome::Cancel);
+    EXPECT(tracker.state() == State::Ended);
+}
+
+static void test_unanswered_steps_time_out_as_taken()
+{
+    SwipeTracker tracker;
+    tracker.begin(true, false);
+    auto time = slide_sent(tracker, 10, 14);
+    tracker.page_answered(false);
+    EXPECT(tracker.end(time + 200) == Outcome::AwaitingAnswers);
+    // A step a scroller took without asking the page gets no answer.
+    EXPECT(tracker.answers_timed_out() == Outcome::Cancel);
+    EXPECT(tracker.state() == State::Ended);
+    EXPECT(tracker.answers_timed_out() == Outcome::None);
+    // Nothing settles a gesture that has ended.
+    tracker.page_answered(false);
+    EXPECT(!tracker.take_settled_outcome().has_value());
+}
+
 int main()
 {
+    test_lift_waits_for_the_last_answers();
+    test_late_answer_that_the_page_scrolled_cancels();
+    test_unanswered_steps_time_out_as_taken();
     test_swipe_right_past_the_distance_goes_back();
     test_swipe_left_goes_forward();
     test_short_slow_swipe_cancels();
