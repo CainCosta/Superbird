@@ -9,6 +9,9 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenProtocol.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordProvider.h>
 
+#include <AK/Optional.h>
+#include <AK/RefPtr.h>
+#include <LibWebView/Forward.h>
 #include <QDialog>
 
 #include <functional>
@@ -52,6 +55,7 @@ private:
     void update_bitwarden_2fa_method(bool send_email_now);
     void send_bitwarden_email_code();
     void open_bitwarden_duo();
+    void start_bitwarden_security_key(bool use_app_id, std::string pin, Optional<u64> pin_device_id);
 
     QTabWidget* m_tabs { nullptr };
     bool m_is_updating_chrome_style { false };
@@ -74,7 +78,10 @@ private:
     QPushButton* m_bw_duo_btn { nullptr };
     QCheckBox* m_bw_remember { nullptr };
     QPushButton* m_bw_nd_resend_btn { nullptr };
+    QPushButton* m_bw_key_btn { nullptr };
     QString m_bw_duo_auth_url;
+    std::string m_bw_webauthn_options;
+    RefPtr<WebView::SecurityKeySession> m_security_key_session;
     QWidget* m_bw_new_device_row { nullptr };
     QLineEdit* m_bw_new_device_otp { nullptr };
     QCheckBox* m_bw_biometric { nullptr };

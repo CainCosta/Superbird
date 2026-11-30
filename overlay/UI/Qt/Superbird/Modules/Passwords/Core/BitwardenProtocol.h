@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -60,6 +61,15 @@ struct BitwardenTwoFactorChallenge {
     bool has_provider(BitwardenTwoFactorProvider p) const;
     // The method to show first: the strongest one Superbird can do, like Bitwarden's own apps.
     std::optional<BitwardenTwoFactorProvider> preferred_provider(bool webauthn_supported) const;
+};
+
+// A security key (WebAuthn) two-step login request, from the challenge's options.
+struct BitwardenWebAuthnRequest {
+    std::string challenge;                              // base64url, as the server sent it
+    std::string rp_id;                                  // e.g. "bitwarden.com"
+    std::string app_id;                                 // FIDO U2F AppID for keys registered before WebAuthn, if any
+    std::vector<std::vector<uint8_t>> allow_credential_ids;
+    std::string user_verification { "discouraged" };    // "required", "preferred" or "discouraged"
 };
 
 struct BitwardenTokenResponse {
@@ -161,6 +171,21 @@ public:
         std::string_view email,
         std::string_view master_password_hash,
         std::string_view device_identifier);
+
+    static std::optional<BitwardenWebAuthnRequest> parse_webauthn_options(std::string_view options_json);
+    // The web vault's origin: the server only accepts security key answers made for it.
+    static std::string webauthn_origin(BitwardenEndpoints const& endpoints);
+    // `{"type":"webauthn.get","challenge":...,"origin":...,"crossOrigin":false}`. Its SHA-256 goes to the key.
+    static std::string build_webauthn_client_data(std::string_view challenge_b64url, std::string_view origin);
+    static std::vector<uint8_t> sha256(std::string_view data);
+    // The two-step token Bitwarden expects for provider 7, as its web connector builds it.
+    static std::string build_webauthn_token(
+        std::span<uint8_t const> credential_id,
+        std::span<uint8_t const> authenticator_data,
+        std::string_view client_data_json,
+        std::span<uint8_t const> signature,
+        bool used_app_id);
+    static std::optional<std::vector<uint8_t>> base64url_decode(std::string_view input);
 
     // Duo's Universal Prompt ends on the web vault's duo-redirect-connector page with `code` and
     // `state` in the query. Returns the two-step token ("code|state") when `url` is that page.

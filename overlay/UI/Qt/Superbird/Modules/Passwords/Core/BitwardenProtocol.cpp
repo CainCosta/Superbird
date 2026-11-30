@@ -14,6 +14,8 @@
 #include <map>
 #include <variant>
 
+#include <openssl/sha.h>
+
 namespace Superbird::Passwords {
 
 namespace {
@@ -801,6 +803,90 @@ BitwardenHttpRequest BitwardenProtocol::build_resend_new_device_otp_request(
     req.headers = anonymous_api_headers(device_identifier);
     req.body = "{\"email\":\"" + json_escape(BitwardenCrypto::normalize_email(email)) + "\",\"masterPasswordHash\":\"" + json_escape(master_password_hash) + "\"}";
     return req;
+}
+
+std::optional<std::vector<uint8_t>> BitwardenProtocol::base64url_decode(std::string_view input)
+{
+    std::string b64(input);
+    for (auto& c : b64) {
+        if (c == '-')
+            c = '+';
+        else if (c == '_')
+            c = '/';
+    }
+    while (b64.size() % 4 != 0)
+        b64.push_back('=');
+    return base64_decode(b64);
+}
+
+std::optional<BitwardenWebAuthnRequest> BitwardenProtocol::parse_webauthn_options(std::string_view options_json)
+{
+    BwJsonParser parser(options_json);
+    auto root = parser.parse();
+    if (!root || !root->is_object())
+        return std::nullopt;
+    BitwardenWebAuthnRequest req;
+    req.challenge = root->get_string("challenge");
+    req.rp_id = root->get_string("rpId");
+    if (req.challenge.empty() || req.rp_id.empty() || !base64url_decode(req.challenge))
+        return std::nullopt;
+    if (auto uv = root->get_string("userVerification"); !uv.empty())
+        req.user_verification = uv;
+    if (auto const* ext = root->get_ci("extensions"); ext && ext->is_object())
+        req.app_id = ext->get_string("appid");
+    if (auto const* allow = root->get_ci("allowCredentials"); allow && allow->is_array()) {
+        for (auto const& cred : *allow->as_array()) {
+            if (!cred.is_object())
+                continue;
+            if (auto id = base64url_decode(cred.get_string("id")); id && !id->empty())
+                req.allow_credential_ids.push_back(std::move(*id));
+        }
+    }
+    // Bitwarden only asks for keys the account registered, so an empty list means there's nothing to use.
+    if (req.allow_credential_ids.empty())
+        return std::nullopt;
+    return req;
+}
+
+std::string BitwardenProtocol::webauthn_origin(BitwardenEndpoints const& endpoints)
+{
+    auto parts = split_url(trim_trailing_slash(endpoints.vault_url) + "/");
+    return parts ? parts->origin : std::string {};
+}
+
+std::string BitwardenProtocol::build_webauthn_client_data(std::string_view challenge_b64url, std::string_view origin)
+{
+    return "{\"type\":\"webauthn.get\",\"challenge\":\"" + json_escape(challenge_b64url)
+        + "\",\"origin\":\"" + json_escape(origin) + "\",\"crossOrigin\":false}";
+}
+
+std::vector<uint8_t> BitwardenProtocol::sha256(std::string_view data)
+{
+    std::vector<uint8_t> out(SHA256_DIGEST_LENGTH);
+    SHA256(reinterpret_cast<unsigned char const*>(data.data()), data.size(), out.data());
+    return out;
+}
+
+std::string BitwardenProtocol::build_webauthn_token(
+    std::span<uint8_t const> credential_id,
+    std::span<uint8_t const> authenticator_data,
+    std::string_view client_data_json,
+    std::span<uint8_t const> signature,
+    bool used_app_id)
+{
+    auto id = base64url_encode(credential_id);
+    std::span<uint8_t const> client_data { reinterpret_cast<uint8_t const*>(client_data_json.data()), client_data_json.size() };
+    std::string json = "{";
+    json += "\"id\":\"" + id + "\",";
+    json += "\"rawId\":\"" + id + "\",";
+    json += "\"type\":\"public-key\",";
+    json += used_app_id ? "\"extensions\":{\"appid\":true}," : "\"extensions\":{},";
+    json += "\"response\":{";
+    json += "\"authenticatorData\":\"" + base64url_encode(authenticator_data) + "\",";
+    json += "\"clientDataJson\":\"" + base64url_encode(client_data) + "\",";
+    json += "\"signature\":\"" + base64url_encode(signature) + "\"";
+    json += "}}";
+    return json;
 }
 
 std::optional<std::string> BitwardenProtocol::duo_token_from_redirect(std::string_view url, BitwardenEndpoints const& endpoints)

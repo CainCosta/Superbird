@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibWebView/SecurityKey.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
@@ -18,6 +19,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -113,6 +115,8 @@ ProviderSetupDialog::~ProviderSetupDialog()
 {
     // Nobody is left to finish a Duo sign-in this dialog started.
     PasswordManagerService::the().cancel_duo_wait();
+    if (m_security_key_session)
+        m_security_key_session->cancel();
 }
 
 QWidget* ProviderSetupDialog::build_bitwarden_tab()
@@ -193,8 +197,10 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     auto* tfa_buttons = new QHBoxLayout;
     m_bw_2fa_send_btn = new QPushButton("Email Me a Code", m_bw_2fa_row);
     m_bw_duo_btn = new QPushButton("Open Duo…", m_bw_2fa_row);
+    m_bw_key_btn = new QPushButton("Use Security Key", m_bw_2fa_row);
     tfa_buttons->addWidget(m_bw_2fa_send_btn);
     tfa_buttons->addWidget(m_bw_duo_btn);
+    tfa_buttons->addWidget(m_bw_key_btn);
     tfa_buttons->addStretch(1);
     tfa_layout->addLayout(tfa_buttons);
     m_bw_remember = new QCheckBox("Remember this device (skip two-step login here for 30 days)", m_bw_2fa_row);
@@ -211,6 +217,9 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
     });
     connect(m_bw_duo_btn, &QPushButton::clicked, this, [this] {
         open_bitwarden_duo();
+    });
+    connect(m_bw_key_btn, &QPushButton::clicked, this, [this] {
+        start_bitwarden_security_key(false, {}, {});
     });
 
     m_bw_new_device_row = new QWidget(page);
@@ -405,6 +414,8 @@ void ProviderSetupDialog::show_bitwarden_challenge(BitwardenTwoFactorChallenge c
                 m_bw_2fa_provider->addItem(label, static_cast<int>(p));
         };
         add(P::OrganizationDuo, "Duo (your organization)");
+        if (WebView::SecurityKeySession::is_supported() && BitwardenProtocol::parse_webauthn_options(challenge.webauthn_options_json))
+            add(P::WebAuthn, "Security key (FIDO2 / passkey)");
         add(P::YubiKey, "YubiKey OTP");
         add(P::Duo, "Duo");
         add(P::Authenticator, "Authenticator app");
@@ -412,19 +423,20 @@ void ProviderSetupDialog::show_bitwarden_challenge(BitwardenTwoFactorChallenge c
 
         int pick = m_bw_2fa_provider->findData(previous);
         if (pick < 0) {
-            auto preferred = challenge.preferred_provider(false);
+            auto preferred = challenge.preferred_provider(m_bw_2fa_provider->findData(static_cast<int>(P::WebAuthn)) >= 0);
             pick = preferred ? m_bw_2fa_provider->findData(static_cast<int>(*preferred)) : 0;
         }
         m_bw_2fa_provider->setCurrentIndex(std::max(pick, 0));
     }
     m_bw_duo_auth_url = QString::fromStdString(challenge.duo_auth_url);
+    m_bw_webauthn_options = challenge.webauthn_options_json;
 
     if (m_bw_2fa_provider->count() == 0) {
         m_bw_2fa_form->setRowVisible(m_bw_2fa_code, false);
         m_bw_2fa_send_btn->setVisible(false);
         m_bw_duo_btn->setVisible(false);
         m_bw_2fa_hint->setText(challenge.has_provider(BitwardenTwoFactorProvider::WebAuthn)
-                ? "This account only has a security key (FIDO2 / WebAuthn) for two-step login, which Superbird can't use yet. "
+                ? "This account only has a security key for two-step login, and Superbird can't reach security keys on this system. "
                   "Add an authenticator app or email in Bitwarden's web vault, or sign in with an API key."
                 : "This account's two-step login method isn't supported here. Sign in with an API key instead.");
         m_bw_status->clear();
@@ -440,7 +452,9 @@ void ProviderSetupDialog::update_bitwarden_2fa_method(bool send_email_now)
     using P = BitwardenTwoFactorProvider;
     auto method = static_cast<P>(m_bw_2fa_provider->currentData().toInt());
     bool is_duo = method == P::Duo || method == P::OrganizationDuo;
-    m_bw_2fa_form->setRowVisible(m_bw_2fa_code, !is_duo);
+    bool is_key = method == P::WebAuthn;
+    m_bw_2fa_form->setRowVisible(m_bw_2fa_code, !is_duo && !is_key);
+    m_bw_key_btn->setVisible(is_key);
     m_bw_2fa_send_btn->setVisible(method == P::Email);
     m_bw_duo_btn->setVisible(is_duo);
     m_bw_2fa_code->clear();
@@ -462,10 +476,13 @@ void ProviderSetupDialog::update_bitwarden_2fa_method(bool send_email_now)
     case P::OrganizationDuo:
         m_bw_2fa_hint->setText("Duo opens in a new window. Approve the sign-in there and Superbird finishes it here.");
         break;
+    case P::WebAuthn:
+        m_bw_2fa_hint->setText("Plug in your security key, click Use Security Key, then touch the key when it blinks.");
+        break;
     default:
         break;
     }
-    if (!is_duo)
+    if (!is_duo && !is_key)
         m_bw_2fa_code->setFocus();
 
     // Bitwarden no longer emails a code by itself, so ask for one as soon as email is the method.
@@ -484,6 +501,109 @@ void ProviderSetupDialog::send_bitwarden_email_code()
         m_bw_2fa_send_btn->setText("Email Me a New Code");
         m_bw_status->setText(ok ? "Code sent. Check your email." : QString::fromStdString(err));
     });
+}
+
+void ProviderSetupDialog::start_bitwarden_security_key(bool use_app_id, std::string pin, Optional<u64> pin_device_id)
+{
+    auto options = BitwardenProtocol::parse_webauthn_options(m_bw_webauthn_options);
+    if (!options) {
+        m_bw_status->setText("Bitwarden didn't send what a security key needs. Try signing in again.");
+        return;
+    }
+    if (m_security_key_session)
+        m_security_key_session->cancel();
+
+    auto region = static_cast<BitwardenRegion>(m_bw_region->currentData().toInt());
+    auto endpoints = BitwardenEndpoints::for_region(region, m_bw_custom_url->text().trimmed().toStdString());
+    auto client_data = BitwardenProtocol::build_webauthn_client_data(options->challenge, BitwardenProtocol::webauthn_origin(endpoints));
+    auto client_data_hash = BitwardenProtocol::sha256(client_data);
+    // Keys registered back when Bitwarden used FIDO U2F answer only for the old AppID.
+    auto const& rp_id = use_app_id ? options->app_id : options->rp_id;
+
+    WebView::SecurityKeyGetAssertionRequest request;
+    request.client_data_hash = MUST(ByteBuffer::copy(client_data_hash.data(), client_data_hash.size()));
+    request.rp_id = MUST(ByteBuffer::copy(rp_id.data(), rp_id.size()));
+    for (auto const& id : options->allow_credential_ids)
+        request.allow_credential_ids.append(MUST(ByteBuffer::copy(id.data(), id.size())));
+    using UV = Web::WebAuthentication::UserVerificationRequirement;
+    request.user_verification = options->user_verification == "required" ? UV::Required
+        : options->user_verification == "preferred"                      ? UV::Preferred
+                                                                         : UV::Discouraged;
+    if (!pin.empty()) {
+        request.pin = MUST(ByteBuffer::copy(pin.data(), pin.size()));
+        request.pin_device_id = pin_device_id;
+        cleanse_string(pin);
+    }
+
+    m_bw_key_btn->setEnabled(false);
+    m_bw_status->setText("Touch your security key…");
+    auto allowed = options->allow_credential_ids;
+    bool can_retry_app_id = !use_app_id && !options->app_id.empty();
+    m_security_key_session = WebView::SecurityKeySession::get_assertion(std::move(request),
+        [this, guard = QPointer(this), client_data = std::move(client_data), allowed = std::move(allowed), use_app_id, can_retry_app_id](ErrorOr<Vector<WebView::SecurityKeyAssertion>, WebView::SecurityKeyError> result) mutable {
+            if (!guard)
+                return;
+            Optional<u64> device = m_security_key_session ? m_security_key_session->device_that_wants_pin() : Optional<u64> {};
+            m_security_key_session = nullptr;
+            m_bw_key_btn->setEnabled(true);
+
+            if (result.is_error()) {
+                using E = WebView::SecurityKeyError;
+                switch (result.error()) {
+                case E::NoCredentials:
+                    if (can_retry_app_id) {
+                        start_bitwarden_security_key(true, {}, {});
+                        return;
+                    }
+                    m_bw_status->setText("That key isn't registered with this Bitwarden account.");
+                    return;
+                case E::PinRequired:
+                case E::PinInvalid: {
+                    bool ok = false;
+                    auto prompt = result.error() == E::PinInvalid ? QStringLiteral("That PIN didn't work. Enter your security key's PIN:")
+                                                                  : QStringLiteral("Enter your security key's PIN:");
+                    auto entered = QInputDialog::getText(this, "Security Key PIN", prompt, QLineEdit::Password, {}, &ok);
+                    if (!ok || entered.isEmpty()) {
+                        m_bw_status->clear();
+                        return;
+                    }
+                    auto pin_utf8 = entered.toStdString();
+                    start_bitwarden_security_key(use_app_id, std::move(pin_utf8), device);
+                    return;
+                }
+                case E::PinBlocked:
+                    m_bw_status->setText("The key is locked after too many wrong PINs. Unplug it and plug it back in.");
+                    return;
+                default:
+                    m_bw_status->setText("The security key didn't answer. Try again, or pick another method.");
+                    return;
+                }
+            }
+
+            auto assertions = result.release_value();
+            // The key may answer for several of its credentials; use one Bitwarden asked for.
+            WebView::SecurityKeyAssertion const* chosen = nullptr;
+            for (auto const& a : assertions) {
+                std::vector<uint8_t> id(a.credential_id.bytes().begin(), a.credential_id.bytes().end());
+                if (std::find(allowed.begin(), allowed.end(), id) != allowed.end()) {
+                    chosen = &a;
+                    break;
+                }
+            }
+            if (!chosen && !assertions.is_empty())
+                chosen = &assertions.first();
+            if (!chosen) {
+                m_bw_status->setText("The security key didn't answer. Try again, or pick another method.");
+                return;
+            }
+            auto token = BitwardenProtocol::build_webauthn_token(
+                { chosen->credential_id.data(), chosen->credential_id.size() },
+                { chosen->authenticator_data.data(), chosen->authenticator_data.size() },
+                client_data,
+                { chosen->signature.data(), chosen->signature.size() },
+                use_app_id);
+            submit_bitwarden(static_cast<int>(BitwardenTwoFactorProvider::WebAuthn), std::move(token));
+        });
 }
 
 void ProviderSetupDialog::open_bitwarden_duo()

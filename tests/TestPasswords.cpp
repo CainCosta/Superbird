@@ -1088,6 +1088,21 @@ void test_bitwarden_two_factor_details()
     assert(!BitwardenProtocol::is_valid_duo_auth_url("https://api-12.duosecurity.com:8443/x"));
     assert(!BitwardenProtocol::is_valid_duo_auth_url("https://evil.com/api-12.duosecurity.com"));
 
+    // Security keys: the options become a CTAP request, and the answer becomes Bitwarden's token.
+    auto wa = BitwardenProtocol::parse_webauthn_options(c.webauthn_options_json);
+    assert(wa.has_value() && wa->rp_id == "bitwarden.com" && wa->challenge == "q83vEjRWeJA");
+    assert(wa->app_id == "https://vault.bitwarden.com/app-id.json" && wa->user_verification == "discouraged");
+    assert(wa->allow_credential_ids.size() == 1 && wa->allow_credential_ids[0] == (std::vector<uint8_t> { 0, 1, 2 }));
+    assert(!BitwardenProtocol::parse_webauthn_options(R"({"challenge":"abc","rpId":"bitwarden.com","allowCredentials":[]})"));
+    assert(BitwardenProtocol::webauthn_origin(us) == "https://vault.bitwarden.com");
+    assert(BitwardenProtocol::webauthn_origin(self_hosted) == "https://example.com");
+    auto client_data = BitwardenProtocol::build_webauthn_client_data(wa->challenge, "https://vault.bitwarden.com");
+    assert(client_data == R"({"type":"webauthn.get","challenge":"q83vEjRWeJA","origin":"https://vault.bitwarden.com","crossOrigin":false})");
+    assert(BitwardenProtocol::sha256("abc").size() == 32 && BitwardenProtocol::sha256("abc")[0] == 0xba);
+    std::vector<uint8_t> cred { 0xfb, 0xff }, auth { 1, 2, 3 }, sig { 0xff };
+    auto wa_token = BitwardenProtocol::build_webauthn_token(cred, auth, "{}", sig, true);
+    assert(wa_token == R"({"id":"-_8","rawId":"-_8","type":"public-key","extensions":{"appid":true},"response":{"authenticatorData":"AQID","clientDataJson":"e30","signature":"_w"}})");
+
     std::cout << "  [PASS] Bitwarden two-step login details (methods, remember device, email codes, Duo redirect)\n";
 }
 

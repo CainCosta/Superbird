@@ -325,7 +325,7 @@ void BitwardenProvider::send_email_code(StatusCallback callback)
     std::string sso_token = m_pending_challenge ? m_pending_challenge->sso_email_2fa_session_token : std::string {};
     auto req = BitwardenProtocol::build_send_email_login_request(
         m_pending_login->endpoints, m_pending_login->email, m_pending_login->master_password_hash, ensure_device_identifier(), sso_token);
-    send_http(req, [callback = std::move(callback)](int status, std::string body, std::string net_err) {
+    send_http(req, [callback = std::move(callback)](int status, std::string, std::string net_err) {
         if (!callback)
             return;
         if (!net_err.empty())
