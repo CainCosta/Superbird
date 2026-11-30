@@ -527,6 +527,7 @@ void PasswordsModule::handle_focused_field_changed(
     int field_width = static_cast<int>(input_rect->width().value() / dpr);
     QPoint global_anchor = tab.view().mapToGlobal(local_bottom_left);
 
+    m_inline_popover->set_key_target(&tab.view());
     m_inline_popover->show_credentials(global_anchor, field_width, matches, locked, offer_gen);
 }
 

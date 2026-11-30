@@ -135,17 +135,34 @@ bool InlineAutofillPopover::handle_navigation_key(int key)
     }
 }
 
+void InlineAutofillPopover::set_key_target(QWidget* target)
+{
+    m_key_target = target;
+}
+
+bool InlineAutofillPopover::is_in_key_target(QWidget const* widget) const
+{
+    return widget && m_key_target && (widget == m_key_target || m_key_target->isAncestorOf(widget));
+}
+
 // The dropdown is shown without taking focus, so the keys go to the page's field. While it is up, the keys that act on
 // it are taken before the page sees them, or Return would submit the form instead of filling it.
 void InlineAutofillPopover::showEvent(QShowEvent* event)
 {
     qApp->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+        // Focus moved out of the page, such as to the address field. A focus change into the dropdown itself, or to
+        // no widget while the window deactivates, is left to the deactivation check.
+        if (now && now != this && !isAncestorOf(now) && !is_in_key_target(now))
+            hide();
+    }, Qt::UniqueConnection);
     QWidget::showEvent(event);
 }
 
 void InlineAutofillPopover::hideEvent(QHideEvent* event)
 {
     qApp->removeEventFilter(this);
+    disconnect(qApp, &QApplication::focusChanged, this, nullptr);
     QWidget::hideEvent(event);
 }
 
@@ -156,8 +173,9 @@ bool InlineAutofillPopover::eventFilter(QObject* watched, QEvent* event)
     switch (event->type()) {
     case QEvent::ShortcutOverride:
     case QEvent::KeyPress: {
+        // Only keys meant for the page's field: Return in the address field must still navigate.
         auto* widget = qobject_cast<QWidget*>(watched);
-        if (!widget || !owner_window || widget->window() != owner_window || !isVisible())
+        if (!isVisible() || !is_in_key_target(widget))
             break;
         auto* key_event = static_cast<QKeyEvent*>(event);
         if (key_event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))

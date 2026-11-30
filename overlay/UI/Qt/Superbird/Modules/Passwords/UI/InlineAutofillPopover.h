@@ -9,6 +9,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordProvider.h>
 
 #include <QListWidget>
+#include <QPointer>
 #include <QWidget>
 
 #include <functional>
@@ -31,6 +32,10 @@ public:
         bool offer_generate_password);
 
     void update_chrome_style();
+
+    // The page view whose focused field the dropdown belongs to. Only keys sent to it act on the dropdown, and the
+    // dropdown hides when focus leaves it, such as for the address field.
+    void set_key_target(QWidget*);
 
     std::function<void(CredentialSummary const&)> on_pick_credential;
     std::function<void()> on_request_unlock;
@@ -60,7 +65,10 @@ private:
     bool handle_navigation_key(int key);
     void hide_unless_window_is_active();
 
+    bool is_in_key_target(QWidget const*) const;
+
     QListWidget* m_list { nullptr };
+    QPointer<QWidget> m_key_target;
     std::vector<RowEntry> m_entries;
 };
 
