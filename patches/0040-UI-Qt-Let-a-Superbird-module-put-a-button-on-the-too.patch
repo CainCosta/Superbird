@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:48:32 +0000
+Subject: [PATCH] UI/Qt: Let a Superbird module put a button on the toolbar
+
+Superbird's Passwords module keeps its key button on the toolbar, just
+before the feedback button, instead of inside the address field. The
+toolbar makes the button from the module's action, keeps it in its row
+or its sidebar footer as the arrangement changes, shows it while the
+action is visible, and drops it along with the action. Popovers hang
+from it the way they hang from the toolbar's own buttons.
+
+diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
+index 792160f7f..0e63e4256 100644
+--- a/UI/Qt/WindowToolbar.cpp
++++ b/UI/Qt/WindowToolbar.cpp
+@@ -1438,6 +1438,10 @@ void WindowToolbar::lay_out_as_row()
+     m_navigation_buttons->show();
+     toolbar_layout->addWidget(&field_slot(), 1);
+     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
++    for (auto& button : m_module_buttons) {
++        if (button)
++            toolbar_layout->addWidget(button, 0, Qt::AlignVCenter);
++    }
+     if (m_feedback_button)
+         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+     toolbar_layout->addWidget(m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
+@@ -1476,6 +1480,10 @@ void WindowToolbar::lay_out_in_sidebar()
+ 
+     auto* footer_layout = static_cast<QBoxLayout*>(m_sidebar_footer->layout());
+     footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
++    for (auto& button : m_module_buttons) {
++        if (button)
++            footer_layout->addWidget(button, 0, Qt::AlignVCenter);
++    }
+     if (m_feedback_button)
+         footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+     footer_layout->setContentsMargins(m_sidebar_footer_leading_room, 0, m_sidebar_inset, 0);
+@@ -2208,6 +2216,27 @@ void WindowToolbar::position_downloads_popover()
+ 
+ // A button on the toolbar row hangs its popover below it. In the sidebar's footer, at the bottom of the window, the
+ // popover stands on the button instead, reaching over the page.
++QToolButton& WindowToolbar::add_module_button(QAction& action)
++{
++    auto* button = create_toolbar_button(*m_toolbar, action);
++    QObject::connect(&action, &QAction::changed, button, [button, action = &action] {
++        button->setVisible(action->isVisible());
++    });
++    QObject::connect(&action, &QObject::destroyed, button, &QObject::deleteLater);
++    m_module_buttons.append(button);
++
++    // The button joins the layout the toolbar is in now: the row, just before the feedback button, or the sidebar footer.
++    if (m_arrangement == ToolbarArrangement::Sidebar) {
++        auto* footer_layout = static_cast<QBoxLayout*>(m_sidebar_footer->layout());
++        auto index = m_feedback_button ? footer_layout->indexOf(m_feedback_button) : -1;
++        footer_layout->insertWidget(index, button, 0, Qt::AlignVCenter);
++    } else if (auto* row_layout = static_cast<QBoxLayout*>(m_toolbar->layout())) {
++        auto index = row_layout->indexOf(m_feedback_button ? static_cast<QWidget*>(m_feedback_button) : m_trailing_sidebar_slot);
++        row_layout->insertWidget(index, button, 0, Qt::AlignVCenter);
++    }
++    return *button;
++}
++
+ void WindowToolbar::move_popover_to_button(Popover& popover, QWidget& button)
+ {
+     if (m_arrangement == ToolbarArrangement::Sidebar)
+diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
+index dd05424c1..d38a0a3ce 100644
+--- a/UI/Qt/WindowToolbar.h
++++ b/UI/Qt/WindowToolbar.h
+@@ -7,6 +7,7 @@
+ #pragma once
+ 
+ #include <AK/Optional.h>
++#include <AK/Vector.h>
+ #include <AK/kmalloc.h>
+ #include <LibWebView/FileDownloader.h>
+ #include <LibWebView/Forward.h>
+@@ -102,6 +103,12 @@ public:
+     void update_downloads_button();
+     void update_feedback_button();
+ 
++    // Superbird: a module's button, which shows the action on the toolbar just before the feedback button, or in the
++    // sidebar footer. The button goes away with the action.
++    QToolButton& add_module_button(QAction&);
++    // Hangs a popover from a button of the toolbar's: below it in the row, or above it in the sidebar footer.
++    void move_popover_to_button(Popover&, QWidget& button);
++
+ private:
+     virtual bool event(QEvent*) override;
+     virtual bool eventFilter(QObject*, QEvent*) override;
+@@ -186,6 +193,8 @@ private:
+     FeedbackButton* m_feedback_button { nullptr };
+     QPointer<FeedbackPopover> m_feedback_popover;
+ 
++    Vector<QPointer<QToolButton>> m_module_buttons;
++
+     bool m_is_updating_chrome_style { false };
+ };
+ 

@@ -9,6 +9,7 @@
 #include <UI/Qt/Actions.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/StringUtils.h>
@@ -25,6 +26,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/UI/ProviderSetupDialog.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/Theme.h>
+#include <UI/Qt/WindowToolbar.h>
 
 #include <QAction>
 #include <QApplication>
@@ -34,6 +36,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QTimer>
+#include <QToolButton>
 
 #include <chrono>
 #include <memory>
@@ -79,15 +82,17 @@ constexpr Array<ModuleShortcut, 7> SHORTCUTS { {
     { .command_id = "passwords.lock"sv, .title = "Lock all vaults"sv },
 } };
 
-QIcon create_key_icon(QColor color, bool show_match_dot, QColor accent)
+QIcon create_key_icon(QColor color, bool show_match_dot, QColor accent, int size = 16)
 {
     QIcon icon;
     for (int scale = 1; scale <= 3; ++scale) {
-        QPixmap pm(16 * scale, 16 * scale);
+        QPixmap pm(size * scale, size * scale);
         pm.setDevicePixelRatio(scale);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing, true);
+        // NB: The key is drawn on a 16-point grid, scaled to the size asked for.
+        p.scale(size / 16.0, size / 16.0);
 
         QPen pen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         p.setPen(pen);
@@ -207,6 +212,22 @@ bool PasswordsModule::is_autofill_allowed() const
 
 void PasswordsModule::install()
 {
+    // The key button sits on the toolbar, just before the feedback button, and opens the popover for the current tab.
+    m_toolbar_action = new QAction(&m_window);
+    m_toolbar_action->setCheckable(true);
+    QObject::connect(m_toolbar_action, &QAction::triggered, &m_window, [this] {
+        if (m_popover && m_popover->isVisible()) {
+            m_popover->close();
+            return;
+        }
+        // NB: The button only stays checked while the popover is open, which showing it sees to.
+        m_toolbar_action->setChecked(false);
+        if (auto* tab = m_window.current_tab())
+            open_popover(*tab);
+    });
+    m_toolbar_button = &m_window.toolbar().add_module_button(*m_toolbar_action);
+    update_toolbar_action();
+
     m_service_connection = QObject::connect(
         &Passwords::PasswordManagerService::the(),
         &Passwords::PasswordManagerService::stateChanged,
@@ -228,6 +249,8 @@ void PasswordsModule::uninstall()
         m_popover->deleteLater();
         m_popover = nullptr;
     }
+    // NB: The toolbar drops the button along with its action.
+    delete m_toolbar_action.data();
 
     Vector<Ladybird::Tab*> tabs;
     for (auto const& it : m_tabs)
@@ -292,7 +315,7 @@ void PasswordsModule::attach(Ladybird::Tab& tab)
         ref.loaded_connection = QObject::connect(&tab, &Ladybird::Tab::loaded, &m_window, [this, tab_ptr = QPointer(&tab)] {
             if (!tab_ptr)
                 return;
-            if (auto* st = state_for(tab_ptr.data()); st && !st->action)
+            if (auto* st = state_for(tab_ptr.data()); st && !st->view_is_attached)
                 attach_view(*st);
         });
     }
@@ -304,13 +327,7 @@ void PasswordsModule::attach_view(TabState& state)
     if (!tab || !tab->is_loaded())
         return;
 
-    auto* action = new QAction(tab);
-    QObject::connect(action, &QAction::triggered, tab, [this, tab_ptr = QPointer(tab)] {
-        if (tab_ptr)
-            open_popover(*tab_ptr);
-    });
-    state.action = action;
-    tab->location_edit().add_page_action(action);
+    state.view_is_attached = true;
 
     state.navigation_listener_id = tab->view().add_navigation_listener({
         .on_load_start = [this, tab_ptr = QPointer(tab)](URL::URL const& url) {
@@ -373,7 +390,6 @@ void PasswordsModule::detach(Ladybird::Tab& tab)
         tab.view().on_autofill_focused_field_change = nullptr;
         tab.view().on_submit_credentials = nullptr;
     }
-    delete st.action.data();
 }
 
 void PasswordsModule::on_tab_added(Ladybird::Tab& tab)
@@ -392,49 +408,52 @@ void PasswordsModule::on_tab_replaced(Ladybird::Tab const& old_tab, Ladybird::Ta
     attach(new_tab);
 }
 
-void PasswordsModule::on_active_tab_changed(Ladybird::Tab* tab)
+void PasswordsModule::on_active_tab_changed(Ladybird::Tab*)
 {
     hide_inline_popover();
-    if (auto* st = state_for(tab))
-        update_action(*st);
+    update_toolbar_action();
 }
 
+// The toolbar's key button shows the state of the current tab's page: muted while every vault is locked, and in the
+// accent color with a dot when the page has logins.
 void PasswordsModule::update_action(TabState& state)
 {
-    if (!state.action)
-        return;
-    auto* tab = state.tab.data();
-    if (!tab || !tab->is_loaded())
-        return;
+    if (state.tab == m_window.current_tab())
+        update_toolbar_action();
+}
 
-    auto url_str = url_to_std_string(tab->url());
-    bool show = is_enabled() && Passwords::UriMatcher::is_autofillable_url(url_str);
-    state.action->setVisible(show);
-    if (!show)
+void PasswordsModule::update_all_actions()
+{
+    update_toolbar_action();
+}
+
+void PasswordsModule::update_toolbar_action()
+{
+    if (!m_toolbar_action)
         return;
 
     auto& svc = Passwords::PasswordManagerService::the();
     bool unlocked = svc.any_provider_unlocked();
-    auto matches = (unlocked && is_autofill_allowed()) ? svc.match_for_url(url_str) : std::vector<Passwords::CredentialSummary> {};
+    std::vector<Passwords::CredentialSummary> matches;
+    if (auto* tab = m_window.current_tab(); tab && tab->is_loaded() && unlocked && is_autofill_allowed()) {
+        auto url_str = url_to_std_string(tab->url());
+        if (Passwords::UriMatcher::is_autofillable_url(url_str))
+            matches = svc.match_for_url(url_str);
+    }
 
     auto const& chrome = Ladybird::Theme::chrome(m_window);
     auto accent = Ladybird::Theme::accent();
     QColor icon_color = unlocked ? (matches.empty() ? chrome.icon : accent) : chrome.muted;
-    state.action->setIcon(create_key_icon(icon_color, !matches.empty(), accent));
+    m_toolbar_action->setIcon(create_key_icon(icon_color, !matches.empty(), accent, Ladybird::TOOLBAR_ICON_SIZE));
 
     auto shortcut = WindowHost::shortcut_text("passwords.autofill"sv);
     QString tip = !unlocked ? "Passwords (Locked)"
         : matches.empty()   ? "Passwords"
                             : QString("Passwords (%1 match%2)").arg(matches.size()).arg(matches.size() == 1 ? "" : "es");
+    m_toolbar_action->setText(tip);
     if (!shortcut.isEmpty())
         tip += QString(" (%1)").arg(shortcut);
-    state.action->setToolTip(tip);
-}
-
-void PasswordsModule::update_all_actions()
-{
-    for (auto& it : m_tabs)
-        update_action(*it.value);
+    m_toolbar_action->setToolTip(tip);
 }
 
 void PasswordsModule::hide_inline_popover()
@@ -729,6 +748,10 @@ void PasswordsModule::open_popover(Ladybird::Tab& tab, bool focus_search, bool s
 
     if (!m_popover) {
         m_popover = new Passwords::PasswordPopover(&m_window);
+        m_popover->on_visibility_change = [this](bool visible) {
+            if (m_toolbar_action)
+                m_toolbar_action->setChecked(visible);
+        };
         m_popover->on_fill_credential = [this](Passwords::CredentialSummary const& cred) {
             if (auto* current = m_window.current_tab())
                 fill_credential(*current, cred);
@@ -752,7 +775,11 @@ void PasswordsModule::open_popover(Ladybird::Tab& tab, bool focus_search, bool s
     if (show_generator)
         m_popover->show_generator_tab();
 
-    Ladybird::move_popover_below(*m_popover, tab.location_edit(), Ladybird::PopoverAlignment::Trailing);
+    // The popover hangs from the key button, or from the address field while the button is out of sight.
+    if (m_toolbar_button && m_toolbar_button->isVisible())
+        m_window.toolbar().move_popover_to_button(*m_popover, *m_toolbar_button);
+    else
+        Ladybird::move_popover_below(*m_popover, tab.location_edit(), Ladybird::PopoverAlignment::Trailing);
     m_popover->show();
     if (focus_search)
         m_popover->focus_search();
