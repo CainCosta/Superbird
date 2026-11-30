@@ -33,6 +33,9 @@
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
 #    include <UI/Qt/Superbird/Modules/CompactChrome/CompactChromeModule.h>
 #endif
+#if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
+#    include <UI/Qt/Superbird/Modules/SwipeNavigation/SwipeNavigationModule.h>
+#endif
 #if defined(SUPERBIRD_MODULE_CONTENT_BLOCKING)
 #    include <UI/Qt/Superbird/Modules/ContentBlocking/ContentBlockingModule.h>
 #endif
@@ -99,6 +102,9 @@ void WindowHost::register_compiled_modules()
 #endif
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
     register_compiled_module(CompactChromeModule::module_info(), CompactChromeModule::register_actions);
+#endif
+#if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
+    register_compiled_module(SwipeNavigationModule::module_info(), SwipeNavigationModule::register_actions);
 #endif
 #if defined(SUPERBIRD_MODULE_CONTENT_BLOCKING)
     register_compiled_module(ContentBlockingModule::module_info(), ContentBlockingModule::register_actions);
@@ -351,6 +357,9 @@ WindowHost::WindowHost(Ladybird::BrowserWindow& window)
 #endif
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
     m_modules.append(make<CompactChromeModule>(m_window));
+#endif
+#if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
+    m_modules.append(make<SwipeNavigationModule>(m_window));
 #endif
 #if defined(SUPERBIRD_MODULE_CONTENT_BLOCKING)
     m_modules.append(make<ContentBlockingModule>(m_window));

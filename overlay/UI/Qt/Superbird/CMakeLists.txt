@@ -137,6 +137,26 @@ if (SUPERBIRD_MODULE_COMPACT_CHROME)
     )
 endif()
 
+if (SUPERBIRD_MODULE_SWIPE_NAVIGATION)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_SWIPE_NAVIGATION=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/SwipeNavigation/SwipeNavigationModel.cpp
+        Superbird/Modules/SwipeNavigation/SwipeNavigationModel.h
+        Superbird/Modules/SwipeNavigation/SwipeNavigationModule.cpp
+        Superbird/Modules/SwipeNavigation/SwipeNavigationModule.h
+        Superbird/Modules/SwipeNavigation/SwipeNavigationPlatform.h
+    )
+    if (APPLE)
+        target_sources(ladybird_impl PRIVATE Superbird/Modules/SwipeNavigation/SwipeNavigationPlatformMac.mm)
+        set_source_files_properties(
+            Superbird/Modules/SwipeNavigation/SwipeNavigationPlatformMac.mm
+            PROPERTIES COMPILE_FLAGS "-fobjc-arc"
+        )
+    else()
+        target_sources(ladybird_impl PRIVATE Superbird/Modules/SwipeNavigation/SwipeNavigationPlatform.cpp)
+    endif()
+endif()
+
 if (SUPERBIRD_MODULE_CONTENT_BLOCKING)
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_CONTENT_BLOCKING=1)
     target_sources(ladybird_impl PRIVATE
