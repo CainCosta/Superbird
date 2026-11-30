@@ -318,11 +318,23 @@ namespace {
 
 constexpr std::string_view UI_NS = "passwords_ui";
 
-std::string biometric_offer_key(ProviderKind kind)
-{
-    return kind == ProviderKind::Bitwarden ? "touch_id_offer_declined:bitwarden" : "touch_id_offer_declined:local_vault";
 }
 
+std::string PasswordManagerService::biometric_offer_key(ProviderKind kind)
+{
+    // Per account or vault: declining for one doesn't silence the offer for the next.
+    if (kind == ProviderKind::Bitwarden)
+        return "touch_id_offer_declined:bitwarden:" + m_bitwarden->endpoints().identity_url + "|" + m_bitwarden->email();
+    // A Local Vault set up again gets a new wrapped key, and so a new answer.
+    auto wrapped = PasswordsStore::the().get_meta_string("local_vault", "wrapped_dek").value_or(std::string {});
+    auto digest = sha256_bytes(wrapped);
+    static constexpr char HEX[] = "0123456789abcdef";
+    std::string id;
+    for (size_t i = 0; i < 8; ++i) {
+        id.push_back(HEX[digest[i] >> 4]);
+        id.push_back(HEX[digest[i] & 0x0F]);
+    }
+    return "touch_id_offer_declined:local_vault:" + id;
 }
 
 bool PasswordManagerService::can_offer_biometric(ProviderKind kind)

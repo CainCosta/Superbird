@@ -109,6 +109,7 @@ private:
     OnePasswordProvider* m_one_password { nullptr };
 
     virtual bool eventFilter(QObject* watched, QEvent* event) override;
+    std::string biometric_offer_key(ProviderKind kind);
 
     QTimer* m_auto_lock_timer { nullptr };
     QElapsedTimer m_since_activity_restart;

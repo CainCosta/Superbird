@@ -66,6 +66,13 @@ BitwardenProvider::BitwardenProvider(PasswordsStore& store, QObject* parent)
         curl_global_init(CURL_GLOBAL_DEFAULT);
     });
     m_periodic_sync_timer->setInterval(PERIODIC_SYNC_INTERVAL_MS);
+    m_pending_login_timer = new QTimer(this);
+    m_pending_login_timer->setSingleShot(true);
+    connect(m_pending_login_timer, &QTimer::timeout, this, [this] {
+        clear_pending_login();
+        if (on_changed)
+            on_changed();
+    });
     connect(m_periodic_sync_timer, &QTimer::timeout, this, [this] {
         if (m_state == ProviderState::Unlocked)
             sync({});
@@ -77,6 +84,8 @@ BitwardenProvider::BitwardenProvider(PasswordsStore& store, QObject* parent)
 
 BitwardenProvider::~BitwardenProvider()
 {
+    clear_pending_login();
+    clear_reconnect_material();
     clear_decrypted_memory();
 }
 
@@ -279,26 +288,48 @@ void BitwardenProvider::load_tokens_encrypted()
     m_api_client_secret = from_qstr(obj["api_client_secret"].toString());
 }
 
-std::optional<std::string> BitwardenProvider::remember_token_for(std::string const& email) const
+namespace {
+
+// Scoped to the server too: a token is only ever sent back to the server that issued it.
+std::string remember_key(BitwardenEndpoints const& endpoints, std::string const& email)
 {
-    if (email.empty())
+    return "remember:" + endpoints.identity_url + "|" + email;
+}
+
+}
+
+std::optional<std::string> BitwardenProvider::remember_token_for(BitwardenEndpoints const& endpoints, std::string const& email, BitwardenSymmetricKey const& master_key) const
+{
+    if (email.empty() || !master_key.is_valid())
         return std::nullopt;
-    auto token = m_store.get_meta_string(DEVICE_NS, "remember:" + email);
+    auto sealed = m_store.get_meta_string(DEVICE_NS, remember_key(endpoints, email));
+    if (!sealed || sealed->empty())
+        return std::nullopt;
+    // Sealed under the stretched master key, so the token is no use without the master password.
+    auto token = BitwardenCrypto::decrypt_string(*sealed, master_key);
     if (!token || token->empty())
         return std::nullopt;
     return token;
 }
 
-void BitwardenProvider::set_remember_token(std::string const& email, std::string_view token)
+void BitwardenProvider::set_remember_token(BitwardenEndpoints const& endpoints, std::string const& email, std::string_view token, BitwardenSymmetricKey const* master_key)
 {
     if (email.empty())
         return;
-    m_store.set_meta_string(DEVICE_NS, "remember:" + email, std::string(token));
+    if (token.empty() || !master_key || !master_key->is_valid()) {
+        m_store.set_meta_string(DEVICE_NS, remember_key(endpoints, email), {});
+        return;
+    }
+    auto sealed = BitwardenCrypto::encrypt_string(token, *master_key);
+    m_store.set_meta_string(DEVICE_NS, remember_key(endpoints, email), sealed ? *sealed : std::string {});
 }
 
 bool BitwardenProvider::remembers_device() const
 {
-    return remember_token_for(m_email).has_value();
+    if (m_email.empty())
+        return false;
+    auto sealed = m_store.get_meta_string(DEVICE_NS, remember_key(endpoints(), m_email));
+    return sealed && !sealed->empty();
 }
 
 void BitwardenProvider::clear_pending_login()
@@ -307,6 +338,16 @@ void BitwardenProvider::clear_pending_login()
         cleanse_string(m_pending_login->master_password_hash);
     m_pending_login.reset();
     m_pending_challenge.reset();
+    m_pending_login_timer->stop();
+}
+
+void BitwardenProvider::clear_reconnect_material()
+{
+    if (m_reconnect) {
+        cleanse_string(m_reconnect->master_password_hash);
+        m_reconnect->master_key.clear();
+    }
+    m_reconnect.reset();
 }
 
 void BitwardenProvider::cancel_pending_login()
@@ -403,28 +444,31 @@ void BitwardenProvider::reconnect_with_password(std::string_view master_password
         mk->clear();
     // Check the password against the vault key first, so a typo gets a clear answer.
     bool fits = stretched && BitwardenCrypto::decrypt_bytes(m_protected_symmetric_key, *stretched).has_value();
-    if (stretched)
-        stretched->clear();
     if (!fits || !mp_hash) {
+        if (stretched)
+            stretched->clear();
         if (mp_hash)
             cleanse_string(*mp_hash);
         if (callback)
             callback(false, "Incorrect Bitwarden master password.");
         return;
     }
-    reauthenticate(std::move(*mp_hash), std::move(callback));
+    reauthenticate(ReconnectMaterial { std::move(*mp_hash), std::move(*stretched) }, std::move(callback));
 }
 
-void BitwardenProvider::reauthenticate(std::string master_password_hash, StatusCallback callback)
+void BitwardenProvider::reauthenticate(ReconnectMaterial material, StatusCallback callback)
 {
+    auto& master_password_hash = material.master_password_hash;
+    auto master_key = std::make_shared<BitwardenSymmetricKey>(std::move(material.master_key));
     if (m_reauthenticating || m_email.empty()) {
         cleanse_string(master_password_hash);
+        master_key->clear();
         if (callback)
             callback(false, m_reauthenticating ? "Already reconnecting to Bitwarden…" : "Bitwarden isn't set up.");
         return;
     }
     m_reauthenticating = true;
-    auto remember = remember_token_for(m_email);
+    auto remember = remember_token_for(endpoints(), m_email, *master_key);
     auto req = BitwardenProtocol::build_password_token_request(
         endpoints(),
         m_email,
@@ -435,8 +479,15 @@ void BitwardenProvider::reauthenticate(std::string master_password_hash, StatusC
         remember ? std::optional<std::string_view>(*remember) : std::nullopt);
     cleanse_string(master_password_hash);
 
-    send_http(req, [this, used_remember = remember.has_value(), email = m_email, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+    if (remember)
+        cleanse_string(*remember);
+    send_http(req, [this, used_remember = remember.has_value(), email = m_email, server = endpoints(), master_key, callback = std::move(callback)](int status, std::string body, std::string net_err) {
         m_reauthenticating = false;
+        // Done with the master key whichever way this goes.
+        struct ClearKey {
+            std::shared_ptr<BitwardenSymmetricKey> key;
+            ~ClearKey() { key->clear(); }
+        } clear_key { master_key };
         if (email != m_email) {
             // Signed out or into another account meanwhile.
             if (callback)
@@ -454,7 +505,7 @@ void BitwardenProvider::reauthenticate(std::string master_password_hash, StatusC
         auto tok = BitwardenProtocol::parse_token_response(status, body);
         if (!tok.ok) {
             if (tok.challenge && used_remember && !tok.challenge->is_new_device_verification)
-                set_remember_token(email, {});
+                set_remember_token(server, email, {}, nullptr);
             m_last_error = tok.challenge
                 ? "Bitwarden wants a two-step code before it syncs again. Open Passwords setup and sign in."
                 : tok.error;
@@ -468,7 +519,7 @@ void BitwardenProvider::reauthenticate(std::string master_password_hash, StatusC
         m_refresh_token = tok.refresh_token;
         m_access_token_expiry = now_epoch() + tok.expires_in - 60;
         if (!tok.two_factor_remember_token.empty())
-            set_remember_token(email, tok.two_factor_remember_token);
+            set_remember_token(server, email, tok.two_factor_remember_token, master_key.get());
         m_session_expired = false;
         m_last_error.clear();
         save_tokens_encrypted();
@@ -668,13 +719,15 @@ void BitwardenProvider::login_with_password(
         m_pending_login = PendingLogin { endpoints, norm_email, *mp_hash, now_epoch() };
         if (!continuing)
             m_pending_challenge.reset();
+        // An abandoned sign-in doesn't keep the login hash around.
+        m_pending_login_timer->start(PENDING_LOGIN_TTL_SECONDS * 1000);
 
         // A device the account remembers skips two-step login.
         std::optional<int> provider = two_factor_provider;
         std::optional<std::string> token = tf_tok;
         bool used_remember = false;
         if (!provider || !token) {
-            if (auto remembered = remember_token_for(norm_email)) {
+            if (auto remembered = remember_token_for(endpoints, norm_email, *stretched)) {
                 provider = static_cast<int>(BitwardenTwoFactorProvider::Remember);
                 token = std::move(*remembered);
                 used_remember = true;
@@ -696,7 +749,7 @@ void BitwardenProvider::login_with_password(
             cleanse_string(*token);
 
         auto stretched_ptr = std::make_shared<BitwardenSymmetricKey>(std::move(*stretched));
-        send_http(tok_req, [this, region, custom_copy, norm_email, kdf = *kdf, stretched_ptr, enable_biometric, used_remember, callback = std::move(callback)](int tstatus, std::string tbody, std::string tnet_err) mutable {
+        send_http(tok_req, [this, region, custom_copy, norm_email, endpoints, kdf = *kdf, stretched_ptr, enable_biometric, used_remember, callback = std::move(callback)](int tstatus, std::string tbody, std::string tnet_err) mutable {
             if (!tnet_err.empty()) {
                 stretched_ptr->clear();
                 m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
@@ -714,7 +767,7 @@ void BitwardenProvider::login_with_password(
                 if (tok.challenge) {
                     // An expired remember token comes back as a plain two-step challenge.
                     if (used_remember && !tok.challenge->is_new_device_verification)
-                        set_remember_token(norm_email, {});
+                        set_remember_token(endpoints, norm_email, {}, nullptr);
                     m_pending_challenge = tok.challenge;
                 } else if (!m_pending_challenge) {
                     // Wrong password and the like: nothing to continue. A wrong code keeps the
@@ -733,6 +786,8 @@ void BitwardenProvider::login_with_password(
             }
 
             auto user_key_bytes = BitwardenCrypto::decrypt_bytes(tok.protected_symmetric_key, *stretched_ptr);
+            if (user_key_bytes && !tok.two_factor_remember_token.empty())
+                set_remember_token(endpoints, norm_email, tok.two_factor_remember_token, stretched_ptr.get());
             stretched_ptr->clear();
             auto user_key = user_key_bytes ? BitwardenSymmetricKey::from_bytes(user_key_bytes->span()) : std::nullopt;
             if (!user_key) {
@@ -757,8 +812,6 @@ void BitwardenProvider::login_with_password(
             m_refresh_token = tok.refresh_token;
             m_access_token_expiry = now_epoch() + tok.expires_in - 60;
             m_session_expired = false;
-            if (!tok.two_factor_remember_token.empty())
-                set_remember_token(norm_email, tok.two_factor_remember_token);
             clear_pending_login();
 
             if (enable_biometric && Keyring::is_available()) {
@@ -926,11 +979,27 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
             on_changed();
         if (callback)
             callback(true, {});
-        // Pick up remote changes in the background; the offline cache is already unlocked.
-        if (!m_session_expired)
-            sync({});
-        else
+        // Pick up remote changes in the background; the offline cache is already unlocked. After a
+        // master password unlock, that same password signs in again if the server session ended,
+        // whether that's known now or only once the first refresh is turned down.
+        if (m_session_expired) {
             m_last_error = SESSION_EXPIRED_MESSAGE;
+            if (m_reconnect) {
+                auto material = std::move(*m_reconnect);
+                m_reconnect.reset();
+                reauthenticate(std::move(material));
+            }
+            return;
+        }
+        sync([this](bool, std::string) {
+            if (m_session_expired && m_reconnect && m_state == ProviderState::Unlocked) {
+                auto material = std::move(*m_reconnect);
+                m_reconnect.reset();
+                reauthenticate(std::move(material));
+                return;
+            }
+            clear_reconnect_material();
+        });
     };
 
     if (request.method == UnlockMethod::Biometric) {
@@ -982,10 +1051,10 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
     if (mk)
         mk->clear();
     auto raw_key = stretched ? BitwardenCrypto::decrypt_bytes(m_protected_symmetric_key, *stretched) : std::nullopt;
-    if (stretched)
-        stretched->clear();
     auto user_key = raw_key ? BitwardenSymmetricKey::from_bytes(raw_key->span()) : std::nullopt;
-    if (!user_key) {
+    if (!user_key || !mp_hash) {
+        if (stretched)
+            stretched->clear();
         if (mp_hash)
             cleanse_string(*mp_hash);
         m_state = ProviderState::Locked;
@@ -1002,18 +1071,16 @@ void BitwardenProvider::unlock(UnlockRequest const& request, StatusCallback call
     if (m_biometric_enabled && Keyring::is_available())
         store_user_key_in_keyring(*user_key);
 
+    clear_reconnect_material();
+    m_reconnect = ReconnectMaterial { std::move(*mp_hash), std::move(*stretched) };
     finish_unlock(std::move(*user_key));
-    if (mp_hash) {
-        if (m_session_expired)
-            reauthenticate(std::move(*mp_hash));
-        else
-            cleanse_string(*mp_hash);
-    }
 }
 
 void BitwardenProvider::lock()
 {
     m_periodic_sync_timer->stop();
+    clear_pending_login();
+    clear_reconnect_material();
     clear_decrypted_memory();
     m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
     m_last_error.clear();
@@ -1039,6 +1106,7 @@ void BitwardenProvider::sign_out()
     m_last_sync_time = 0;
     m_session_expired = false;
     clear_pending_login();
+    clear_reconnect_material();
     m_state = ProviderState::Unconfigured;
     m_last_error.clear();
     if (on_changed)

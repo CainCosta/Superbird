@@ -113,8 +113,10 @@ void ProviderSetupDialog::update_chrome_style()
 
 ProviderSetupDialog::~ProviderSetupDialog()
 {
-    // Nobody is left to finish a Duo sign-in this dialog started.
+    // Nobody is left to finish a Duo sign-in, or any other half-done sign-in, this dialog started.
     PasswordManagerService::the().cancel_duo_wait();
+    PasswordManagerService::the().bitwarden().cancel_pending_login();
+    forget_last_two_factor();
     if (m_security_key_session)
         m_security_key_session->cancel();
 }
@@ -257,6 +259,7 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
             return;
         PasswordManagerService::the().bitwarden().cancel_pending_login();
         PasswordManagerService::the().cancel_duo_wait();
+        forget_last_two_factor();
         m_bw_2fa_code->clear();
         m_bw_new_device_otp->clear();
         m_bw_2fa_row->setVisible(false);
@@ -303,6 +306,10 @@ QWidget* ProviderSetupDialog::build_bitwarden_tab()
             if (*tfa_prov != static_cast<int>(BitwardenTwoFactorProvider::YubiKey))
                 code.remove(QLatin1Char(' '));
             tfa_code = code.toStdString();
+        } else if (m_bw_new_device_row->isVisible() && m_bw_last_2fa) {
+            // A new-device check after two-step login wants that code again alongside the device code.
+            tfa_prov = m_bw_last_2fa->first;
+            tfa_code = m_bw_last_2fa->second;
         }
         submit_bitwarden(tfa_prov, std::move(tfa_code));
     });
@@ -334,12 +341,15 @@ void ProviderSetupDialog::submit_bitwarden(std::optional<int> two_factor_provide
 
     m_bw_signin_btn->setEnabled(false);
     m_bw_status->setText(two_factor_token ? "Checking the code…" : "Signing in and syncing vault…");
+    if (two_factor_provider && two_factor_token)
+        m_bw_last_2fa = std::make_pair(*two_factor_provider, *two_factor_token);
 
     auto handle_result = [this, guard = QPointer(this)](BitwardenLoginResult result) {
         if (!guard)
             return;
         m_bw_signin_btn->setEnabled(true);
         if (result.ok) {
+            forget_last_two_factor();
             m_bw_password->clear();
             m_bw_2fa_code->clear();
             m_bw_new_device_otp->clear();
@@ -604,6 +614,13 @@ void ProviderSetupDialog::start_bitwarden_security_key(bool use_app_id, std::str
                 use_app_id);
             submit_bitwarden(static_cast<int>(BitwardenTwoFactorProvider::WebAuthn), std::move(token));
         });
+}
+
+void ProviderSetupDialog::forget_last_two_factor()
+{
+    if (m_bw_last_2fa)
+        cleanse_string(m_bw_last_2fa->second);
+    m_bw_last_2fa.reset();
 }
 
 void ProviderSetupDialog::open_bitwarden_duo()

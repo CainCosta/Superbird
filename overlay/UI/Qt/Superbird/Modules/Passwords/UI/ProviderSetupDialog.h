@@ -17,6 +17,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 
 class QCheckBox;
 class QComboBox;
@@ -55,6 +56,7 @@ private:
     void update_bitwarden_2fa_method(bool send_email_now);
     void send_bitwarden_email_code();
     void open_bitwarden_duo();
+    void forget_last_two_factor();
     void start_bitwarden_security_key(bool use_app_id, std::string pin, Optional<u64> pin_device_id);
 
     QTabWidget* m_tabs { nullptr };
@@ -80,6 +82,8 @@ private:
     QPushButton* m_bw_nd_resend_btn { nullptr };
     QPushButton* m_bw_key_btn { nullptr };
     QString m_bw_duo_auth_url;
+    // The second factor that got past two-step login, for a new-device check that follows it.
+    std::optional<std::pair<int, std::string>> m_bw_last_2fa;
     std::string m_bw_webauthn_options;
     RefPtr<WebView::SecurityKeySession> m_security_key_session;
     QWidget* m_bw_new_device_row { nullptr };

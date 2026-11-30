@@ -125,10 +125,16 @@ private:
     void delete_user_key_from_keyring();
     void delete_retired_user_key();
     bool key_fits_account(BitwardenSymmetricKey const& key, bool from_legacy) const;
-    std::optional<std::string> remember_token_for(std::string const& email) const;
-    void set_remember_token(std::string const& email, std::string_view token);
+    struct ReconnectMaterial {
+        std::string master_password_hash;
+        BitwardenSymmetricKey master_key; // stretched; seals the remember token
+    };
+    std::optional<std::string> remember_token_for(BitwardenEndpoints const&, std::string const& email, BitwardenSymmetricKey const& master_key) const;
+    // An empty token or no key forgets the device.
+    void set_remember_token(BitwardenEndpoints const&, std::string const& email, std::string_view token, BitwardenSymmetricKey const* master_key);
     void clear_pending_login();
-    void reauthenticate(std::string master_password_hash, StatusCallback callback = {});
+    void clear_reconnect_material();
+    void reauthenticate(ReconnectMaterial, StatusCallback callback = {});
     void mark_session_expired(std::string message);
     void send_http(BitwardenHttpRequest const& req, std::function<void(int status, std::string body, std::string net_error)> callback);
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
@@ -176,6 +182,9 @@ private:
     };
     std::optional<PendingLogin> m_pending_login;
     std::optional<BitwardenTwoFactorChallenge> m_pending_challenge;
+    QTimer* m_pending_login_timer { nullptr };
+    // From the last master password unlock, until its first sync shows whether the session lives.
+    std::optional<ReconnectMaterial> m_reconnect;
     bool m_session_expired { false };
     bool m_reauthenticating { false };
     // Callers waiting on a token refresh that's already in flight, so one refresh serves them all.
