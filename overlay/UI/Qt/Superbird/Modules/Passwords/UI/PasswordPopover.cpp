@@ -54,6 +54,27 @@ int64_t now_epoch_seconds()
 
 } // namespace
 
+// The header's Providers button opens setup on the provider the user is actually using:
+// an unlocked one first, then one that's set up but locked. With nothing set up yet it
+// opens the built-in Local Vault, which needs no account.
+static ProviderKind provider_for_setup_button()
+{
+    auto providers = PasswordManagerService::the().enabled_providers();
+    for (auto* p : providers) {
+        if (p->status() == ProviderState::Unlocked)
+            return p->kind();
+    }
+    for (auto* p : providers) {
+        if (p->status() != ProviderState::Unconfigured)
+            return p->kind();
+    }
+    for (auto* p : providers) {
+        if (p->kind() == ProviderKind::LocalVault)
+            return ProviderKind::LocalVault;
+    }
+    return providers.empty() ? ProviderKind::Bitwarden : providers.front()->kind();
+}
+
 PasswordPopover::PasswordPopover(QWidget* parent)
     : Ladybird::Popover(parent)
     , m_totp_timer(new QTimer(this))
@@ -100,7 +121,7 @@ PasswordPopover::PasswordPopover(QWidget* parent)
     connect(m_setup_btn, &QPushButton::clicked, this, [this] {
         hide();
         if (on_open_setup)
-            on_open_setup(ProviderKind::Bitwarden);
+            on_open_setup(provider_for_setup_button());
     });
     header->addWidget(m_setup_btn);
 
