@@ -230,3 +230,10 @@ if (SUPERBIRD_MODULE_PASSWORDS)
         target_sources(ladybird_impl PRIVATE Superbird/Modules/Passwords/Keyring/KeyringLinux.cpp)
     endif()
 endif()
+
+if (SUPERBIRD_QA_PASSKEYS)
+    message(WARNING "SUPERBIRD_QA_PASSKEYS is ON: this build can skip passkey user verification. Never ship it.")
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/Libraries/LibWebView/SuperbirdPasskeyStore.cpp"
+        TARGET_DIRECTORY LibWebView
+        PROPERTIES COMPILE_DEFINITIONS SUPERBIRD_QA_PASSKEYS=1)
+endif()

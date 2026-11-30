@@ -18,6 +18,13 @@ if [[ "${SUPERBIRD_NO_BUILD:-0}" != "1" ]]; then
     "$ROOT_DIR/scripts/build.sh" "$PRESET"
 fi
 
+# A test build that can skip passkey user verification must never become someone's browser.
+if grep -Eiq '^SUPERBIRD_QA_PASSKEYS(:[A-Z]+)?=(ON|TRUE|YES|Y|[1-9][0-9]*)$' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
+    echo "[superbird] This build has SUPERBIRD_QA_PASSKEYS=ON (test passkeys). Refusing to install it." >&2
+    echo "[superbird] Reconfigure with -DSUPERBIRD_QA_PASSKEYS=OFF, or make a test bundle with scripts/macos-bundle.py." >&2
+    exit 1
+fi
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
     PREFIX="${SUPERBIRD_INSTALL_PREFIX:-$HOME/.local}"
     cmake --install "$BUILD_DIR" --strip --component ladybird_Runtime --prefix "$PREFIX"

@@ -10,6 +10,9 @@
 #include <AK/JsonValue.h>
 #include <AK/Memory.h>
 #include <AK/ScopeGuard.h>
+#include <LibCore/EventLoop.h>
+#include <stdlib.h>
+#include <string.h>
 #include <LibWebView/AuthenticatorManager.h>
 #include <LibWebView/SuperbirdPasskeyStore.h>
 
@@ -156,6 +159,81 @@ private:
     HashMap<ByteBuffer, ByteBuffer> m_new_private_keys;
 };
 
+#ifdef SUPERBIRD_QA_PASSKEYS
+// Only in test builds (-DSUPERBIRD_QA_PASSKEYS=ON), and only when SUPERBIRD_QA_PASSKEYS=1 is set too: a platform that
+// keeps its passkeys in memory and confirms the user without asking, so that passkey tests can run in a VM without
+// anybody typing the password of the VM. Nothing it keeps survives the process.
+class SuperbirdQAPasskeyBackend final : public PlatformAuthenticatorBackend {
+public:
+    virtual ~SuperbirdQAPasskeyBackend() override { forget_private_keys(m_credentials); }
+
+    virtual bool can_verify_user() override { return true; }
+    virtual u64 verify_user(String const&, RequestPin, Function<void(bool)> on_complete) override
+    {
+        auto id = m_next_id++;
+        m_pending.set(id, move(on_complete));
+        Core::deferred_invoke([this, id] {
+            if (auto on_complete = m_pending.take(id); on_complete.has_value())
+                (*on_complete)(true);
+        });
+        return id;
+    }
+    virtual void cancel_user_verification(u64 id) override
+    {
+        if (auto on_complete = m_pending.take(id); on_complete.has_value())
+            (*on_complete)(false);
+    }
+
+    virtual Optional<Vector<PublicKeyCredentialSource>> load_credentials() override
+    {
+        Vector<PublicKeyCredentialSource> copies;
+        for (auto const& credential : m_credentials)
+            copies.append(credential);
+        return copies;
+    }
+    virtual bool store_credential(PublicKeyCredentialSource const& credential) override
+    {
+        (void)remove_credential(credential.id);
+        m_credentials.append(credential);
+        return true;
+    }
+    virtual void update_credential(PublicKeyCredentialSource const& credential) override
+    {
+        for (auto& existing : m_credentials) {
+            if (existing.id == credential.id) {
+                existing = credential;
+                return;
+            }
+        }
+    }
+    virtual bool remove_credential(ReadonlyBytes credential_id) override
+    {
+        m_credentials.remove_all_matching([&](auto& credential) {
+            if (credential.id.bytes() != credential_id)
+                return false;
+            secure_zero(credential.private_key.data(), credential.private_key.size());
+            return true;
+        });
+        return true;
+    }
+    virtual Optional<bool> has_credential(ReadonlyBytes credential_id) override
+    {
+        return m_credentials.contains([&](auto const& credential) { return credential.id.bytes() == credential_id; });
+    }
+
+private:
+    Vector<PublicKeyCredentialSource> m_credentials;
+    HashMap<u64, Function<void(bool)>> m_pending;
+    u64 m_next_id { 1 };
+};
+
+static bool qa_passkeys_are_on()
+{
+    auto const* value = getenv("SUPERBIRD_QA_PASSKEYS");
+    return value && StringView { value, strlen(value) } == "1"sv;
+}
+#endif
+
 SuperbirdPasskeyStore& SuperbirdPasskeyStore::the()
 {
     static auto& store = *new SuperbirdPasskeyStore;
@@ -164,6 +242,12 @@ SuperbirdPasskeyStore& SuperbirdPasskeyStore::the()
 
 OwnPtr<PlatformAuthenticatorBackend> SuperbirdPasskeyStore::wrap(OwnPtr<PlatformAuthenticatorBackend> platform)
 {
+#ifdef SUPERBIRD_QA_PASSKEYS
+    if (qa_passkeys_are_on()) {
+        warnln("Superbird: Test passkeys are on. Passkeys stay in memory and nobody is asked to confirm them.");
+        platform = make<SuperbirdQAPasskeyBackend>();
+    }
+#endif
     // NB: Without a platform there is nobody to verify the user, so a password manager's passkeys cannot be used.
     if (!platform)
         return {};
