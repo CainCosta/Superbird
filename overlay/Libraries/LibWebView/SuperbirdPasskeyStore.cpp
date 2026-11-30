@@ -105,13 +105,15 @@ public:
         if (auto external = store.external_passkey(credential_id); external.has_value()) {
             if (!store.can_write())
                 return false;
-            store.request_write(SuperbirdPasskeyStore::PendingWrite::Kind::Remove, *external);
-            store.m_external.remove_all_matching([&](auto& credential) {
-                if (credential.id.bytes() != credential_id)
-                    return false;
-                secure_zero(credential.private_key.data(), credential.private_key.size());
-                return true;
-            });
+            // NB: The passkey stays out of the mirror until the vault answers, also when the UI pushes the vault
+            //     again before then. A vault that does not take the removal gets it back.
+            auto removal_id = store.request_write(SuperbirdPasskeyStore::PendingWrite::Kind::Remove, *external);
+            for (size_t i = 0; i < store.m_external.size(); ++i) {
+                if (store.m_external[i].id.bytes() == credential_id) {
+                    store.m_pending_removals.set(removal_id, store.m_external.take(i));
+                    break;
+                }
+            }
             // NB: A copy can still be in the platform, from before the password manager had it.
             (void)m_platform->remove_credential(credential_id);
             return true;
@@ -233,6 +235,16 @@ void SuperbirdPasskeyStore::set_external_passkeys(ReadonlyBytes serialized)
         }
     }
 
+    // NB: A passkey whose removal the vault has not answered yet stays out.
+    passkeys.remove_all_matching([&](auto& credential) {
+        for (auto const& [request_id, removed] : m_pending_removals) {
+            if (removed.id == credential.id) {
+                secure_zero(credential.private_key.data(), credential.private_key.size());
+                return true;
+            }
+        }
+        return false;
+    });
     forget_private_keys(m_external);
     m_external = move(passkeys);
     m_is_external_open = is_open;
@@ -258,9 +270,26 @@ void SuperbirdPasskeyStore::did_write_external_passkey(u64 request_id, bool ok)
     auto pending = m_pending_writes.take(request_id);
     if (!pending.has_value())
         return;
-    if (!ok)
-        warnln("Superbird: The password manager did not take a passkey change. A new passkey stays on this device.");
-    if (ok && pending->kind == PendingWrite::Kind::Store && external_passkey(pending->credential_id).has_value() && m_platform)
+    if (pending->kind == PendingWrite::Kind::Remove) {
+        auto removed = m_pending_removals.take(request_id);
+        if (!removed.has_value())
+            return;
+        if (ok || !m_is_external_open) {
+            secure_zero(removed->private_key.data(), removed->private_key.size());
+            return;
+        }
+        // NB: The vault still has the passkey, so it can still sign in, and the authenticator offers it again. The UI
+        //     tells the user that it is still there.
+        warnln("Superbird: The password manager did not remove a passkey. It is still there.");
+        m_external.append(removed.release_value());
+        AuthenticatorManager::the().reload_platform_credentials();
+        return;
+    }
+    if (!ok) {
+        warnln("Superbird: The password manager did not take a new passkey. It stays on this device.");
+        return;
+    }
+    if (external_passkey(pending->credential_id).has_value() && m_platform)
         (void)m_platform->remove_credential(pending->credential_id);
 }
 

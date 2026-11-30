@@ -60,6 +60,8 @@ private:
     bool m_save_new { false };
     u64 m_next_request_id { 1 };
     HashMap<u64, PendingWrite> m_pending_writes;
+    // The passkeys that the vault was asked to remove, by the ID of the request, until it answers.
+    HashMap<u64, PublicKeyCredentialSource> m_pending_removals;
 };
 
 }

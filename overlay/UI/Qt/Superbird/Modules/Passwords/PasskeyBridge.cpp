@@ -13,11 +13,13 @@
 #include <UI/Qt/Superbird/Modules/Passwords/PasskeyBridge.h>
 #include <UI/Qt/Superbird/Modules/Passwords/PasswordManagerService.h>
 
+#include <QApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMessageBox>
 
 namespace Superbird::Passwords {
 
@@ -143,7 +145,17 @@ void PasskeyBridge::handle_write(u64 request_id, ByteBuffer request)
 
     auto op = object["op"].toString();
     if (op == QLatin1String("remove")) {
-        m_service.bitwarden().remove_passkey(*credential_id, std::move(finish));
+        m_service.bitwarden().remove_passkey(*credential_id, [finish = std::move(finish)](bool ok, std::string error) {
+            // NB: The Hub offers the passkey again. Say so, since the user just asked for it to go.
+            if (!ok) {
+                auto* message = new QMessageBox(QMessageBox::Warning, QStringLiteral("Passkey not removed"),
+                    QStringLiteral("Bitwarden couldn't remove the passkey, so it is still in your vault. Try again once Bitwarden is reachable."),
+                    QMessageBox::Ok, QApplication::activeWindow());
+                message->setAttribute(Qt::WA_DeleteOnClose);
+                message->open();
+            }
+            finish(ok, std::move(error));
+        });
         return;
     }
     if (op != QLatin1String("store") || !saving_is_on()) {
