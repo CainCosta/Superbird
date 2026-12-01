@@ -8,12 +8,16 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 
 using namespace Superbird::Ai;
 
@@ -114,33 +118,212 @@ static void test_json()
     EXPECT(!Json::parse(std::string(200, '[')).has_value());
 }
 
-// SUPE-3: 17 tools in three groups, and no JavaScript tool, since page script can read password fields.
+// SUPE-3: 17 tools in three groups, and no tool that runs JavaScript an AI wrote on a page without the person, since
+// page script can read password fields. SUPE-4 adds the 11 site tools, whose only code is a script the person allows
+// to be saved or one tried on a page with no password field.
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 17);
+    EXPECT(specs.size() == 28);
 
-    std::vector<std::string_view> read, tabs, act;
+    std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
         (spec.group == ToolGroup::Read ? read : spec.group == ToolGroup::Tabs ? tabs
-                                                                              : act)
+                : spec.group == ToolGroup::SiteRead                          ? site_read
+                : spec.group == ToolGroup::Site                              ? site
+                                                                             : act)
             .push_back(spec.name);
     }
+    EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "site_guide" }));
+    EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "set_enabled" }));
     EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "wait_for" }));
     EXPECT((tabs == std::vector<std::string_view> { "open_tab", "select_tab", "close_tab", "navigate" }));
     EXPECT((act == std::vector<std::string_view> { "click", "type", "press_key", "select_option", "hover", "scroll", "handle_dialog" }));
 
     for (auto const& spec : specs) {
-        EXPECT(spec.name.find("script") == std::string_view::npos);
+        EXPECT(spec.name.find("script") == std::string_view::npos || spec.name == "try_script" || spec.name == "save_script");
         EXPECT(spec.name.find("eval") == std::string_view::npos);
         EXPECT(spec.name.find("execute") == std::string_view::npos);
     }
 
     auto list = tool_list_json();
-    EXPECT(list.find("tools")->items().size() == 17);
+    EXPECT(list.find("tools")->items().size() == 28);
     auto const& click = list.find("tools")->items()[10];
     EXPECT(click.string_at("name") == "click");
     EXPECT(click.find("inputSchema")->find("required")->items()[0].as_string() == "ref");
+}
+
+static std::vector<std::string> send_message(McpSession& session, std::string_view message)
+{
+    std::vector<std::string> replies;
+    session.handle_message(message, [&](std::string reply) { replies.push_back(std::move(reply)); });
+    return replies;
+}
+static std::vector<std::string> send_message_to(McpSession& session, std::string_view message) { return send_message(session, message); }
+
+static std::string read_file(std::string const& path)
+{
+    std::ifstream file(path);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// SUPE-4 goal 5: the two skills are Agent Skills files, ship in Superbird, and reach an AI three ways: the connection's
+// instructions name them, site_guide returns their text (the way Codex reads them, since it reads tools but not
+// prompts), and they are MCP prompts.
+static void test_skills()
+{
+    for (auto const& skill : skills()) {
+        auto file = read_file(std::string(SKILLS_DIR) + "/" + std::string(skill.name) + ".SKILL.md");
+        EXPECT(!file.empty());
+        EXPECT(file == skill.markdown);
+        EXPECT(file.starts_with("---\nname: " + std::string(skill.name) + "\ndescription: "));
+    }
+    EXPECT(skills().size() == 2);
+    EXPECT(find_skill("make-a-theme") && find_skill("make-a-script") && !find_skill("make-a-banana"));
+
+    EXPECT(site_guide_text("make_a_theme") == std::string(find_skill("make-a-theme")->markdown));
+    EXPECT(site_guide_text("make-a-script") == std::string(find_skill("make-a-script")->markdown));
+    EXPECT(site_guide_text("") == std::string(site_overview()));
+    EXPECT(site_guide_text("nonsense").empty());
+    // The skill says scripts ask and themes do not, which is what the connection does.
+    EXPECT(std::string(find_skill("make-a-script")->markdown).find("approve each save") != std::string::npos);
+}
+
+static void test_prompts_and_instructions()
+{
+    class NoBackend final : public McpBackend {
+    public:
+        virtual void call_tool(std::string_view, Json const&, std::function<void(ToolResult)>) override { EXPECT(false); }
+    } backend;
+    McpSession session(backend);
+
+    auto init = *Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")[0]);
+    EXPECT(init.find("result")->find("capabilities")->find("prompts") != nullptr);
+    auto instructions = *init.find("result")->string_at("instructions");
+    EXPECT(instructions.find("make-a-theme") != std::string::npos);
+    EXPECT(instructions.find("make-a-script") != std::string::npos);
+    EXPECT(instructions.find("site_guide") != std::string::npos);
+
+    auto list = *Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/list\"}")[0]);
+    auto const& prompts = list.find("result")->find("prompts")->items();
+    EXPECT(prompts.size() == 2);
+    EXPECT(prompts[0].string_at("name") == "make-a-theme");
+    EXPECT(prompts[1].string_at("name") == "make-a-script");
+
+    auto got = *Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"prompts/get\",\"params\":{\"name\":\"make-a-theme\",\"arguments\":{\"request\":\"dark mode for example.com\"}}}")[0]);
+    auto text = *got.find("result")->find("messages")->items()[0].find("content")->string_at("text");
+    EXPECT(text.starts_with(std::string(find_skill("make-a-theme")->markdown)));
+    EXPECT(text.ends_with("The person asks: dark mode for example.com"));
+    EXPECT(Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"prompts/get\",\"params\":{\"name\":\"nope\"}}")[0])->find("error") != nullptr);
+}
+
+// SUPE-4 goal 5: an AI looks at a page's real elements and the style the page declares to write a theme, and never sees
+// what a password or any other field holds.
+static constexpr char const* LOGIN_PAGE = R"HTML(<html><head><title>Sign in</title>
+<style>
+/* the page's own look */
+body { background: #fff; color: #222 }
+.card > h1.title { font-size: 2rem; color: #123456; }
+a:hover { color: red }
+@media (max-width: 600px) { .card { padding: 4px; margin: 0 } }
+@font-face { font-family: X; src: url(x.woff) }
+</style></head>
+<body class="app"><div id="main" class="card wide"><h1 class="title">Welcome back</h1>
+<form action="/login"><input type="text" name="user" value="alice@example.com" placeholder="Email">
+<input type="password" name="pw" value="hunter2-secret"><button type="submit" style="color: blue; margin: 1px">Sign in</button></form>
+<p>Terms apply.</p></div><script>var x = "script text";</script></body></html>)HTML";
+
+static bool is_valid_utf8(std::string const& text)
+{
+    size_t at = 0;
+    while (at < text.size()) {
+        auto lead = static_cast<unsigned char>(text[at]);
+        size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
+        if (length == 0 || at + length > text.size())
+            return false;
+        for (size_t i = 1; i < length; ++i) {
+            if ((static_cast<unsigned char>(text[at + i]) & 0xC0) != 0x80)
+                return false;
+        }
+        at += length;
+    }
+    return true;
+}
+
+// Long text in other languages is cut for the outline; the cut must not split a character.
+static void test_page_inspector_cuts_on_characters()
+{
+    for (auto const* lead : { "", "a" }) {
+        std::string words = lead;
+        for (int i = 0; i < 100; ++i)
+            words += "é";
+        PageInspector inspector("<html><body><p>" + words + "</p></body></html>");
+        auto outline = inspector.outline("", 2);
+        EXPECT(outline.error.empty());
+        EXPECT(outline.text.find("...") != std::string::npos);
+        EXPECT(is_valid_utf8(outline.text));
+    }
+}
+
+static void test_page_inspector()
+{
+    PageInspector inspector(LOGIN_PAGE);
+
+    auto outline = inspector.outline("", 4);
+    EXPECT(outline.error.empty());
+    EXPECT(outline.text.find("body.app") == 0);
+    EXPECT(outline.text.find("  div#main.card.wide") != std::string::npos);
+    EXPECT(outline.text.find("h1.title \"Welcome back\"") != std::string::npos);
+    EXPECT(outline.text.find("input type=\"text\" name=\"user\" placeholder=\"Email\"") != std::string::npos);
+    EXPECT(outline.text.find("input#") == std::string::npos);
+    EXPECT(outline.text.find("input [password field]") != std::string::npos);
+    // What fields hold, and script text, never appear.
+    EXPECT(outline.text.find("hunter2") == std::string::npos);
+    EXPECT(outline.text.find("alice@example.com") == std::string::npos);
+    EXPECT(outline.text.find("script text") == std::string::npos);
+
+    // Depth limits the outline and says how much is left inside.
+    auto shallow = inspector.outline("#main", 1);
+    EXPECT(shallow.text == "div#main.card.wide\n  (3 more inside)\n");
+
+    EXPECT(inspector.outline("form > button[type=submit]", 1).text.find("button type=\"submit\" \"Sign in\"") == 0);
+    EXPECT(inspector.outline("h1 + form", 1).text.find("form") == 0);
+    EXPECT(inspector.outline(".nothing", 1).error == "Nothing on the page matches .nothing.");
+    EXPECT(!inspector.outline("a:hover", 1).error.empty());
+    EXPECT(!inspector.outline("div >", 1).error.empty());
+
+    auto heading = inspector.declared_style("h1", "");
+    EXPECT(heading.error.empty());
+    EXPECT(heading.text.find(".card > h1.title {\n  font-size: 2rem;\n  color: #123456;\n}") != std::string::npos);
+    EXPECT(heading.text.find("a:hover") == std::string::npos);
+
+    auto card = inspector.declared_style("#main", "padding");
+    EXPECT(card.text.find("(max-width: 600px): .card {\n  padding: 4px;\n}") != std::string::npos);
+    EXPECT(card.text.find("margin") == std::string::npos);
+
+    auto button = inspector.declared_style("button", "color");
+    EXPECT(button.text.find("style attribute {\n  color: blue;\n}") != std::string::npos);
+    EXPECT(button.text.find("margin: 1px") == std::string::npos);
+
+    EXPECT(inspector.declared_style("body", "").text.find("body {\n  background: #fff;\n  color: #222;\n}") != std::string::npos);
+    EXPECT(inspector.declared_style("input[type=password]", "").error == "That is a password field. Password fields are off limits to AI.");
+    EXPECT(inspector.declared_style("p", "color").text.find("No rule in the page's own style elements") != std::string::npos);
+}
+
+static void test_site_argument_validation()
+{
+    EXPECT(validate_arguments(*find_tool("save_script"), Json::object()) == "Missing argument \"source\".");
+    EXPECT(!validate_arguments(*find_tool("save_theme"), *Json::parse("{\"source\":\"x\",\"id\":3}")).has_value());
+    EXPECT(validate_arguments(*find_tool("save_theme"), *Json::parse("{\"source\":\"x\",\"id\":\"3\"}")) == "Argument \"id\" must be a integer.");
+    EXPECT(validate_arguments(*find_tool("set_enabled"), *Json::parse("{\"id\":3}")) == "Missing argument \"enabled\".");
+    EXPECT(validate_arguments(*find_tool("computed_style"), Json::object()) == "Missing argument \"selector\".");
+    EXPECT(validate_arguments(*find_tool("list_customizations"), *Json::parse("{\"kind\":\"banana\"}")).has_value());
+    EXPECT(!validate_arguments(*find_tool("end_try"), Json::object()).has_value());
+    // Nothing deletes: set_enabled is the strongest thing an AI can do to an item that exists.
+    for (auto const& spec : tool_specs())
+        EXPECT(spec.name.find("delete") == std::string_view::npos && spec.name.find("remove") == std::string_view::npos);
 }
 
 static void test_argument_validation()
@@ -165,12 +348,6 @@ public:
     std::vector<std::string> calls;
 };
 
-static std::vector<std::string> send_message(McpSession& session, std::string_view message)
-{
-    std::vector<std::string> replies;
-    session.handle_message(message, [&](std::string reply) { replies.push_back(std::move(reply)); });
-    return replies;
-}
 
 static void test_session()
 {
@@ -188,7 +365,7 @@ static void test_session()
 
     auto list = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")[0]);
     EXPECT(list.string_at("id") == "a");
-    EXPECT(list.find("result")->find("tools")->items().size() == 17);
+    EXPECT(list.find("result")->find("tools")->items().size() == 28);
 
     auto call = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"click\",\"arguments\":{\"ref\":\"e9\"}}}")[0]);
     EXPECT(backend.calls.size() == 1);
@@ -346,6 +523,11 @@ int main()
     test_json();
     test_tool_catalog();
     test_argument_validation();
+    test_site_argument_validation();
+    test_page_inspector();
+    test_page_inspector_cuts_on_characters();
+    test_skills();
+    test_prompts_and_instructions();
     test_session();
     test_snapshot_hides_passwords();
     test_type_refuses_password_fields();

@@ -1,0 +1,49 @@
+---
+name: make-a-script
+description: Make a per-site user script for the Superbird browser: JavaScript the person keeps and Superbird runs on matching pages. Use when the person asks to change what a website does (auto-click, expand, rewrite text, add a button, remove an element that CSS cannot).
+---
+
+# Make a user script for a site
+
+A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. The person must approve each save in Superbird; you cannot save one silently.
+
+## Steps
+
+1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and needs no approval.
+2. Call `list_customizations` with the site's address in `url`. If a script for the site exists, call `get_customization` and update it with `save_script` and its `id`.
+3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
+4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
+5. Call `end_try` (the tab reloads without the script), then `save_script`. Superbird asks the person to allow it and shows the sites and the code. If they say no, do not retry; tell them what the script would have done.
+
+## File format
+
+```js
+// ==UserScript==
+// @name         Expand all comments
+// @namespace    superbird.example
+// @version      1.0.0
+// @description  Opens every collapsed comment on example.com
+// @author       Claude
+// @match        https://example.com/posts/*
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+    'use strict';
+    document.querySelectorAll('.comment.collapsed .toggle').forEach(button => button.click());
+})();
+```
+
+- `@name` is required. `@name` with `@namespace` identifies the script: saving the same pair replaces it and keeps the old version.
+- `@match` (or `@include`, `@exclude`, `@exclude-match`) says where it runs. Make it as narrow as the job allows; never `*://*/*` for a task about one site.
+- `@run-at` is `document-start`, `document-end` or `document-idle` (the default).
+- `@require` loads a library from an address; `GM_addStyle(css)` adds a style and `GM_info` describes the script. Nothing else from the Greasemonkey API exists: no `GM_xmlhttpRequest`, saved values or menu commands. A script that needs them is refused with a reason.
+- Scripts run in the page's own JavaScript, as `@grant none` scripts do, so the page can see them and they see the page's variables. Wrap the code in a function so your names do not clash with the page's.
+- Only http and https pages run scripts. Never in private windows, Superbird's own pages, local files or Reader View.
+
+## Safety
+
+- Never read, copy, send or change password fields, cookies, tokens or form contents the person did not ask about. A script is code the person keeps running every visit; keep it small and readable.
+- Do not add network calls the person did not ask for, and do not load a library from an address you cannot name a reason for.
+- Say in plain words, before saving, what the script does and on which sites.
+- You can switch a saved item off with `set_enabled`; you cannot delete it. Switching a script on asks the person, like saving.

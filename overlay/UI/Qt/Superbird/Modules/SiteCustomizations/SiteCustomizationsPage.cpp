@@ -32,7 +32,6 @@ namespace Superbird {
 using namespace SiteCustomizations;
 namespace Sc = Web::Superbird::SiteCustomization;
 
-using Libraries = std::vector<std::pair<std::string, std::string>>;
 
 static String to_string(std::string const& text)
 {
@@ -82,51 +81,6 @@ static StringView kind_name(Kind kind)
 static std::string pattern_text(Sc::UrlPattern const& pattern)
 {
     return pattern.kind == Sc::PatternKind::All ? std::string("All sites") : pattern.value;
-}
-
-// Reads every library a script asks for that the person does not already hold, one after another, since a library may
-// itself be large and the list is short. The answer is the libraries in the header's order, or why one was not read.
-namespace {
-
-struct Gathering : std::enable_shared_from_this<Gathering> {
-    std::vector<std::string> wanted;
-    Libraries held;
-    Libraries found;
-    std::function<void(bool ok, Libraries, std::string error)> done;
-
-    void step(size_t index)
-    {
-        if (index == wanted.size()) {
-            done(true, AK::move(found), {});
-            return;
-        }
-        for (auto const& library : held) {
-            if (library.first == wanted[index]) {
-                found.push_back(library);
-                step(index + 1);
-                return;
-            }
-        }
-        fetch_text(wanted[index], [self = shared_from_this(), index](bool ok, std::string text) {
-            if (!ok) {
-                self->done(false, {}, "The library " + self->wanted[index] + " could not be read: " + text);
-                return;
-            }
-            self->found.emplace_back(self->wanted[index], AK::move(text));
-            self->step(index + 1);
-        });
-    }
-};
-
-}
-
-static void gather_libraries(std::vector<std::string> wanted, Libraries held, std::function<void(bool ok, Libraries, std::string error)> done)
-{
-    auto gathering = std::make_shared<Gathering>();
-    gathering->wanted = AK::move(wanted);
-    gathering->held = AK::move(held);
-    gathering->done = AK::move(done);
-    gathering->step(0);
 }
 
 void SiteCustomizationsPage::register_page()
@@ -420,24 +374,7 @@ void SiteCustomizationsPage::try_on_tab(JsonValue const& data)
     }
 
     auto start = [this, kind = *kind](Sc::Parsed parsed, std::string composed) {
-        Sc::Entry entry;
-        entry.id = -1;
-        entry.kind = kind;
-        entry.content = AK::move(composed);
-        entry.no_frames = parsed.no_frames;
-        std::vector<Sc::Entry> entries;
-        if (kind == Kind::Theme) {
-            for (auto const& section : parsed.sections) {
-                auto section_entry = entry;
-                section_entry.includes = section.patterns;
-                section_entry.content = Sc::force_important(section.css);
-                entries.push_back(AK::move(section_entry));
-            }
-        } else {
-            entry.includes = parsed.includes;
-            entry.excludes = parsed.excludes;
-            entries.push_back(AK::move(entry));
-        }
+        auto entries = SiteCustomizationsModule::trial_entries(parsed, AK::move(composed));
         SiteCustomizationsModule::set_trial(AK::move(entries));
         if (kind == Kind::Script) {
             if (auto* tab = SiteCustomizationsModule::last_web_tab())

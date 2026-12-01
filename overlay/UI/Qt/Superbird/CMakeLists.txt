@@ -319,6 +319,7 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/AcpPane.h
         Superbird/Modules/AI/AiModule.cpp
         Superbird/Modules/AI/AiModule.h
+        Superbird/Modules/AI/AiSiteTools.cpp
         Superbird/Modules/AI/AiService.cpp
         Superbird/Modules/AI/AiService.h
         Superbird/Modules/AI/McpBridge.cpp
@@ -335,13 +336,24 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/Json.h
         Superbird/Modules/AI/Core/McpSession.cpp
         Superbird/Modules/AI/Core/McpSession.h
+        Superbird/Modules/AI/Core/PageInspect.cpp
+        Superbird/Modules/AI/Core/PageInspect.h
         Superbird/Modules/AI/Core/PageSnapshot.cpp
+        Superbird/Modules/AI/Core/Skills.cpp
+        Superbird/Modules/AI/Core/Skills.h
         Superbird/Modules/AI/Core/PageSnapshot.h
         Superbird/Modules/AI/Core/Tools.cpp
         Superbird/Modules/AI/Core/Tools.h
         Superbird/Modules/AI/Core/Wire.cpp
         Superbird/Modules/AI/Core/Wire.h
     )
+    # PageInspect reads the page's HTML with Reader View's tree, which the Reader View module owns when it is built.
+    if (NOT SUPERBIRD_MODULE_READER_VIEW)
+        target_sources(ladybird_impl PRIVATE
+            Superbird/Modules/ReaderView/HtmlTree.cpp
+            Superbird/Modules/ReaderView/HtmlTree.h
+        )
+    endif()
 endif()
 
 if (SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)

@@ -8,11 +8,20 @@
 
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace Superbird::SiteCustomizations {
 
 // Reads a web page's text in the background, for a file the person is installing and the libraries its header asks
 // for. The callback runs on the UI thread with the text, or with why it could not be read.
 void fetch_text(std::string url, std::function<void(bool ok, std::string text_or_error)> callback);
+
+// A script's libraries: address and text.
+using Libraries = std::vector<std::pair<std::string, std::string>>;
+
+// Reads every library a script asks for that is not already held, one after another, since a library may itself be
+// large and the list is short. The answer is the libraries in the header's order, or why one was not read.
+void gather_libraries(std::vector<std::string> wanted, Libraries held, std::function<void(bool ok, Libraries, std::string error)> done);
 
 }

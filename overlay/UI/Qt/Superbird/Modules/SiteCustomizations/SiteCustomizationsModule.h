@@ -69,6 +69,9 @@ public:
     // A file being tried: it applies to every normal window until it is cleared, and is never saved.
     static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>);
     static bool has_trial();
+    // What to try for a file: one entry per theme section, or one for a script. `composed` is the script's code from
+    // compose_script, and unused for a theme.
+    static std::vector<Web::Superbird::SiteCustomization::Entry> trial_entries(Web::Superbird::SiteCustomization::Parsed const&, std::string composed);
 
     // The page the person was last looking at, which "Try on tab" runs on.
     static Ladybird::Tab* last_web_tab();
