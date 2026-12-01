@@ -17,13 +17,13 @@
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/SessionStore.h>
-#include <UI/Qt/Tab.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModel.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModule.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabPage.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabStore.h>
+#include <UI/Qt/Tab.h>
 #if defined(SUPERBIRD_MODULE_WORKSPACES)
 #    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesActions.h>
 #endif

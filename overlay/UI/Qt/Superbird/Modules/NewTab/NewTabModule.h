@@ -10,7 +10,9 @@
 #include <UI/Qt/Superbird/Core/Module.h>
 
 namespace Ladybird {
+
 class BrowserWindow;
+
 }
 
 namespace Superbird {

@@ -12,12 +12,12 @@
 
 using namespace Superbird::NewTab;
 
-#define EXPECT(cond)                                                               \
-    do {                                                                           \
-        if (!(cond)) {                                                             \
+#define EXPECT(cond)                                                                \
+    do {                                                                            \
+        if (!(cond)) {                                                              \
             std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            std::exit(1);                                                          \
-        }                                                                          \
+            std::exit(1);                                                           \
+        }                                                                           \
     } while (0)
 
 static constexpr int64_t DAY_MS = 86'400'000;
