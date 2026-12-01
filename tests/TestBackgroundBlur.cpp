@@ -82,6 +82,13 @@ static void test_unreadable_see_through_is_the_default()
     EXPECT(chrome_opacity_for_see_through(""sv) == default_opacity);
     // The settings used to keep a strength by name.
     EXPECT(chrome_opacity_for_see_through("medium"sv) == default_opacity);
+    // Characterization: a sign alone, a fifth digit, spaces and decimals are unreadable; leading zeros are fine.
+    EXPECT(chrome_opacity_for_see_through("-"sv) == default_opacity);
+    EXPECT(chrome_opacity_for_see_through("10000"sv) == default_opacity);
+    EXPECT(chrome_opacity_for_see_through(" 5"sv) == default_opacity);
+    EXPECT(chrome_opacity_for_see_through("5.5"sv) == default_opacity);
+    EXPECT(chrome_opacity_for_see_through("0020"sv) == chrome_opacity_for_see_through("20"sv));
+    EXPECT(chrome_opacity_for_see_through("9999"sv) == chrome_opacity_for_see_through("60"sv));
 }
 
 static void test_legacy_strength_carries_over()
