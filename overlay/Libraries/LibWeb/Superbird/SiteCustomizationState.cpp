@@ -78,7 +78,8 @@ Utf16String SiteCustomizations::theme_css_for(DOM::Document const& document) con
             continue;
         if (!css.is_empty())
             css.append_ascii('\n');
-        css.append(content_of(entry).utf16_view());
+        auto content = content_of(entry);
+        css.append(content.utf16_view());
     }
     return css.to_string();
 }
