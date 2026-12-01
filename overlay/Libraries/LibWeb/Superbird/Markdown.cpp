@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <map>
 #include <optional>
-#include <set>
 #include <tuple>
 #include <vector>
 
@@ -257,10 +256,9 @@ struct LinkReference {
 
 using References = std::map<std::string, LinkReference>;
 
-// Parses a link destination and optional title, as found after "](" or "]:". Returns the number of bytes used.
+// A link destination and optional title, as found after "](" or "]:", and the number of bytes they used.
 struct DestinationAndTitle {
-    std::string destination;
-    std::optional<std::string> title;
+    LinkReference link;
     size_t length { 0 };
 };
 
@@ -282,7 +280,7 @@ std::optional<DestinationAndTitle> parse_destination_and_title(std::string_view 
         }
         if (end >= text.size() || text[end] != '>')
             return {};
-        result.destination = unescape_backslashes(text.substr(i + 1, end - i - 1));
+        result.link.destination = unescape_backslashes(text.substr(i + 1, end - i - 1));
         i = end + 1;
     } else {
         size_t start = i;
@@ -307,7 +305,7 @@ std::optional<DestinationAndTitle> parse_destination_and_title(std::string_view 
             return {};
         if (i == start && !inside_parentheses)
             return {};
-        result.destination = unescape_backslashes(text.substr(start, i - start));
+        result.link.destination = unescape_backslashes(text.substr(start, i - start));
     }
     size_t before_title = i;
     skip_space();
@@ -320,7 +318,7 @@ std::optional<DestinationAndTitle> parse_destination_and_title(std::string_view 
             ++end;
         }
         if (end < text.size()) {
-            result.title = unescape_backslashes(text.substr(i + 1, end - i - 1));
+            result.link.title = unescape_backslashes(text.substr(i + 1, end - i - 1));
             i = end + 1;
         } else {
             i = before_title;
@@ -357,9 +355,9 @@ std::optional<std::pair<std::string, LinkReference>> parse_reference_definition(
         return {};
     auto rest = line.substr(i + 2);
     auto parsed = parse_destination_and_title(rest, false);
-    if (!parsed.has_value() || parsed->destination.empty() || parsed->length != rest.size())
+    if (!parsed.has_value() || parsed->link.destination.empty() || parsed->length != rest.size())
         return {};
-    return std::pair { label, LinkReference { parsed->destination, parsed->title } };
+    return std::pair { label, std::move(parsed->link) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -736,11 +734,9 @@ private:
         if (i == prefix)
             return 0;
         // A domain needs at least one dot after the scheme.
-        auto host = text.substr(prefix, i - prefix);
-        auto host_end = host.find_first_of("/?#");
-        if (host.substr(0, host_end).find('.') == std::string_view::npos && prefix == 4)
-            return 0;
-        if (host.substr(0, host_end).empty())
+        auto rest = text.substr(prefix, i - prefix);
+        auto host = rest.substr(0, rest.find_first_of("/?#"));
+        if (host.empty() || (prefix == 4 && host.find('.') == std::string_view::npos))
             return 0;
         return i;
     }
@@ -770,7 +766,7 @@ private:
         if (next < m_source.size() && m_source[next] == '(') {
             auto parsed = parse_destination_and_title(m_source.substr(next + 1), true);
             if (parsed.has_value() && next + 1 + parsed->length < m_source.size() && m_source[next + 1 + parsed->length] == ')') {
-                target = LinkReference { parsed->destination, parsed->title };
+                target = std::move(parsed->link);
                 next = next + 1 + parsed->length + 1;
             }
         }
@@ -1036,6 +1032,12 @@ bool is_fence_close(std::string_view line, Fence const& fence)
     return run >= fence.length && is_blank(line.substr(indent + run));
 }
 
+bool starts_blockquote(std::string_view line)
+{
+    auto indent = indentation(line);
+    return indent <= 3 && indent < line.size() && line[indent] == '>';
+}
+
 bool is_thematic_break(std::string_view line)
 {
     auto indent = indentation(line);
@@ -1197,11 +1199,9 @@ int html_block_type(std::string_view line, bool interrupting_paragraph)
 bool is_html_block_end(std::string_view line, int type)
 {
     if (type == 1) {
-        for (auto tag : { "</script>", "</pre>", "</style>", "</textarea>" }) {
-            if (lowercase(line).find(tag) != std::string::npos)
-                return true;
-        }
-        return false;
+        auto lower = lowercase(line);
+        return std::ranges::any_of(std::initializer_list<std::string_view> { "</script>", "</pre>", "</style>", "</textarea>" },
+            [&](auto tag) { return lower.find(tag) != std::string::npos; });
     }
     if (type == 2)
         return line.find("-->") != std::string_view::npos;
@@ -1261,9 +1261,14 @@ std::optional<std::vector<std::string>> parse_table_delimiter_row(std::string_vi
             if (c != '-')
                 return {};
         }
-        alignments.push_back(left && right ? "center" : left ? "left"
-                : right                                  ? "right"
-                                                         : "");
+        if (left && right)
+            alignments.emplace_back("center");
+        else if (left)
+            alignments.emplace_back("left");
+        else if (right)
+            alignments.emplace_back("right");
+        else
+            alignments.emplace_back();
     }
     // A single column needs a pipe somewhere, or every "---" line would start a table.
     if (alignments.size() == 1 && trimmed.find('|') == std::string_view::npos)
@@ -1354,7 +1359,7 @@ public:
                 continue;
             }
 
-            if (auto indent = indentation(line); indent <= 3 && indent < line.size() && line[indent] == '>') {
+            if (starts_blockquote(line)) {
                 i = render_blockquote(lines, i, depth, out);
                 continue;
             }
@@ -1392,7 +1397,7 @@ private:
             return true;
         if (parse_fence_open(line).has_value() || parse_atx_heading(line).has_value() || is_thematic_break(line))
             return true;
-        if (auto indent = indentation(line); indent <= 3 && indent < line.size() && line[indent] == '>')
+        if (starts_blockquote(line))
             return true;
         if (html_block_type(line, true) != 0)
             return true;
@@ -1457,9 +1462,8 @@ private:
         size_t j = i;
         for (; j < lines.size(); ++j) {
             std::string_view line = lines[j];
-            auto indent = indentation(line);
-            if (indent <= 3 && indent < line.size() && line[indent] == '>') {
-                line.remove_prefix(indent + 1);
+            if (starts_blockquote(line)) {
+                line.remove_prefix(indentation(line) + 1);
                 if (!line.empty() && line[0] == ' ')
                     line.remove_prefix(1);
                 inner.emplace_back(line);
@@ -1573,17 +1577,16 @@ private:
         // Link reference definitions at the start of a paragraph were collected by a first pass over the blocks, so a
         // definition-like line in code or in the middle of a paragraph isn't one. Whatever follows them is looked at
         // afresh, since it may start a heading, list or other block.
-        if (parse_reference_definition(lines[i]).has_value()) {
-            while (i < lines.size()) {
-                auto definition = parse_reference_definition(lines[i]);
-                if (!definition.has_value())
-                    break;
-                if (m_collected_references)
-                    m_collected_references->try_emplace(definition->first, definition->second);
-                ++i;
-            }
-            return i;
+        size_t after_definitions = i;
+        for (; after_definitions < lines.size(); ++after_definitions) {
+            auto definition = parse_reference_definition(lines[after_definitions]);
+            if (!definition.has_value())
+                break;
+            if (m_collected_references)
+                m_collected_references->try_emplace(std::move(definition->first), std::move(definition->second));
         }
+        if (after_definitions > i)
+            return after_definitions;
 
         std::string text;
         size_t j = i;
@@ -1613,6 +1616,8 @@ private:
         std::vector<std::string> lines;
         bool ends_with_blank { false };
         bool has_internal_blank { false };
+        // Set for a task list item: whether it is checked.
+        std::optional<bool> task;
     };
 
     size_t render_list(std::vector<std::string> const& lines, size_t i, ListMarker const& first_marker, int depth, std::string& out)
@@ -1676,19 +1681,16 @@ private:
         }
 
         bool has_tasks = false;
-        std::vector<std::optional<bool>> task_states;
         for (auto& item : items) {
-            std::optional<bool> state;
-            if (!item.lines.empty()) {
-                auto& head = item.lines[0];
-                if (head.size() >= 3 && head[0] == '[' && head[2] == ']' && (head.size() == 3 || head[3] == ' ' || head[3] == '\t')
-                    && (head[1] == ' ' || head[1] == 'x' || head[1] == 'X')) {
-                    state = head[1] != ' ';
-                    head = head.size() > 4 ? head.substr(4) : std::string {};
-                    has_tasks = true;
-                }
+            if (item.lines.empty())
+                continue;
+            auto& head = item.lines[0];
+            if (head.size() >= 3 && head[0] == '[' && head[2] == ']' && (head.size() == 3 || head[3] == ' ' || head[3] == '\t')
+                && (head[1] == ' ' || head[1] == 'x' || head[1] == 'X')) {
+                item.task = head[1] != ' ';
+                head = head.size() > 4 ? head.substr(4) : std::string {};
+                has_tasks = true;
             }
-            task_states.push_back(state);
         }
 
         std::string tag = first_marker.ordered ? "ol" : "ul";
@@ -1698,19 +1700,19 @@ private:
         if (has_tasks)
             out += " class=\"contains-task-list\"";
         out += ">\n";
-        for (size_t k = 0; k < items.size(); ++k) {
-            if (task_states[k].has_value()) {
+        for (auto const& item : items) {
+            if (item.task.has_value()) {
                 out += "<li class=\"task-list-item\"><input type=\"checkbox\" disabled=\"\"";
-                if (*task_states[k])
+                if (*item.task)
                     out += " checked=\"\"";
                 out += " /> ";
             } else {
                 out += "<li>";
             }
             if (depth >= max_nesting_depth) {
-                append_escaped(out, join(items[k].lines));
+                append_escaped(out, join(item.lines));
             } else {
-                auto inner = render(items[k].lines, !loose, depth + 1);
+                auto inner = render(item.lines, !loose, depth + 1);
                 while (!inner.empty() && inner.back() == '\n')
                     inner.pop_back();
                 if (loose)
@@ -1773,7 +1775,6 @@ std::vector<std::string> split_lines(std::string_view text)
         lines.push_back(std::move(current));
     return lines;
 }
-
 
 }
 

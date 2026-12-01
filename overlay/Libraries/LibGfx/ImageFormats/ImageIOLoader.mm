@@ -5,8 +5,8 @@
  */
 
 #include <AK/ScopeGuard.h>
-#include <AK/kmalloc.h>
 #include <AK/StringView.h>
+#include <AK/kmalloc.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/ImageIOLoader.h>
 
