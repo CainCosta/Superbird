@@ -303,17 +303,18 @@ void BackgroundBlurModule::update_layers()
             }
             make_native_view_see_through(*host);
 
-            // NB: The layer goes over the chrome its host has now. What the window gets later over that, such as the
-            //     Command Palette or Glance, floats over the chrome and stays solid.
             auto* layer = new ChromeFadeLayer(*this, m_window, *host);
-            layer->raise();
             layer->show();
             m_layers.append(layer);
         }
     }
 
-    for (auto& layer : m_layers)
+    // NB: The chrome makes and raises children of its own as it goes, such as the toolbar's row, so each layer goes
+    //     back over them. What floats over the page, such as Glance, lies outside the chrome and stays solid anyway.
+    for (auto& layer : m_layers) {
+        layer->raise();
         layer->update();
+    }
 }
 
 void BackgroundBlurModule::uninstall(RepaintWindow repaint_window)

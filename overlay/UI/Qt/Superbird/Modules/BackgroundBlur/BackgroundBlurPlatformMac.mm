@@ -104,8 +104,10 @@ public:
             surface_lost();
             auto* effect_view = [[NSVisualEffectView alloc] initWithFrame:content_view.frame];
             effect_view.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-            effect_view.material = NSVisualEffectMaterialUnderWindowBackground;
-            effect_view.state = NSVisualEffectStateFollowsWindowActiveState;
+            // NB: The window background material is all but opaque in the light appearance, and a window that isn't
+            //     key would show no blur at all, so the chrome would look solid.
+            effect_view.material = NSVisualEffectMaterialSidebar;
+            effect_view.state = NSVisualEffectStateActive;
             effect_view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             // NB: The content view fills the window's frame, so a view right below it shows only through what Qt
             //     leaves see-through.
