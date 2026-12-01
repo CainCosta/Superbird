@@ -26,6 +26,7 @@ static Conditions all_met()
         .window_is_translucent = true,
         .compositor_blurs = true,
         .increased_contrast = false,
+        .decorations_in_surface = false,
     };
 }
 
@@ -50,6 +51,11 @@ static void test_blurs_only_when_everything_allows_it()
     auto high_contrast = all_met();
     high_contrast.increased_contrast = true;
     EXPECT(!should_blur(high_contrast));
+
+    // Qt's own frame in the surface would put the blur in the wrong place.
+    auto framed = all_met();
+    framed.decorations_in_surface = true;
+    EXPECT(!should_blur(framed));
 
     EXPECT(!should_blur({}));
 }

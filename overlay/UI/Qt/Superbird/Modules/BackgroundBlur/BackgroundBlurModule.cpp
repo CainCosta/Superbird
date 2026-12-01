@@ -16,6 +16,7 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <QEvent>
+#include <QPlatformSurfaceEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QTimer>
@@ -60,15 +61,16 @@ private:
     BackgroundBlurModule& m_module;
 };
 
+// Watches the window, its native window and its pages for what changes the shape of the chrome or the window's surface.
+// It lives as long as the module is on, also while the chrome is solid, so it notices when blur becomes possible.
 class BackgroundBlurEventFilter final : public QObject {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    BackgroundBlurEventFilter(Ladybird::BrowserWindow& window, QWidget& layer, Function<void()> surface_lost)
-        : QObject(&layer)
+    BackgroundBlurEventFilter(Ladybird::BrowserWindow& window, BackgroundBlurModule& module)
+        : QObject(&window)
         , m_window(window)
-        , m_layer(layer)
-        , m_surface_lost(move(surface_lost))
+        , m_module(module)
     {
     }
 
@@ -78,24 +80,30 @@ protected:
         if (watched == &m_window) {
             switch (event->type()) {
             case QEvent::Resize:
-                m_layer.setGeometry(m_window.rect());
+                m_module.window_resized();
                 break;
+            // A window's decorations, and so where its contents lie in its surface, are known once it shows.
             case QEvent::Show:
-                m_layer.raise();
-                m_layer.update();
+                m_module.window_shown();
                 break;
             // Qt destroys the window's surface when the window hides, and makes a new one when its flags change.
             case QEvent::Hide:
             case QEvent::WinIdChange:
-                m_surface_lost();
-                m_layer.update();
+                m_module.surface_lost();
                 break;
             case QEvent::WindowStateChange:
-                m_layer.update();
+                m_module.chrome_changed();
                 break;
             default:
                 break;
             }
+            return false;
+        }
+
+        if (watched == m_window.windowHandle()) {
+            if (event->type() == QEvent::PlatformSurface
+                && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+                m_module.surface_lost();
             return false;
         }
 
@@ -105,7 +113,7 @@ protected:
         case QEvent::Resize:
         case QEvent::Show:
         case QEvent::Hide:
-            m_layer.update();
+            m_module.chrome_changed();
             break;
         default:
             break;
@@ -115,8 +123,7 @@ protected:
 
 private:
     Ladybird::BrowserWindow& m_window;
-    QWidget& m_layer;
-    Function<void()> m_surface_lost;
+    BackgroundBlurModule& m_module;
 };
 
 static constexpr Array<ModuleChoice, 3> STRENGTH_CHOICES { {
@@ -159,6 +166,7 @@ BackgroundBlurModule::~BackgroundBlurModule()
     }
     // NB: The window is going away too, so it doesn't repaint.
     uninstall(RepaintWindow::No);
+    delete m_event_filter.data();
 }
 
 void BackgroundBlurModule::on_enabled_changed(bool)
@@ -177,15 +185,20 @@ void BackgroundBlurModule::on_chrome_style_changed()
     update_state();
 }
 
-void BackgroundBlurModule::on_tab_added(Ladybird::Tab&)
-{
-    watch_views();
-}
-
 void BackgroundBlurModule::on_active_tab_changed(Ladybird::Tab*)
 {
-    if (m_layer)
-        m_layer->update();
+    chrome_changed();
+}
+
+bool BackgroundBlurModule::decorations_are_in_surface() const
+{
+    // NB: Without a frame of our own, and with a compositor that draws no frame either, Qt draws its own frame into the
+    //     window's surface, and the window's contents lie inset in it. Such compositors don't blur, but a compositor
+    //     that blurs and draws no frame would get the blur in the wrong place, so the chrome stays solid there.
+    if (m_window.windowFlags().testFlag(Qt::FramelessWindowHint))
+        return false;
+    auto* window_handle = m_window.windowHandle();
+    return window_handle && !window_handle->frameMargins().isNull();
 }
 
 void BackgroundBlurModule::update_state()
@@ -197,6 +210,16 @@ void BackgroundBlurModule::update_state()
     if (manager && m_capabilities_observer == 0)
         m_capabilities_observer = manager->on_capabilities_changed([this] { update_state(); });
 
+    if (enabled && manager && !m_event_filter) {
+        auto* filter = new BackgroundBlurEventFilter(m_window, *this);
+        m_event_filter = filter;
+        m_window.installEventFilter(filter);
+        watch_native_window();
+    } else if (!enabled && m_event_filter) {
+        delete m_event_filter.data();
+        m_event_filter = nullptr;
+    }
+
     m_chrome_opacity = chrome_opacity_for_strength(WindowHost::module_option(MODULE_ID, STRENGTH_OPTION));
 
     auto blurs = should_blur({
@@ -204,6 +227,7 @@ void BackgroundBlurModule::update_state()
         .window_is_translucent = m_window.testAttribute(Qt::WA_TranslucentBackground),
         .compositor_blurs = manager && manager->can_blur(),
         .increased_contrast = Ladybird::Theme::has_increased_contrast(),
+        .decorations_in_surface = decorations_are_in_surface(),
     });
     if (blurs)
         install();
@@ -221,11 +245,9 @@ void BackgroundBlurModule::install()
     m_blur = make<WaylandWindowBlur>();
     auto* layer = new ChromeFadeLayer(*this, m_window);
     m_layer = layer;
-    auto* filter = new BackgroundBlurEventFilter(m_window, *layer, [this] { surface_lost(); });
-    m_event_filter = filter;
-    m_window.installEventFilter(filter);
-    watch_views();
 
+    // NB: The layer goes over the chrome the window has now. What the window gets later over that, such as the Command
+    //     Palette or Glance, floats over the chrome and stays solid.
     layer->raise();
     layer->show();
 }
@@ -235,10 +257,8 @@ void BackgroundBlurModule::uninstall(RepaintWindow repaint_window)
     if (!m_layer)
         return;
 
-    // NB: The filter is the layer's child, and leaves every object it watches as it goes.
     delete m_layer.data();
     m_layer = nullptr;
-    m_event_filter = nullptr;
 
     // Without its effect object, the surface loses its blur on the next commit, which this repaint makes.
     m_blur = nullptr;
@@ -246,23 +266,41 @@ void BackgroundBlurModule::uninstall(RepaintWindow repaint_window)
         m_window.update();
 }
 
-void BackgroundBlurModule::watch_views()
+void BackgroundBlurModule::watch_native_window()
 {
-    if (!m_event_filter)
-        return;
-    // NB: Installing a filter twice on one object keeps a single copy of it.
-    m_window.for_each_tab([&](auto& tab) {
-        tab.view().installEventFilter(m_event_filter);
-    });
+    auto* window_handle = m_window.windowHandle();
+    if (m_event_filter && window_handle)
+        window_handle->installEventFilter(m_event_filter);
+}
+
+void BackgroundBlurModule::window_resized()
+{
+    if (m_layer)
+        m_layer->setGeometry(m_window.rect());
+}
+
+void BackgroundBlurModule::window_shown()
+{
+    watch_native_window();
+    update_state();
+}
+
+void BackgroundBlurModule::chrome_changed()
+{
+    if (m_layer)
+        m_layer->update();
 }
 
 void BackgroundBlurModule::surface_lost()
 {
     if (m_blur)
         m_blur->surface_lost();
+    watch_native_window();
+    // NB: A new surface comes with new window flags, which may give the window a frame drawn into its surface.
+    QTimer::singleShot(0, &m_window, [this] { update_state(); });
 }
 
-QRegion BackgroundBlurModule::chrome_region() const
+QRegion BackgroundBlurModule::chrome_region()
 {
     QRegion chrome(m_window.rect());
     // Outside the rounded corners of a window that draws its own frame, there is nothing to blur behind.
@@ -273,6 +311,10 @@ QRegion BackgroundBlurModule::chrome_region() const
         if (view->window() != &m_window || !view->isVisible())
             continue;
         chrome -= QRect(view->mapTo(&m_window, QPoint(0, 0)), view->size());
+        // NB: Tabs make their pages as they first load, and Glance and Reader View have pages of their own, so every
+        //     page met here is watched for moving. Installing a filter twice keeps a single copy of it.
+        if (m_event_filter)
+            view->installEventFilter(m_event_filter);
     }
     return chrome;
 }

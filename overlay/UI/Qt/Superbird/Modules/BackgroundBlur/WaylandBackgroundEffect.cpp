@@ -32,6 +32,9 @@ WaylandBackgroundEffectManager* WaylandBackgroundEffectManager::the()
         //     and every later change on Qt's, on the main thread.
         registry->roundtrip();
         Ladybird::WaylandRegistry::move_to_qt_queue(global);
+        // NB: An event that reached our queue before the move would stay there, and our queue goes with the registry.
+        //     Another roundtrip dispatches it.
+        registry->roundtrip();
         return manager;
     }();
     return manager;

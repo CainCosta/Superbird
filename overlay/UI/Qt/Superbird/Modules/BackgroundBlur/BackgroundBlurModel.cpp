@@ -22,7 +22,8 @@ bool should_blur(Conditions const& conditions)
     return conditions.module_enabled
         && conditions.window_is_translucent
         && conditions.compositor_blurs
-        && !conditions.increased_contrast;
+        && !conditions.increased_contrast
+        && !conditions.decorations_in_surface;
 }
 
 }

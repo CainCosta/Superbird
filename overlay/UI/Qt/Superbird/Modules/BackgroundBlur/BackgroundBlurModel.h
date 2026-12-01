@@ -32,6 +32,8 @@ struct Conditions {
     bool compositor_blurs { false };
     // With increased contrast, the chrome keeps its solid colors.
     bool increased_contrast { false };
+    // Qt draws the window's frame into its surface, so the chrome doesn't start where the surface does.
+    bool decorations_in_surface { false };
 };
 
 bool should_blur(Conditions const&);

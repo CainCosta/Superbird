@@ -53,27 +53,32 @@ public:
     virtual void on_enabled_changed(bool) override;
     virtual void on_settings_changed() override;
     virtual void on_chrome_style_changed() override;
-    virtual void on_tab_added(Ladybird::Tab&) override;
     virtual void on_active_tab_changed(Ladybird::Tab*) override;
 
     // The chrome: all of the window but its pages and its rounded corners, in the window's coordinates.
-    QRegion chrome_region() const;
+    QRegion chrome_region();
 
     // From the fading layer as it paints, so the blur behind the window matches the chrome the frame shows.
     void chrome_painted(QRegion const& chrome);
 
     u8 chrome_opacity() const { return m_chrome_opacity; }
 
+    // From the event filter.
+    void window_resized();
+    void window_shown();
+    void chrome_changed();
+    void surface_lost();
+
 private:
     void update_state();
+    bool decorations_are_in_surface() const;
+    void watch_native_window();
     void install();
     enum class RepaintWindow : u8 {
         No,
         Yes,
     };
     void uninstall(RepaintWindow = RepaintWindow::Yes);
-    void watch_views();
-    void surface_lost();
 
     Ladybird::BrowserWindow& m_window;
     QPointer<QWidget> m_layer;
