@@ -51,3 +51,28 @@ index 93de4eecd..a7531de05 100644
              if (!qurl.isEmpty()) {
                  application.on_open_file(ak_url_from_qurl(qurl));
                  break;
+diff --git a/UI/Qt/LaunchURLsMacOS.cpp b/UI/Qt/LaunchURLsMacOS.cpp
+index e63ff66cf..679be466f 100644
+--- a/UI/Qt/LaunchURLsMacOS.cpp
++++ b/UI/Qt/LaunchURLsMacOS.cpp
+@@ -31,8 +31,19 @@ static OSErr handle_get_url_event(AppleEvent const* event, AppleEvent*, SRefCon
+     if (auto status = AEGetParamDesc(event, keyDirectObject, typeUTF8Text, &url); status != noErr)
+         return status;
+ 
+-    append_url_from_descriptor(url, *static_cast<Vector<ByteString>*>(urls));
++    auto& launch_urls = *static_cast<Vector<ByteString>*>(urls);
++    append_url_from_descriptor(url, launch_urls);
+     AEDisposeDesc(&url);
++
++    // NB: `open` sends an about: URL with its '#' escaped: about:settings#privacy arrives as about:settings%23privacy,
++    //     which names no page. No about: page has a '#' in its name, so the first escaped one starts the fragment again.
++    if (!launch_urls.is_empty()) {
++        auto& launch_url = launch_urls.last();
++        if (launch_url.starts_with("about:"sv) && !launch_url.contains('#')) {
++            if (auto escaped_hash = launch_url.find("%23"sv); escaped_hash.has_value())
++                launch_url = ByteString::formatted("{}#{}", launch_url.substring_view(0, *escaped_hash), launch_url.substring_view(*escaped_hash + 3));
++        }
++    }
+     return noErr;
+ }
+ 
