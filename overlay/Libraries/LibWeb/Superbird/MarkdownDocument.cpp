@@ -461,7 +461,14 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     auto markdown_view = markdown.bytes_as_string_view();
     auto html = ::Superbird::Markdown::to_html(std::string_view { markdown_view.characters_without_null_termination(), markdown_view.length() });
     auto html_utf16 = Utf16String::from_utf8_with_replacement_character(StringView { html.data(), html.size() }, Utf16String::WithBOMHandling::No);
-    auto fragment = HTML::HTMLParser::parse_html_fragment(GC::Ref { *preview }, html_utf16, HTML::HTMLParser::AllowDeclarativeShadowRoots::No, HTML::ParserScriptingMode::Inert);
+    // The Markdown's HTML is parsed into a document of its own that isn't shown, so nothing in it loads or acts (an
+    // image starts fetching as soon as it is created in a shown document) until the sanitizer has kept or dropped it.
+    // Only what the sanitizer keeps moves into the page.
+    auto inert_document = DOM::Document::create_for_fragment_parsing(document.page(), document.relevant_global_event_target());
+    inert_document->set_document_type(DOM::Document::Type::HTML);
+    inert_document->set_quirks_mode(DOM::QuirksMode::No);
+    auto inert_context = MUST(DOM::create_element(inert_document, preview->local_name(), Namespace::HTML));
+    auto fragment = HTML::HTMLParser::parse_html_fragment(GC::Ref { *inert_context }, html_utf16, HTML::HTMLParser::AllowDeclarativeShadowRoots::No, HTML::ParserScriptingMode::Inert);
     if (fragment.is_error())
         return;
     auto remote_media_left_out = sanitize(*fragment.value(), url.scheme() == "file"sv);
