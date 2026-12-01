@@ -5,6 +5,7 @@
  */
 
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenProtocol.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/MiniJson.h>
 
 #include <algorithm>
 #include <cctype>
@@ -21,331 +22,7 @@ namespace Superbird::Passwords {
 
 namespace {
 
-struct BwJson {
-    using Object = std::map<std::string, BwJson, std::less<>>;
-    using Array = std::vector<BwJson>;
-    std::variant<std::nullptr_t, bool, double, std::string, Array, Object> val { nullptr };
-
-    bool is_object() const { return std::holds_alternative<Object>(val); }
-    bool is_array() const { return std::holds_alternative<Array>(val); }
-    bool is_string() const { return std::holds_alternative<std::string>(val); }
-    bool is_number() const { return std::holds_alternative<double>(val); }
-    bool is_null() const { return std::holds_alternative<std::nullptr_t>(val); }
-
-    Object const* as_object() const { return std::get_if<Object>(&val); }
-    Array const* as_array() const { return std::get_if<Array>(&val); }
-    std::string const* as_string() const { return std::get_if<std::string>(&val); }
-
-    BwJson const* get_ci(std::string_view key) const
-    {
-        auto const* obj = as_object();
-        if (!obj)
-            return nullptr;
-        if (auto it = obj->find(key); it != obj->end())
-            return &it->second;
-        // Bitwarden & Vaultwarden sometimes vary casing (`kdf` vs `Kdf`, `id` vs `Id`).
-        for (auto const& [k, v] : *obj) {
-            if (k.size() != key.size())
-                continue;
-            bool match = true;
-            for (size_t i = 0; i < k.size(); ++i) {
-                if (std::tolower(static_cast<unsigned char>(k[i])) != std::tolower(static_cast<unsigned char>(key[i]))) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match)
-                return &v;
-        }
-        return nullptr;
-    }
-
-    std::string get_string(std::string_view key) const
-    {
-        auto const* n = get_ci(key);
-        if (!n || !n->is_string())
-            return {};
-        return *n->as_string();
-    }
-
-    std::optional<int64_t> get_int(std::string_view key) const
-    {
-        auto const* n = get_ci(key);
-        if (!n)
-            return std::nullopt;
-        if (auto const* d = std::get_if<double>(&n->val))
-            return static_cast<int64_t>(*d);
-        if (auto const* s = std::get_if<std::string>(&n->val)) {
-            if (s->empty())
-                return std::nullopt;
-            char* end_ptr = nullptr;
-            long long parsed = std::strtoll(s->c_str(), &end_ptr, 10);
-            if (end_ptr == s->c_str() + s->size())
-                return static_cast<int64_t>(parsed);
-            return std::nullopt;
-        }
-        return std::nullopt;
-    }
-
-    bool get_bool(std::string_view key, bool fallback = false) const
-    {
-        auto const* n = get_ci(key);
-        if (!n)
-            return fallback;
-        if (auto const* b = std::get_if<bool>(&n->val))
-            return *b;
-        return fallback;
-    }
-};
-
-class BwJsonParser {
-public:
-    explicit BwJsonParser(std::string_view s)
-        : m_s(s)
-    {
-    }
-
-    std::optional<BwJson> parse()
-    {
-        skip_ws();
-        auto r = parse_value();
-        if (!r)
-            return std::nullopt;
-        skip_ws();
-        if (m_p != m_s.size())
-            return std::nullopt;
-        return r;
-    }
-
-private:
-    void skip_ws()
-    {
-        while (m_p < m_s.size() && std::isspace(static_cast<unsigned char>(m_s[m_p])))
-            ++m_p;
-    }
-
-    bool take(char c)
-    {
-        if (m_p < m_s.size() && m_s[m_p] == c) {
-            ++m_p;
-            return true;
-        }
-        return false;
-    }
-
-    std::optional<BwJson> parse_value()
-    {
-        skip_ws();
-        if (m_p >= m_s.size())
-            return std::nullopt;
-        char c = m_s[m_p];
-        if (c == '{')
-            return parse_object();
-        if (c == '[')
-            return parse_array();
-        if (c == '"') {
-            auto s = parse_string();
-            if (!s)
-                return std::nullopt;
-            return BwJson { std::move(*s) };
-        }
-        if (c == 't' && m_s.substr(m_p, 4) == "true") {
-            m_p += 4;
-            return BwJson { true };
-        }
-        if (c == 'f' && m_s.substr(m_p, 5) == "false") {
-            m_p += 5;
-            return BwJson { false };
-        }
-        if (c == 'n' && m_s.substr(m_p, 4) == "null") {
-            m_p += 4;
-            return BwJson { nullptr };
-        }
-        if (c == '-' || (c >= '0' && c <= '9'))
-            return parse_number();
-        return std::nullopt;
-    }
-
-    std::optional<BwJson> parse_object()
-    {
-        if (!take('{'))
-            return std::nullopt;
-        BwJson::Object obj;
-        skip_ws();
-        if (take('}'))
-            return BwJson { std::move(obj) };
-        while (true) {
-            skip_ws();
-            auto k = parse_string();
-            if (!k)
-                return std::nullopt;
-            skip_ws();
-            if (!take(':'))
-                return std::nullopt;
-            auto v = parse_value();
-            if (!v)
-                return std::nullopt;
-            obj.emplace(std::move(*k), std::move(*v));
-            skip_ws();
-            if (take('}'))
-                return BwJson { std::move(obj) };
-            if (!take(','))
-                return std::nullopt;
-        }
-    }
-
-    std::optional<BwJson> parse_array()
-    {
-        if (!take('['))
-            return std::nullopt;
-        BwJson::Array arr;
-        skip_ws();
-        if (take(']'))
-            return BwJson { std::move(arr) };
-        while (true) {
-            auto v = parse_value();
-            if (!v)
-                return std::nullopt;
-            arr.push_back(std::move(*v));
-            skip_ws();
-            if (take(']'))
-                return BwJson { std::move(arr) };
-            if (!take(','))
-                return std::nullopt;
-        }
-    }
-
-    static void append_utf8(std::string& out, uint32_t cp)
-    {
-        if (cp <= 0x7F) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp <= 0x7FF) {
-            out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else if (cp <= 0xFFFF) {
-            out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-    }
-
-    std::optional<uint32_t> parse_hex4()
-    {
-        if (m_p + 4 > m_s.size())
-            return std::nullopt;
-        uint32_t v = 0;
-        for (int i = 0; i < 4; ++i) {
-            char c = m_s[m_p++];
-            v <<= 4;
-            if (c >= '0' && c <= '9')
-                v |= static_cast<uint32_t>(c - '0');
-            else if (c >= 'a' && c <= 'f')
-                v |= static_cast<uint32_t>(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F')
-                v |= static_cast<uint32_t>(c - 'A' + 10);
-            else
-                return std::nullopt;
-        }
-        return v;
-    }
-
-    std::optional<std::string> parse_string()
-    {
-        if (!take('"'))
-            return std::nullopt;
-        std::string out;
-        while (m_p < m_s.size()) {
-            char c = m_s[m_p++];
-            if (c == '"')
-                return out;
-            if (c == '\\') {
-                if (m_p >= m_s.size())
-                    return std::nullopt;
-                char esc = m_s[m_p++];
-                switch (esc) {
-                case '"':
-                case '\\':
-                case '/':
-                    out.push_back(esc);
-                    break;
-                case 'b':
-                    out.push_back('\b');
-                    break;
-                case 'f':
-                    out.push_back('\f');
-                    break;
-                case 'n':
-                    out.push_back('\n');
-                    break;
-                case 'r':
-                    out.push_back('\r');
-                    break;
-                case 't':
-                    out.push_back('\t');
-                    break;
-                case 'u': {
-                    auto cp = parse_hex4();
-                    if (!cp)
-                        return std::nullopt;
-                    if (*cp >= 0xD800 && *cp <= 0xDBFF && m_p + 2 <= m_s.size()
-                        && m_s[m_p] == '\\' && m_s[m_p + 1] == 'u') {
-                        m_p += 2;
-                        auto low = parse_hex4();
-                        if (!low || *low < 0xDC00 || *low > 0xDFFF)
-                            return std::nullopt;
-                        append_utf8(out, 0x10000 + (((*cp - 0xD800) << 10) | (*low - 0xDC00)));
-                    } else {
-                        append_utf8(out, *cp);
-                    }
-                    break;
-                }
-                default:
-                    return std::nullopt;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return std::nullopt;
-    }
-
-    std::optional<BwJson> parse_number()
-    {
-        size_t start = m_p;
-        if (m_p < m_s.size() && m_s[m_p] == '-')
-            ++m_p;
-        if (m_p >= m_s.size() || !std::isdigit(static_cast<unsigned char>(m_s[m_p])))
-            return std::nullopt;
-        while (m_p < m_s.size() && std::isdigit(static_cast<unsigned char>(m_s[m_p])))
-            ++m_p;
-        if (m_p < m_s.size() && m_s[m_p] == '.') {
-            ++m_p;
-            while (m_p < m_s.size() && std::isdigit(static_cast<unsigned char>(m_s[m_p])))
-                ++m_p;
-        }
-        if (m_p < m_s.size() && (m_s[m_p] == 'e' || m_s[m_p] == 'E')) {
-            ++m_p;
-            if (m_p < m_s.size() && (m_s[m_p] == '+' || m_s[m_p] == '-'))
-                ++m_p;
-            while (m_p < m_s.size() && std::isdigit(static_cast<unsigned char>(m_s[m_p])))
-                ++m_p;
-        }
-        std::string num_str(m_s.substr(start, m_p - start));
-        char* end_ptr = nullptr;
-        double val = std::strtod(num_str.c_str(), &end_ptr);
-        if (end_ptr != num_str.c_str() + num_str.size())
-            return std::nullopt;
-        return BwJson { val };
-    }
-
-    std::string_view m_s;
-    size_t m_p { 0 };
-};
+using BwJson = MiniJson::Value;
 
 std::string trim_trailing_slash(std::string_view url)
 {
@@ -360,28 +37,28 @@ BitwardenRawCipher parse_cipher_node(BwJson const& obj)
 {
     BitwardenRawCipher c;
     c.raw_json = serialize_json(obj);
-    c.id = obj.get_string("id");
-    c.organization_id = obj.get_string("organizationId");
-    c.type = static_cast<int>(obj.get_int("type").value_or(1));
-    c.encrypted_key = obj.get_string("key");
-    c.encrypted_name = obj.get_string("name");
-    c.encrypted_notes = obj.get_string("notes");
-    c.favorite = obj.get_bool("favorite", false);
+    c.id = obj.get_string_ci("id");
+    c.organization_id = obj.get_string_ci("organizationId");
+    c.type = static_cast<int>(obj.get_int_ci("type").value_or(1));
+    c.encrypted_key = obj.get_string_ci("key");
+    c.encrypted_name = obj.get_string_ci("name");
+    c.encrypted_notes = obj.get_string_ci("notes");
+    c.favorite = obj.get_bool_ci("favorite", false);
     if (auto const* del = obj.get_ci("deletedDate"); del && !del->is_null() && del->is_string() && !del->as_string()->empty())
         c.deleted = true;
 
     if (auto const* login = obj.get_ci("login"); login && login->is_object()) {
-        c.encrypted_username = login->get_string("username");
-        c.encrypted_password = login->get_string("password");
-        c.encrypted_totp = login->get_string("totp");
+        c.encrypted_username = login->get_string_ci("username");
+        c.encrypted_password = login->get_string_ci("password");
+        c.encrypted_totp = login->get_string_ci("totp");
         if (auto const* uris = login->get_ci("uris"); uris && uris->is_array()) {
             for (auto const& u : *uris->as_array()) {
                 if (!u.is_object())
                     continue;
-                auto uri_str = u.get_string("uri");
+                auto uri_str = u.get_string_ci("uri");
                 if (uri_str.empty())
                     continue;
-                auto match = static_cast<int>(u.get_int("match").value_or(0));
+                auto match = static_cast<int>(u.get_int_ci("match").value_or(0));
                 UriMatchType mt = UriMatchType::BaseDomain;
                 if (match >= 0 && match <= 5)
                     mt = static_cast<UriMatchType>(match);
@@ -450,9 +127,9 @@ void append_json(std::string& out, BwJson const& node)
 {
     if (node.is_null()) {
         out += "null";
-    } else if (auto const* b = std::get_if<bool>(&node.val)) {
+    } else if (auto const* b = std::get_if<bool>(&node.value)) {
         out += *b ? "true" : "false";
-    } else if (auto const* d = std::get_if<double>(&node.val)) {
+    } else if (auto const* d = std::get_if<double>(&node.value)) {
         if (std::isfinite(*d) && std::floor(*d) == *d && std::fabs(*d) < 9.0e15) {
             out += std::to_string(static_cast<long long>(*d));
         } else {
@@ -700,13 +377,12 @@ BitwardenHttpRequest BitwardenProtocol::build_prelogin_request(
 
 std::optional<BitwardenKdfConfig> BitwardenProtocol::parse_prelogin_response(std::string_view json)
 {
-    BwJsonParser parser(json);
-    auto root = parser.parse();
+    auto root = MiniJson::Parser::parse(json);
     if (!root || !root->is_object())
         return std::nullopt;
 
-    auto kdf_int = root->get_int("kdf");
-    auto iterations = root->get_int("kdfIterations");
+    auto kdf_int = root->get_int_ci("kdf");
+    auto iterations = root->get_int_ci("kdfIterations");
     if (!kdf_int.has_value() || !iterations.has_value() || *iterations <= 0)
         return std::nullopt;
 
@@ -719,8 +395,8 @@ std::optional<BitwardenKdfConfig> BitwardenProtocol::parse_prelogin_response(std
     if (*kdf_int == 1) {
         cfg.type = BitwardenKdfType::Argon2id;
         cfg.iterations = static_cast<uint32_t>(*iterations);
-        cfg.memory_mb = static_cast<uint32_t>(root->get_int("kdfMemory").value_or(64));
-        cfg.parallelism = static_cast<uint32_t>(root->get_int("kdfParallelism").value_or(4));
+        cfg.memory_mb = static_cast<uint32_t>(root->get_int_ci("kdfMemory").value_or(64));
+        cfg.parallelism = static_cast<uint32_t>(root->get_int_ci("kdfParallelism").value_or(4));
         return cfg;
     }
     return std::nullopt;
@@ -825,24 +501,23 @@ std::optional<std::vector<uint8_t>> BitwardenProtocol::base64url_decode(std::str
 
 std::optional<BitwardenWebAuthnRequest> BitwardenProtocol::parse_webauthn_options(std::string_view options_json)
 {
-    BwJsonParser parser(options_json);
-    auto root = parser.parse();
+    auto root = MiniJson::Parser::parse(options_json);
     if (!root || !root->is_object())
         return std::nullopt;
     BitwardenWebAuthnRequest req;
-    req.challenge = root->get_string("challenge");
-    req.rp_id = root->get_string("rpId");
+    req.challenge = root->get_string_ci("challenge");
+    req.rp_id = root->get_string_ci("rpId");
     if (req.challenge.empty() || req.rp_id.empty() || !base64url_decode(req.challenge))
         return std::nullopt;
-    if (auto uv = root->get_string("userVerification"); !uv.empty())
+    if (auto uv = root->get_string_ci("userVerification"); !uv.empty())
         req.user_verification = uv;
     if (auto const* ext = root->get_ci("extensions"); ext && ext->is_object())
-        req.app_id = ext->get_string("appid");
+        req.app_id = ext->get_string_ci("appid");
     if (auto const* allow = root->get_ci("allowCredentials"); allow && allow->is_array()) {
         for (auto const& cred : *allow->as_array()) {
             if (!cred.is_object())
                 continue;
-            if (auto id = base64url_decode(cred.get_string("id")); id && !id->empty())
+            if (auto id = base64url_decode(cred.get_string_ci("id")); id && !id->empty())
                 req.allow_credential_ids.push_back(std::move(*id));
         }
     }
@@ -995,25 +670,24 @@ BitwardenHttpRequest BitwardenProtocol::build_refresh_token_request(
 BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, std::string_view json)
 {
     BitwardenTokenResponse res;
-    BwJsonParser parser(json);
-    auto root = parser.parse();
+    auto root = MiniJson::Parser::parse(json);
     if (!root || !root->is_object()) {
         res.error = "Invalid JSON response from Bitwarden identity server (HTTP " + std::to_string(http_status) + ")";
         return res;
     }
 
     if (http_status >= 200 && http_status < 300) {
-        res.access_token = root->get_string("access_token");
-        res.refresh_token = root->get_string("refresh_token");
-        res.expires_in = root->get_int("expires_in").value_or(3600);
-        res.protected_symmetric_key = root->get_string("Key");
-        res.private_key = root->get_string("PrivateKey");
-        res.two_factor_remember_token = root->get_string("TwoFactorToken");
-        if (auto kdf = root->get_int("Kdf")) {
+        res.access_token = root->get_string_ci("access_token");
+        res.refresh_token = root->get_string_ci("refresh_token");
+        res.expires_in = root->get_int_ci("expires_in").value_or(3600);
+        res.protected_symmetric_key = root->get_string_ci("Key");
+        res.private_key = root->get_string_ci("PrivateKey");
+        res.two_factor_remember_token = root->get_string_ci("TwoFactorToken");
+        if (auto kdf = root->get_int_ci("Kdf")) {
             res.kdf.type = (*kdf == 1) ? BitwardenKdfType::Argon2id : BitwardenKdfType::Pbkdf2Sha256;
-            res.kdf.iterations = static_cast<uint32_t>(root->get_int("KdfIterations").value_or(600000));
-            res.kdf.memory_mb = static_cast<uint32_t>(root->get_int("KdfMemory").value_or(64));
-            res.kdf.parallelism = static_cast<uint32_t>(root->get_int("KdfParallelism").value_or(4));
+            res.kdf.iterations = static_cast<uint32_t>(root->get_int_ci("KdfIterations").value_or(600000));
+            res.kdf.memory_mb = static_cast<uint32_t>(root->get_int_ci("KdfMemory").value_or(64));
+            res.kdf.parallelism = static_cast<uint32_t>(root->get_int_ci("KdfParallelism").value_or(4));
         }
         if (res.access_token.empty()) {
             res.error = "Token response missing access_token";
@@ -1023,10 +697,10 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
         return res;
     }
 
-    auto err = root->get_string("error");
-    auto err_desc = root->get_string("error_description");
+    auto err = root->get_string_ci("error");
+    auto err_desc = root->get_string_ci("error_description");
     if (auto const* err_model = root->get_ci("ErrorModel"); err_model && err_model->is_object()) {
-        auto msg = err_model->get_string("Message");
+        auto msg = err_model->get_string_ci("Message");
         if (!msg.empty())
             err_desc = msg;
     }
@@ -1044,13 +718,13 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
             challenge.available_providers.push_back(static_cast<int>(val));
             switch (static_cast<BitwardenTwoFactorProvider>(val)) {
             case BitwardenTwoFactorProvider::Email:
-                challenge.email_hint = data.get_string("Email");
+                challenge.email_hint = data.get_string_ci("Email");
                 break;
             case BitwardenTwoFactorProvider::Duo:
             case BitwardenTwoFactorProvider::OrganizationDuo:
                 // An organization's Duo wins over the member's own, as it does in Bitwarden's apps.
                 if (challenge.duo_auth_url.empty() || val == static_cast<long>(BitwardenTwoFactorProvider::OrganizationDuo))
-                    challenge.duo_auth_url = data.get_string("AuthUrl");
+                    challenge.duo_auth_url = data.get_string_ci("AuthUrl");
                 break;
             case BitwardenTwoFactorProvider::WebAuthn:
                 if (data.is_object())
@@ -1061,7 +735,7 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
             }
         }
         std::sort(challenge.available_providers.begin(), challenge.available_providers.end());
-        challenge.sso_email_2fa_session_token = root->get_string("SsoEmail2faSessionToken");
+        challenge.sso_email_2fa_session_token = root->get_string_ci("SsoEmail2faSessionToken");
         res.challenge = std::move(challenge);
         res.error = "Two-step login required";
         return res;
@@ -1111,23 +785,22 @@ BitwardenSyncResult BitwardenProtocol::parse_sync_response(int http_status, std:
         return res;
     }
 
-    BwJsonParser parser(json);
-    auto root = parser.parse();
+    auto root = MiniJson::Parser::parse(json);
     if (!root || !root->is_object()) {
         res.error = "Invalid JSON in Bitwarden sync response";
         return res;
     }
 
     if (auto const* profile = root->get_ci("profile"); profile && profile->is_object()) {
-        res.profile_email = profile->get_string("email");
-        res.protected_symmetric_key = profile->get_string("key");
-        res.encrypted_private_key = profile->get_string("privateKey");
+        res.profile_email = profile->get_string_ci("email");
+        res.protected_symmetric_key = profile->get_string_ci("key");
+        res.encrypted_private_key = profile->get_string_ci("privateKey");
         if (auto const* orgs = profile->get_ci("organizations"); orgs && orgs->is_array()) {
             for (auto const& org : *orgs->as_array()) {
                 if (!org.is_object())
                     continue;
-                auto oid = org.get_string("id");
-                auto okey = org.get_string("key");
+                auto oid = org.get_string_ci("id");
+                auto okey = org.get_string_ci("key");
                 if (!oid.empty() && !okey.empty())
                     res.encrypted_org_keys.emplace(std::move(oid), std::move(okey));
             }
@@ -1301,8 +974,7 @@ std::optional<BitwardenRawCipher> BitwardenProtocol::parse_single_cipher_respons
 {
     if (http_status < 200 || http_status >= 300)
         return std::nullopt;
-    BwJsonParser parser(json);
-    auto root = parser.parse();
+    auto root = MiniJson::Parser::parse(json);
     if (!root || !root->is_object())
         return std::nullopt;
     auto cipher = parse_cipher_node(*root);
@@ -1343,11 +1015,6 @@ std::optional<BitwardenSymmetricKey> resolve_cipher_key(
     return BitwardenSymmetricKey::from_bytes(raw->span());
 }
 
-BwJson::Object* object_of(BwJson& node)
-{
-    return std::get_if<BwJson::Object>(&node.val);
-}
-
 // The member of an object, or a new null member when there is none. Bitwarden's casing of keys varies, so an existing
 // member of another casing is the one that changes.
 BwJson& member(BwJson::Object& object, std::string const& key)
@@ -1355,16 +1022,7 @@ BwJson& member(BwJson::Object& object, std::string const& key)
     if (auto it = object.find(key); it != object.end())
         return it->second;
     for (auto& [k, v] : object) {
-        if (k.size() != key.size())
-            continue;
-        bool same = true;
-        for (size_t i = 0; i < k.size(); ++i) {
-            if (std::tolower(static_cast<unsigned char>(k[i])) != std::tolower(static_cast<unsigned char>(key[i]))) {
-                same = false;
-                break;
-            }
-        }
-        if (same)
+        if (MiniJson::equals_ignoring_ascii_case(k, key))
             return v;
     }
     return object[key];
@@ -1475,7 +1133,7 @@ std::optional<BwJson> encrypted_passkey_node(BitwardenPasskey const& passkey, Bi
 
 std::optional<std::vector<uint8_t>> decrypted_credential_id(BwJson const& node, BitwardenSymmetricKey const& key)
 {
-    auto encrypted = node.get_string("credentialId");
+    auto encrypted = node.get_string_ci("credentialId");
     if (encrypted.empty())
         return std::nullopt;
     auto text = BitwardenCrypto::decrypt_string(encrypted, key);
@@ -1509,7 +1167,7 @@ size_t BitwardenProtocol::stored_passkey_count(BitwardenRawCipher const& cipher)
 {
     if (cipher.raw_json.empty())
         return 0;
-    auto root = BwJsonParser(cipher.raw_json).parse();
+    auto root = MiniJson::Parser::parse(cipher.raw_json);
     if (!root)
         return 0;
     auto const* login = root->get_ci("login");
@@ -1565,7 +1223,7 @@ std::vector<BitwardenPasskey> BitwardenProtocol::decrypt_passkeys(
     std::vector<BitwardenPasskey> out;
     if (cipher.type != 1 || cipher.deleted || cipher.raw_json.empty())
         return out;
-    auto root = BwJsonParser(cipher.raw_json).parse();
+    auto root = MiniJson::Parser::parse(cipher.raw_json);
     if (!root)
         return out;
     auto const* login = root->get_ci("login");
@@ -1577,7 +1235,7 @@ std::vector<BitwardenPasskey> BitwardenProtocol::decrypt_passkeys(
         return out;
 
     auto dec = [&](BwJson const& node, std::string_view name) -> std::optional<std::string> {
-        auto encrypted = node.get_string(name);
+        auto encrypted = node.get_string_ci(name);
         if (encrypted.empty())
             return std::string {};
         return BitwardenCrypto::decrypt_string(encrypted, *key);
@@ -1619,7 +1277,7 @@ std::vector<BitwardenPasskey> BitwardenProtocol::decrypt_passkeys(
         }
         if (auto discoverable = dec(node, "discoverable"); discoverable && !discoverable->empty())
             passkey.discoverable = *discoverable == "true";
-        passkey.creation_date = node.get_string("creationDate");
+        passkey.creation_date = node.get_string_ci("creationDate");
         out.push_back(std::move(passkey));
     }
     return out;
@@ -1635,28 +1293,24 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
 {
     if (existing.id.empty() || existing.raw_json.empty())
         return std::nullopt;
-    auto parsed = BwJsonParser(existing.raw_json).parse();
+    auto parsed = MiniJson::Parser::parse(existing.raw_json);
     if (!parsed || !parsed->is_object())
         return std::nullopt;
     BwJson root = std::move(*parsed);
     auto key = resolve_cipher_key(existing, user_key, org_keys);
     if (!key)
         return std::nullopt;
-    auto& object = *object_of(root);
+    auto& object = *root.as_object();
 
     // NB: The server's copy carries the whole cipher again as `data`. The server takes a request's `data` over its
     //     other fields, so sending it back would quietly undo every change below.
-    std::erase_if(object, [](auto const& entry) {
-        auto const& name = entry.first;
-        return name.size() == 4 && std::tolower(static_cast<unsigned char>(name[0])) == 'd' && std::tolower(static_cast<unsigned char>(name[1])) == 'a'
-            && std::tolower(static_cast<unsigned char>(name[2])) == 't' && std::tolower(static_cast<unsigned char>(name[3])) == 'a';
-    });
+    std::erase_if(object, [](auto const& entry) { return MiniJson::equals_ignoring_ascii_case(entry.first, "data"); });
 
     // Only an object that we can change in place keeps what we do not model.
     auto& login_node = member(object, "login");
     if (!login_node.is_object())
         login_node = BwJson { BwJson::Object {} };
-    auto& login = *object_of(login_node);
+    auto& login = *login_node.as_object();
 
     if (edit.login.has_value()) {
         auto const& wanted = *edit.login;
@@ -1714,11 +1368,11 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
         for (auto const& rule : wanted.uris) {
             std::optional<BwJson> reused;
             for (auto const& node : old_uris) {
-                auto encrypted = node.get_string("uri");
+                auto encrypted = node.get_string_ci("uri");
                 if (encrypted.empty())
                     continue;
                 auto value = BitwardenCrypto::decrypt_string(encrypted, *key);
-                auto match = node.get_int("match");
+                auto match = node.get_int_ci("match");
                 bool same_match = match.has_value() ? *match == static_cast<int>(rule.match_type) : rule.match_type == UriMatchType::BaseDomain;
                 if (value && *value == rule.uri && same_match) {
                     reused = node;
@@ -1764,7 +1418,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
     }
 
     // The server turns down the update when someone changed the cipher since we read it.
-    if (auto revision = root.get_string("revisionDate"); !revision.empty())
+    if (auto revision = root.get_string_ci("revisionDate"); !revision.empty())
         member(object, "lastKnownRevisionDate") = BwJson { revision };
 
     BitwardenHttpRequest req;
@@ -1790,11 +1444,11 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_create_passkey_ciph
     auto body = build_encrypted_cipher_json(login, user_key);
     if (!body)
         return std::nullopt;
-    auto parsed = BwJsonParser(*body).parse();
+    auto parsed = MiniJson::Parser::parse(*body);
     if (!parsed || !parsed->is_object())
         return std::nullopt;
     BwJson root = std::move(*parsed);
-    auto& object = *object_of(root);
+    auto& object = *root.as_object();
     auto& login_node = member(object, "login");
     if (!login_node.is_object())
         return std::nullopt;
@@ -1803,7 +1457,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_create_passkey_ciph
         return std::nullopt;
     BwJson::Array credentials;
     credentials.push_back(std::move(*node));
-    member(*object_of(login_node), "fido2Credentials") = BwJson { std::move(credentials) };
+    member(*login_node.as_object(), "fido2Credentials") = BwJson { std::move(credentials) };
 
     BitwardenHttpRequest req;
     req.method = "POST";
