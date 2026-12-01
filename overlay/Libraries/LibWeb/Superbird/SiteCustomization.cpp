@@ -192,11 +192,15 @@ static bool match_pattern_matches(std::string_view pattern, SplitUrl const& url)
     if (auto colon = host.rfind(':'); colon != std::string::npos && (bracket == std::string::npos || colon > bracket)) {
         port = host.substr(colon + 1);
         host = host.substr(0, colon);
-        // NB: Against the address's scheme, which the pattern's matched above, so "*://host:443/" names https's own.
-        if ((url.scheme == "http" && *port == "80") || (url.scheme == "https" && *port == "443"))
-            port = std::string {};
-        else if (*port != "*")
+        if (*port != "*") {
+            // A port is digits alone; anything else matches nothing.
+            if (port->empty() || port->size() > 5 || port->find_first_not_of("0123456789") != std::string::npos)
+                return false;
             port = std::to_string(std::strtoul(port->c_str(), nullptr, 10));
+            // NB: Against the address's scheme, which the pattern's matched below, so "*://host:443/" names https's own.
+            if ((url.scheme == "http" && *port == "80") || (url.scheme == "https" && *port == "443"))
+                port = std::string {};
+        }
     }
     if (port.has_value() && *port != "*" && *port != url.port)
         return false;

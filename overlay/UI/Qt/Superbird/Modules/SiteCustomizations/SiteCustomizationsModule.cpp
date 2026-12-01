@@ -531,18 +531,14 @@ void SiteCustomizationsModule::open_page(Optional<Draft> draft)
     auto has_draft = draft.has_value();
     set_draft(AK::move(draft));
     // An open Themes and Scripts tab of this window is shown and told what changed, rather than a second one opened.
+    // NB: Not for a new file, which gets a page of its own, so the file being edited in the open one is not lost.
     auto page = URL::URL::about("customizations"_string);
-    for (int index = 0; index < m_window.tab_count(); ++index) {
+    for (int index = 0; index < m_window.tab_count() && !has_draft; ++index) {
         auto* tab = m_window.tab_at(index);
         if (!tab || !tab->is_loaded() || tab->url().scheme() != "about"sv || tab->url().serialize() != page.serialize())
             continue;
         m_window.tab_widget().set_current_tab(tab);
-        // NB: A new file goes to this tab's page alone, which takes it when it loads again; a file to review is
-        //     shown by every open page.
-        if (has_draft)
-            tab->view().reload();
-        else
-            SiteCustomizationsPage::refresh_open_pages();
+        SiteCustomizationsPage::refresh_open_pages();
         return;
     }
     m_window.new_tab_from_url(page, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());

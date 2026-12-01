@@ -178,6 +178,8 @@ int main()
         CHECK(matches({ PatternKind::Match, "https://[::1]:8443/*" }, "https://[::1]:8443/x"));
         CHECK(matches({ PatternKind::Match, "*://example.com:443/*" }, "https://example.com/x"));
         CHECK(!matches({ PatternKind::Match, "*://example.com:443/*" }, "http://example.com/x"));
+        CHECK(matches({ PatternKind::Match, "*://example.com:0443/*" }, "https://example.com/x"));
+        CHECK(!matches({ PatternKind::Match, "http://h:8080foo/*" }, "http://h:8080/x"));
         // So an exclude with a port holds.
         CHECK(!applies({ { PatternKind::All, {} } }, { { PatternKind::Match, "http://localhost:8080/admin/*" } }, "http://localhost:8080/admin/x"));
         // An @include or @exclude regular expression is found anywhere in the address, as in Tampermonkey, so an

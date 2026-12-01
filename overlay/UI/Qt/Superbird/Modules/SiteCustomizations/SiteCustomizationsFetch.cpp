@@ -114,6 +114,10 @@ std::vector<Pin> pins_of(std::string const& url, bool& unreadable)
     fragment.replace(';', ',');
     bool weak_only = false;
     for (auto const& part : fragment.split(',')) {
+        if (part.trimmed().toLower().startsWith("sha-1")) {
+            weak_only = true;
+            continue;
+        }
         auto equals = part.indexOf('=');
         auto dash = part.indexOf('-');
         auto separator = equals < 0 ? dash : (dash < 0 ? equals : std::min(equals, dash));
