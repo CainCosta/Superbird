@@ -653,6 +653,8 @@ static void test_ai_theme_sites()
     EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::Url, "https://example.com/").has_value());
     EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://news.example.com/item").has_value());
     EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://example.com:8443/").has_value());
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::Domain, "localhost").has_value());
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "http://localhost:8080/").has_value());
     EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, "com").has_value());
     EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, "").has_value());
     EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, ".com").has_value());

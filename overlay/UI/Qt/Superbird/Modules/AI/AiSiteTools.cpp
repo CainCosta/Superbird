@@ -124,6 +124,9 @@ static constexpr size_t MAX_AI_THEME_CONDITIONS = 200;
 static std::optional<std::string> why_ai_theme_sites_are_refused(Sc::UrlPattern const& pattern)
 {
     switch (pattern.kind) {
+    case Sc::PatternKind::All:
+        // NB: Every site is what a domain naming none would take.
+        return why_ai_theme_site_is_refused(AiThemeSite::Domain, "");
     case Sc::PatternKind::Domain:
         return why_ai_theme_site_is_refused(AiThemeSite::Domain, pattern.value);
     case Sc::PatternKind::Url:
