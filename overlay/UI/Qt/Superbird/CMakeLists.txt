@@ -137,6 +137,14 @@ if (SUPERBIRD_MODULE_COMPACT_CHROME)
     )
 endif()
 
+if (SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/InlineAutocomplete/InlineAutocompleteModule.cpp
+        Superbird/Modules/InlineAutocomplete/InlineAutocompleteModule.h
+    )
+endif()
+
 if (SUPERBIRD_MODULE_SWIPE_NAVIGATION)
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_SWIPE_NAVIGATION=1)
     target_sources(ladybird_impl PRIVATE

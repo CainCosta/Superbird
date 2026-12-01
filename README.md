@@ -39,6 +39,9 @@ Read articles as clean, script-free text without changing or losing your place o
 ### Swipe Navigation
 Swipe sideways on a Mac trackpad to go back or forward, the way **System Settings → Trackpad → More Gestures → Swipe between pages** is set. An arrow slides in from the edge of the page as you swipe and fills in once letting go will navigate. Pages that scroll sideways (carousels, maps, code blocks) keep the gesture until they reach their edge.
 
+### Inline Autocomplete switch
+The address bar fills in the rest of an address you've been to as you type. Don't want that? Turn off **Inline Autocomplete** and the address bar keeps exactly what you type. Return goes there, and the sites you've been to still show in the suggestions list underneath.
+
 ### uBO-Compatible Content Blocking
 Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's default lists plus EasyList and EasyPrivacy), auto-refreshing subscriptions, scriptlets, cosmetic filtering, and a live switch between the uBO-compatible blocker and Ladybird's default engine.
 
