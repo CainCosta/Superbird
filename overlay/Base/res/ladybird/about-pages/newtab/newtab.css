@@ -1,0 +1,529 @@
+/*
+ * Superbird's New Tab page. Colors come from ladybird.css, so the page follows the browser's light or dark look.
+ */
+
+:root {
+    --newtab-radius: 14px;
+    --newtab-width: 760px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    min-height: 100%;
+    background-color: var(--page);
+    color: var(--text);
+}
+
+body {
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+#newtab {
+    position: relative;
+    width: min(var(--newtab-width), calc(100vw - 32px));
+    margin: 0 auto;
+    padding: max(56px, 14vh) 0 48px;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* The search field, with the engine chip at its start. */
+
+.search {
+    position: relative;
+}
+
+.search-box {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+    padding: 0 8px 0 6px;
+    border: 1px solid var(--edge);
+    border-radius: var(--newtab-radius);
+    background-color: var(--surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.search-box:focus-within {
+    border-color: var(--focus-edge);
+    box-shadow: 0 0 0 4px var(--focus-ring);
+}
+
+.engine-chip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 8px 0 7px;
+    border: none;
+    border-radius: 10px;
+    background-color: var(--control);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.engine-chip:hover {
+    background-color: var(--control-hover);
+}
+
+.engine-chip.one-off {
+    background-color: var(--choice-fill);
+    color: var(--choice);
+}
+
+.engine-chip .caret {
+    color: var(--muted);
+    font-size: 10px;
+}
+
+.engine-mark {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.search-box .search-input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0 8px;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+}
+
+.search-box .search-input:focus,
+.search-box .search-input:focus-visible,
+.search-box .search-input:hover {
+    border: none;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+}
+
+.search-box .search-input::placeholder {
+    color: var(--placeholder-color);
+}
+
+.key {
+    display: inline-block;
+    padding: 0 5px;
+    border: 1px solid var(--separator);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: var(--muted);
+    font: 11px ui-monospace, Menlo, monospace;
+    line-height: 16px;
+    white-space: nowrap;
+}
+
+.search-hint {
+    margin: 10px 4px 0;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.search-hint b {
+    color: var(--body);
+    font-weight: 600;
+}
+
+/* The popup under the field: the engine list, or the suggestions with the one-off engines. */
+
+.popup {
+    position: absolute;
+    z-index: 10;
+    top: 58px;
+    right: 0;
+    left: 0;
+    padding: 6px;
+    border: 1px solid var(--edge);
+    border-radius: var(--newtab-radius);
+    background-color: var(--surface);
+    box-shadow: var(--popover-shadow);
+}
+
+.popup-label {
+    padding: 6px 10px 4px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.row:hover,
+.row.selected {
+    background-color: var(--hover-faint);
+}
+
+.row.selected {
+    background-color: var(--choice-fill);
+}
+
+.row .row-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.row .row-note {
+    flex: none;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.row-icon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+}
+
+.row-icon img {
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+}
+
+.one-off-engines {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    padding: 8px 8px 4px;
+    border-top: 1px solid var(--separator-soft);
+}
+
+.one-off-engines .label {
+    margin-right: 2px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px 0 5px;
+    border: 1px solid var(--separator);
+    border-radius: 999px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pill:hover {
+    background-color: var(--hover-faint);
+}
+
+.pill.current {
+    border-color: var(--choice);
+    background-color: var(--choice-fill);
+}
+
+.pill .engine-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    font-size: 9px;
+}
+
+.pill .keyword {
+    color: var(--muted);
+    font: 10px ui-monospace, Menlo, monospace;
+    font-weight: 400;
+}
+
+/* Frequently visited sites. */
+
+.section-title {
+    margin: 36px 4px 10px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 12px 8px;
+    margin-top: 36px;
+}
+
+@media (max-width: 640px) {
+    .tiles {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 2px 6px;
+    border-radius: 12px;
+    color: var(--body);
+    font-size: 12px;
+    text-decoration: none;
+}
+
+.tile:hover,
+.tile:focus-visible {
+    background-color: var(--hover-faint);
+    outline: none;
+}
+
+.tile-icon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    background-color: var(--tile);
+}
+
+.tile-icon img {
+    width: 24px;
+    height: 24px;
+}
+
+.tile-letter {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.tile-title {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tile-pin {
+    position: absolute;
+    top: 5px;
+    left: calc(50% - 30px);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--accent);
+}
+
+.tile-menu-button {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.tile:hover .tile-menu-button,
+.tile:focus-within .tile-menu-button,
+.tile-menu-button[aria-expanded="true"] {
+    opacity: 1;
+}
+
+.menu {
+    position: absolute;
+    z-index: 20;
+    min-width: 190px;
+    padding: 5px;
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    background-color: var(--surface);
+    box-shadow: var(--popover-shadow);
+}
+
+.menu .row {
+    min-height: 30px;
+    padding: 5px 10px;
+    font-size: 13px;
+}
+
+.restore-sites {
+    display: block;
+    margin: 6px auto 0;
+    padding: 4px 8px;
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+/* Jump to. */
+
+.jump-to {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+}
+
+.jump-button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 14px;
+    border: 1px solid var(--edge);
+    border-radius: 11px;
+    background-color: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.jump-button:hover {
+    background-color: var(--control-hover);
+}
+
+.jump-button svg {
+    flex: none;
+    color: var(--accent);
+}
+
+/* Pick up where you left off. */
+
+.pick-up {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+}
+
+.card {
+    padding: 10px 8px 8px;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    background-color: var(--surface);
+}
+
+.card h3 {
+    margin: 0 0 4px;
+    padding: 0 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.card .row {
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 13px;
+}
+
+.workspace-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background-color: var(--accent);
+}
+
+.private-note {
+    margin-top: 36px;
+    color: var(--muted);
+    text-align: center;
+}
+
+.customize {
+    position: fixed;
+    right: 16px;
+    bottom: 14px;
+    padding: 5px 10px;
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    background-color: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+    text-decoration: none;
+}
+
+.customize:hover {
+    color: var(--text);
+}

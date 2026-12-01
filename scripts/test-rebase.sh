@@ -121,6 +121,7 @@ stage_unit_tests() {
     CXX="${CXX:-clang++}" "$ROOT_DIR/scripts/test-unit.sh"
     node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/settings/tabs.js"
     node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/settings/superbird.js"
+    node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/newtab/newtab.js"
 }
 
 stage_build_ui_layer() {

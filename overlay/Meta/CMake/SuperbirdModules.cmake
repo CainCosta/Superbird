@@ -16,6 +16,7 @@ option(SUPERBIRD_MODULE_SWIPE_NAVIGATION "Build the Superbird Swipe Navigation (
 option(SUPERBIRD_MODULE_BACKGROUND_BLUR "Build the Superbird Background Blur (see-through chrome on Wayland) module" ON)
 option(SUPERBIRD_MODULE_CONTENT_BLOCKING "Build the Superbird uBO-compatible Content Blocking module" ON)
 option(SUPERBIRD_MODULE_PASSWORDS "Build the Superbird Multi-Provider Password Manager module" ON)
+option(SUPERBIRD_MODULE_NEW_TAB "Build the Superbird New Tab page module" ON)
 
 # Test builds only, never for a release: a passkey authenticator that keeps its passkeys in memory and confirms the
 # user without asking, so passkey tests can run in a VM. It is used only when SUPERBIRD_QA_PASSKEYS=1 is also set in

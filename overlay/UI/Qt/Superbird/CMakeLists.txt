@@ -278,6 +278,20 @@ if (SUPERBIRD_MODULE_PASSWORDS)
     endif()
 endif()
 
+if (SUPERBIRD_MODULE_NEW_TAB)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_NEW_TAB=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/NewTab/NewTabModel.cpp
+        Superbird/Modules/NewTab/NewTabModel.h
+        Superbird/Modules/NewTab/NewTabModule.cpp
+        Superbird/Modules/NewTab/NewTabModule.h
+        Superbird/Modules/NewTab/NewTabPage.cpp
+        Superbird/Modules/NewTab/NewTabPage.h
+        Superbird/Modules/NewTab/NewTabStore.cpp
+        Superbird/Modules/NewTab/NewTabStore.h
+    )
+endif()
+
 if (SUPERBIRD_QA_PASSKEYS)
     message(WARNING "SUPERBIRD_QA_PASSKEYS is ON: this build can skip passkey user verification. Never ship it.")
     set_source_files_properties("${CMAKE_SOURCE_DIR}/Libraries/LibWebView/SuperbirdPasskeyStore.cpp"
