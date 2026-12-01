@@ -14,6 +14,7 @@
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordsActions.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/SavePrompt.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/SharedCredentials.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 
@@ -434,11 +435,92 @@ void test_uri_matcher()
     assert(ranked[3].id == "base-fav");
     assert(ranked[4].id == "base-plain");
 
-    // Search
-    auto found = UriMatcher::search("u4", creds);
+    // Search never looks at usernames
+    assert(UriMatcher::search("u4", creds).empty());
+    auto found = UriMatcher::search("prefix", creds);
     assert(found.size() == 1 && found[0].id == "prefix");
 
     std::cout << "  [PASS] UriMatcher (BaseDomain/Host/StartsWith/Exact/Regex/Never + ranking)\n";
+}
+
+void test_shared_credentials()
+{
+    using Kind = SharedCredentialEntry::Kind;
+    assert(!shared_credential_entries().empty());
+
+    // Microsoft and Google families, subdomains included, both ways
+    assert(SharedCredentials::can_offer("login.live.com", "outlook.live.com"));
+    assert(SharedCredentials::can_offer("login.live.com", "outlook.com"));
+    assert(SharedCredentials::can_offer("outlook.com", "login.microsoftonline.com"));
+    assert(SharedCredentials::can_offer("accounts.google.com", "mail.gmail.com"));
+    assert(SharedCredentials::can_offer("gmail.com", "www.youtube.com"));
+    assert(!SharedCredentials::can_offer("accounts.google.com", "outlook.com"));
+    assert(!SharedCredentials::can_offer("example.com", "outlook.com"));
+    assert(!SharedCredentials::can_offer("notlive.com", "outlook.com"));
+
+    // Apple's one-way entries: logins saved for `domains` show on `to`, not the reverse
+    bool checked_one_way = false;
+    for (auto const& entry : shared_credential_entries()) {
+        if (entry.kind != Kind::OneWay || entry.domains.empty() || entry.to.empty())
+            continue;
+        std::string from(entry.domains[0]);
+        std::string to(entry.to[0]);
+        if (SharedCredentials::can_offer(to, from))
+            continue; // the pair is also listed the other way round elsewhere
+        assert(SharedCredentials::can_offer(from, to));
+        checked_one_way = true;
+        break;
+    }
+    assert(checked_one_way);
+
+    // Search names families by name or domain prefix, three letters or more
+    auto named = [](std::string_view query, std::string_view host) {
+        for (auto entry : SharedCredentials::entries_named_by(query)) {
+            if (SharedCredentials::host_in_entry(host, entry))
+                return true;
+        }
+        return false;
+    };
+    assert(named("Outlook", "login.live.com"));
+    assert(named("microsoft", "login.live.com"));
+    assert(named("gmail", "accounts.google.com"));
+    assert(!named("gmail", "login.live.com"));
+    assert(SharedCredentials::entries_named_by("ou").empty());
+
+    std::vector<CredentialSummary> creds = {
+        { ProviderKind::LocalVault, "local", "ms", "Microsoft", "me@outlook.com", { { "https://login.live.com/", UriMatchType::BaseDomain } }, true, false, false, {} },
+        { ProviderKind::LocalVault, "local", "ms-host", "Microsoft (host only)", "me@outlook.com", { { "https://login.live.com/", UriMatchType::Host } }, true, false, false, {} },
+        { ProviderKind::LocalVault, "local", "outlook-site", "Mail", "x", { { "https://outlook.com/", UriMatchType::BaseDomain } }, true, false, false, {} },
+        { ProviderKind::LocalVault, "local", "google", "Google", "me@gmail.com", { { "https://accounts.google.com/", UriMatchType::BaseDomain } }, true, false, false, {} },
+        { ProviderKind::LocalVault, "local", "github", "GitHub", "me@outlook.com", { { "https://github.com/login", UriMatchType::BaseDomain } }, true, false, false, {} },
+        { ProviderKind::LocalVault, "local", "notes", "Outlook notes", "x", { { "https://notes.example.com/", UriMatchType::BaseDomain } }, true, false, false, {} },
+    };
+
+    // Autofill on outlook.com: its own login first, then live.com's (saved for a sister site, and says so);
+    // the host-only rule stays on login.live.com
+    auto ranked = UriMatcher::filter_and_rank("https://outlook.com/mail/", creds);
+    assert(ranked.size() == 2);
+    assert(ranked[0].id == "outlook-site" && ranked[0].shared_from_site.empty());
+    assert(ranked[1].id == "ms" && ranked[1].shared_from_site == "live.com");
+    ranked = UriMatcher::filter_and_rank("https://mail.google.com/", creds);
+    assert(ranked.size() == 1 && ranked[0].id == "google" && ranked[0].shared_from_site.empty());
+    ranked = UriMatcher::filter_and_rank("https://www.youtube.com/", creds);
+    assert(ranked.size() == 1 && ranked[0].id == "google" && ranked[0].shared_from_site == "google.com");
+
+    // Searching "Outlook" finds what the logins are for, never @outlook.com usernames: the name match, the
+    // outlook.com site, then the Microsoft family (live.com, host-only rule included)
+    auto found = UriMatcher::search("Outlook", creds);
+    assert(found.size() == 4);
+    assert(found[0].id == "notes");
+    assert(found[1].id == "outlook-site");
+    assert(found[2].id == "ms" || found[2].id == "ms-host");
+    assert(found[3].id == "ms" || found[3].id == "ms-host");
+    found = UriMatcher::search("gmail", creds);
+    assert(found.size() == 1 && found[0].id == "google");
+    found = UriMatcher::search("github", creds);
+    assert(found.size() == 1 && found[0].id == "github");
+
+    std::cout << "  [PASS] Shared credentials (sister sites in autofill and search, no username search)\n";
 }
 
 void test_password_generator()
@@ -1332,6 +1414,7 @@ int main()
     test_keyring_scope();
     test_totp_rfc6238();
     test_uri_matcher();
+    test_shared_credentials();
     test_password_generator();
     test_csv_transfer();
     test_onepassword_parser();
