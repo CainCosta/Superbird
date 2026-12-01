@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 04:55:29 +0000
+Subject: [PATCH] LibWeb+LibCore: Show XML files as a tree
+
+Plain XML in a tab's own page (no HTML, SVG or MathML root) is shown as
+a collapsible tree once it has parsed, with the source text in a Raw
+tab. Feeds, schemas and other XML file extensions open as XML.
+
+diff --git a/Libraries/LibCore/MimeData.cpp b/Libraries/LibCore/MimeData.cpp
+index f4bcdab48..395654b3f 100644
+--- a/Libraries/LibCore/MimeData.cpp
++++ b/Libraries/LibCore/MimeData.cpp
+@@ -90,7 +90,9 @@ static auto make_registered_mime_types()
+                                       ".svelte"sv, ".swift"sv, ".tex"sv, ".toml"sv, ".tsv"sv, ".tsx"sv, ".vue"sv, ".yaml"sv, ".yml"sv,
+                                       ".zig"sv, ".zsh"sv } },
+         { .name = "text/x-shellscript"sv, .common_extensions = { ".sh"sv } },
+-        { .name = "text/xml"sv, .common_extensions = { ".xml"sv } },
++        { .name = "text/xml"sv, .common_extensions = { ".xml"sv,
++                                    // Superbird: XML formats, which open in the XML tree view.
++                                    ".atom"sv, ".gpx"sv, ".kml"sv, ".opml"sv, ".rss"sv, ".xsd"sv, ".xsl"sv, ".xslt"sv } },
+ 
+         { .name = "video/matroska"sv, .common_extensions = { ".mkv"sv } },
+         { .name = "video/mp4"sv, .common_extensions = { ".mp4"sv, ".m4v"sv, ".mpg4"sv } },
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index 28b7dc404..ae16f6fb2 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -574,6 +574,7 @@ set(SOURCES
+     Superbird/Markdown.cpp
+     Superbird/MarkdownDocument.cpp
+     Superbird/PasswordAutofill.cpp
++    Superbird/XmlTreeView.cpp
+     Loader/FileRequest.cpp
+     Loader/GeneratedPagesLoader.cpp
+     Loader/ResourceLoader.cpp
+diff --git a/Libraries/LibWeb/DOM/DocumentLoading.cpp b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+index 62bdd2b20..d771e607b 100644
+--- a/Libraries/LibWeb/DOM/DocumentLoading.cpp
++++ b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+@@ -47,6 +47,7 @@
+ #include <LibWeb/Platform/EventLoopPlugin.h>
+ #include <LibWeb/Superbird/JsonDocument.h>
+ #include <LibWeb/Superbird/MarkdownDocument.h>
++#include <LibWeb/Superbird/XmlTreeView.h>
+ #include <LibWeb/WebIDL/CallbackType.h>
+ #include <LibWeb/XML/XMLDocumentBuilder.h>
+ #include <LibWebCommon/HTML/PolicyContainers.h>
+@@ -226,7 +227,10 @@ static WebIDL::ExceptionOr<GC::Ref<DOM::Document>> load_xml_document(HTML::Navig
+     if (auto maybe_encoding = type.parameters().get("charset"sv); maybe_encoding.has_value())
+         content_encoding = *maybe_encoding;
+ 
+-    auto process_body = GC::create_function(GC::Heap::the(), GC::captures(document, navigation_params.response->url().value(), navigation_params.response->header_list(), move(content_encoding)), [](auto& document, auto& url, auto& response_header_list, auto& content_encoding, ByteBuffer data) {
++    // Superbird: plain XML in a tab's own page is shown as a tree once it has parsed.
++    bool may_show_tree = Superbird::may_show_xml_tree(navigation_params, type.essence());
++
++    auto process_body = GC::create_function(GC::Heap::the(), GC::captures(document, navigation_params.response->url().value(), navigation_params.response->header_list(), move(content_encoding), may_show_tree), [](auto& document, auto& url, auto& response_header_list, auto& content_encoding, auto& may_show_tree, ByteBuffer data) {
+         auto encoding = determine_xml_encoding(data, content_encoding.has_value() ? Optional<StringView> { content_encoding->bytes_as_string_view() } : OptionalNone {});
+ 
+         // Once the character encoding is established, the document's character encoding must be set to that character encoding.
+@@ -240,7 +244,7 @@ static WebIDL::ExceptionOr<GC::Ref<DOM::Document>> load_xml_document(HTML::Navig
+             convert_to_xml_error_document(document, Utf16String::formatted("Failed to decode XML document: {}", source.error()));
+             return;
+         }
+-        auto run_xml_parser = GC::create_function(GC::Heap::the(), GC::captures(document, url, response_header_list, source.release_value()), [](auto& document, auto& url, auto& response_header_list, auto& source_string) {
++        auto run_xml_parser = GC::create_function(GC::Heap::the(), GC::captures(document, url, response_header_list, source.release_value(), may_show_tree), [](auto& document, auto& url, auto& response_header_list, auto& source_string, auto& may_show_tree) {
+             XML::Parser parser(source_string, { .preserve_cdata = true, .preserve_comments = true, .resolve_named_html_entity = resolve_named_html_entity });
+             XMLDocumentBuilder builder { *document };
+             auto result = parser.parse_with_listener(builder);
+@@ -251,6 +255,8 @@ static WebIDL::ExceptionOr<GC::Ref<DOM::Document>> load_xml_document(HTML::Navig
+             } else if (builder.has_error()) {
+                 dbgln("Failed to parse XML document: not namespace-well-formed");
+                 convert_to_xml_error_document(document, "Failed to parse XML document: not namespace-well-formed"_utf16);
++            } else if (may_show_tree) {
++                Superbird::show_xml_tree_if_unstyled(*document, source_string, url);
+             }
+             HTML::HTMLLinkElement::process_link_headers(document, response_header_list, url, HTML::HTMLLinkElement::LinkHeaderPhase::Media);
+         });
