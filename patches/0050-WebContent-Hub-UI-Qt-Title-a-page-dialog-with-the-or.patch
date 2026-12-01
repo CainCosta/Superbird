@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 00:12:03 +0000
+Subject: [PATCH] WebContent+Hub+UI/Qt: Title a page dialog with the origin of
+ who asks
+
+A dialog from a popup's about:blank that its opener scripts was titled
+"about:// says", from the popup's URL. The window that runs alert(),
+confirm() or prompt() now sends its origin along, which is its opener's
+for about:blank. A page with an opaque origin says "This page says".
+
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index bad7ec5cc..15188cbcc 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -722,6 +722,11 @@ public:
+     Function<void(ByteString const&)> on_enter_tooltip_area;
+     Function<void()> on_leave_tooltip_area;
+     Function<void(ContentBlockingSnapshot const&)> on_content_blocking_change;
++    // The origin of the window that asks for the dialog that on_request_alert, on_request_confirm or on_request_prompt
++    // opens, if the page said.
++    Optional<URL::Origin> const& dialog_origin() const { return m_dialog_origin; }
++    void set_dialog_origin(Optional<URL::Origin> origin) { m_dialog_origin = move(origin); }
++
+     Function<void(Utf16String const& message)> on_request_alert;
+     Function<void(String const& source, Function<void(bool)> on_complete)> on_request_before_unload;
+     Function<void(Utf16String const& message)> on_request_confirm;
+@@ -1446,6 +1451,7 @@ protected:
+     // NB: These are kept alive, so that no other page can take the place of one that closes before it answers.
+     Vector<NonnullRefPtr<WebContentPage>> m_pages_saving_session_history_entry_states;
+     RefPtr<Core::Timer> m_save_session_history_entry_states_timer;
++    Optional<URL::Origin> m_dialog_origin;
+ };
+ 
+ }
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index f9e0f000b..1064daed2 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -3825,10 +3825,11 @@ void WebContentPage::did_get_debugger_source_positions(u64 request_id, Vector<De
+     }
+ }
+ 
+-void WebContentPage::did_request_alert(Utf16String message)
++void WebContentPage::did_request_alert(Utf16String message, Optional<URL::Origin> origin)
+ {
+     did_open_dialog(Web::PendingDialog::Alert, message);
+     view().did_open_user_prompt({});
++    view().set_dialog_origin(move(origin));
+     if (view().on_request_alert)
+         view().on_request_alert(message);
+ }
+@@ -3858,18 +3859,20 @@ void WebContentPage::did_request_before_unload(String source)
+     close_prompt(true);
+ }
+ 
+-void WebContentPage::did_request_confirm(Utf16String message)
++void WebContentPage::did_request_confirm(Utf16String message, Optional<URL::Origin> origin)
+ {
+     did_open_dialog(Web::PendingDialog::Confirm, message);
+     view().did_open_user_prompt({});
++    view().set_dialog_origin(move(origin));
+     if (view().on_request_confirm)
+         view().on_request_confirm(message);
+ }
+ 
+-void WebContentPage::did_request_prompt(Utf16String message, Utf16String default_)
++void WebContentPage::did_request_prompt(Utf16String message, Utf16String default_, Optional<URL::Origin> origin)
+ {
+     did_open_dialog(Web::PendingDialog::Prompt, message);
+     view().did_open_user_prompt({});
++    view().set_dialog_origin(move(origin));
+     if (view().on_request_prompt)
+         view().on_request_prompt(message, default_);
+ }
+diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
+index 5621dac31..9b9da3e05 100644
+--- a/Libraries/LibWebView/WebContentPage.h
++++ b/Libraries/LibWebView/WebContentPage.h
+@@ -409,10 +409,10 @@ private:
+     virtual void did_evaluate_javascript_in_debugger_frame(u64 request_id, Optional<String> error, DebuggerEvaluationResult result) override;
+     virtual void did_get_debugger_object_properties(u64 request_id, Optional<String> error, DebuggerObjectProperties properties) override;
+     virtual void did_get_debugger_source_positions(u64 request_id, Vector<DebuggerSourcePosition> positions) override;
+-    virtual void did_request_alert(Utf16String message) override;
++    virtual void did_request_alert(Utf16String message, Optional<URL::Origin> origin) override;
+     virtual void did_request_before_unload(String source) override;
+-    virtual void did_request_confirm(Utf16String message) override;
+-    virtual void did_request_prompt(Utf16String message, Utf16String default_) override;
++    virtual void did_request_confirm(Utf16String message, Optional<URL::Origin> origin) override;
++    virtual void did_request_prompt(Utf16String message, Utf16String default_, Optional<URL::Origin> origin) override;
+     virtual void did_change_favicon(Gfx::ShareableBitmap favicon) override;
+     virtual void did_request_delete_all_cookies(u64 request_id, URL::URL url) override;
+     Messages::WebContentClient::DidRequestNewWebViewResponse did_request_new_web_view(Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, Web::HTML::CrossProcessId current_navigable_id, Utf16String name, bool no_opener, Optional<URL::URL> current_document_base_url);
+diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
+index 9f2c4d783..1c5af5ea9 100644
+--- a/Services/Hub/HubClient.ipc
++++ b/Services/Hub/HubClient.ipc
+@@ -389,9 +389,9 @@ endpoint HubClient
+     view_enter_tooltip_area(u64 view_id, ByteString tooltip) =|
+     view_leave_tooltip_area(u64 view_id) =|
+     view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) =|
+-    view_request_alert(u64 view_id, Utf16String message, bool is_browser_page) =|
+-    view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page) =|
+-    view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page) =|
++    view_request_alert(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin) =|
++    view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin) =|
++    view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page, Optional<URL::Origin> origin) =|
+     view_request_set_prompt_text(u64 view_id, Utf16String message) =|
+     view_before_browser_initiated_navigation(u64 view_id) =|
+     view_request_accept_dialog(u64 view_id) =|
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+index 7903e42b2..c4ce6f782 100644
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -502,21 +502,21 @@ void View::forward_callbacks_to_ui(bool is_tab)
+     on_request_alert = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_alert(view_id(), arguments..., is_browser_page());
++            ui->async_view_request_alert(view_id(), arguments..., is_browser_page(), dialog_origin());
+         }
+     };
+ 
+     on_request_confirm = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_confirm(view_id(), arguments..., is_browser_page());
++            ui->async_view_request_confirm(view_id(), arguments..., is_browser_page(), dialog_origin());
+         }
+     };
+ 
+     on_request_prompt = [this, is_browser_page](auto const&... arguments) {
+         if (auto* ui = ConnectionFromUI::the()) {
+             push_state_to_ui();
+-            ui->async_view_request_prompt(view_id(), arguments..., is_browser_page());
++            ui->async_view_request_prompt(view_id(), arguments..., is_browser_page(), dialog_origin());
+         }
+     };
+ 
+diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
+index 4945f8597..97642dcf9 100644
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -1677,9 +1677,22 @@ void PageClient::page_did_stop_geolocation_position_watch(u64 request_id)
+     client().async_did_stop_geolocation_position_watch(m_id, request_id);
+ }
+ 
++// The origin of the window whose alert(), confirm() or prompt() is running. A popup's about:blank has its opener's
++// origin, which its URL doesn't show, so the browser is told who asks.
++static Optional<URL::Origin> origin_of_dialog_caller()
++{
++    auto& vm = Web::Bindings::main_thread_vm();
++    if (!vm.current_realm())
++        return {};
++    auto* window = Web::Bindings::window_from_global_object(vm.current_realm()->global_object());
++    if (!window)
++        return {};
++    return window->associated_document().origin();
++}
++
+ void PageClient::page_did_request_alert(Utf16String const& message)
+ {
+-    client().async_did_request_alert(m_id, message);
++    client().async_did_request_alert(m_id, message, origin_of_dialog_caller());
+ 
+     if (m_webdriver)
+         m_webdriver->page_did_open_dialog({});
+@@ -1700,7 +1713,7 @@ void PageClient::page_did_request_before_unload(String const& source)
+ 
+ void PageClient::page_did_request_confirm(Utf16String const& message)
+ {
+-    client().async_did_request_confirm(m_id, message);
++    client().async_did_request_confirm(m_id, message, origin_of_dialog_caller());
+ 
+     if (m_webdriver)
+         m_webdriver->page_did_open_dialog({});
+@@ -1713,7 +1726,7 @@ void PageClient::confirm_closed(bool accepted)
+ 
+ void PageClient::page_did_request_prompt(Utf16String const& message, Utf16String const& default_)
+ {
+-    client().async_did_request_prompt(m_id, message, default_);
++    client().async_did_request_prompt(m_id, message, default_, origin_of_dialog_caller());
+ 
+     if (m_webdriver)
+         m_webdriver->page_did_open_dialog({});
+diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
+index 817803eb7..5dd427073 100644
+--- a/Services/WebContent/WebContentClient.ipc
++++ b/Services/WebContent/WebContentClient.ipc
+@@ -140,10 +140,10 @@ endpoint WebContentClient routed by Web::PageId page_id
+     did_generate_text_fragment_url(Web::PageId page_id, u64 request_id, Optional<URL::URL> url) =|
+     did_request_image_context_menu(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers, Optional<Gfx::ShareableBitmap> bitmap, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type) =|
+     did_request_media_context_menu(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, ByteString target, unsigned modifiers, Web::MediaContextMenu menu, Optional<Web::HTML::PreparedNavigationDescriptor> navigation) =|
+-    did_request_alert(Web::PageId page_id, Utf16String message) =|
++    did_request_alert(Web::PageId page_id, Utf16String message, Optional<URL::Origin> origin) =|
+     did_request_before_unload(Web::PageId page_id, String source) =|
+-    did_request_confirm(Web::PageId page_id, Utf16String message) =|
+-    did_request_prompt(Web::PageId page_id, Utf16String message, Utf16String default_) =|
++    did_request_confirm(Web::PageId page_id, Utf16String message, Optional<URL::Origin> origin) =|
++    did_request_prompt(Web::PageId page_id, Utf16String message, Utf16String default_, Optional<URL::Origin> origin) =|
+     did_request_set_prompt_text(Web::PageId page_id, Utf16String message) =|
+     did_request_accept_dialog(Web::PageId page_id) =|
+     did_request_dismiss_dialog(Web::PageId page_id) =|
+diff --git a/UI/Qt/HubConnection.cpp b/UI/Qt/HubConnection.cpp
+index ded21ef39..c5882fea2 100644
+--- a/UI/Qt/HubConnection.cpp
++++ b/UI/Qt/HubConnection.cpp
+@@ -1088,26 +1088,29 @@ void HubConnection::view_content_blocking_change(u64 view_id, WebView::ContentBl
+         view->on_content_blocking_change(move(snapshot));
+ }
+ 
+-void HubConnection::view_request_alert(u64 view_id, Utf16String message, bool is_browser_page)
++void HubConnection::view_request_alert(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin)
+ {
+     if (auto* view = RemoteView::find(view_id); view && view->on_request_alert) {
+         view->set_dialog_is_from_browser_page(is_browser_page);
++        view->set_dialog_origin(move(origin));
+         view->on_request_alert(move(message));
+     }
+ }
+ 
+-void HubConnection::view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page)
++void HubConnection::view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin)
+ {
+     if (auto* view = RemoteView::find(view_id); view && view->on_request_confirm) {
+         view->set_dialog_is_from_browser_page(is_browser_page);
++        view->set_dialog_origin(move(origin));
+         view->on_request_confirm(move(message));
+     }
+ }
+ 
+-void HubConnection::view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page)
++void HubConnection::view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page, Optional<URL::Origin> origin)
+ {
+     if (auto* view = RemoteView::find(view_id); view && view->on_request_prompt) {
+         view->set_dialog_is_from_browser_page(is_browser_page);
++        view->set_dialog_origin(move(origin));
+         view->on_request_prompt(move(message), move(default_value));
+     }
+ }
+diff --git a/UI/Qt/HubConnection.h b/UI/Qt/HubConnection.h
+index 19beeebb9..98b1a6ff0 100644
+--- a/UI/Qt/HubConnection.h
++++ b/UI/Qt/HubConnection.h
+@@ -217,9 +217,9 @@ private:
+     virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
+     virtual void view_leave_tooltip_area(u64 view_id) override;
+     virtual void view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) override;
+-    virtual void view_request_alert(u64 view_id, Utf16String message, bool is_browser_page) override;
+-    virtual void view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page) override;
+-    virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page) override;
++    virtual void view_request_alert(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin) override;
++    virtual void view_request_confirm(u64 view_id, Utf16String message, bool is_browser_page, Optional<URL::Origin> origin) override;
++    virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value, bool is_browser_page, Optional<URL::Origin> origin) override;
+     virtual void view_request_set_prompt_text(u64 view_id, Utf16String message) override;
+     virtual void view_before_browser_initiated_navigation(u64 view_id) override;
+     virtual void view_request_accept_dialog(u64 view_id) override;
+diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
+index 7918c6ebb..195ebcc7d 100644
+--- a/UI/Qt/RemoteView.h
++++ b/UI/Qt/RemoteView.h
+@@ -267,6 +267,9 @@ public:
+     // Whether the dialog that the page asks for now comes from one of the browser's own pages, as the Hub says.
+     bool dialog_is_from_browser_page() const { return m_dialog_is_from_browser_page; }
+     void set_dialog_is_from_browser_page(bool value) { m_dialog_is_from_browser_page = value; }
++    // The origin of the window that asks for the dialog, if the page said.
++    Optional<URL::Origin> const& dialog_origin() const { return m_dialog_origin; }
++    void set_dialog_origin(Optional<URL::Origin> origin) { m_dialog_origin = move(origin); }
+ 
+     void did_install_backing_stores(u64 page_id, Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores);
+     void did_add_backing_stores(Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores)
+@@ -355,6 +358,7 @@ private:
+     bool m_external_url_pending { false };
+     bool m_scales_frames_to_fit { false };
+     bool m_dialog_is_from_browser_page { false };
++    Optional<URL::Origin> m_dialog_origin;
+     Hub::ViewState m_state;
+     HashMap<u64, NavigationListener> m_navigation_listeners;
+     HashMap<u64, NonnullRefPtr<Core::Promise<ByteString>>> m_pending_selected_text;
+diff --git a/UI/Qt/Tab.cpp b/UI/Qt/Tab.cpp
+index 04e8e89a9..0f7c0052c 100644
+--- a/UI/Qt/Tab.cpp
++++ b/UI/Qt/Tab.cpp
+@@ -424,10 +424,12 @@ void Tab::initialize(Optional<u64> hub_view_id)
+     auto javascript_dialog_title = [this, is_browser_page] {
+         if (is_browser_page())
+             return QStringLiteral("Superbird");
+-        auto origin = view().url().origin();
++        // NB: The origin of the window that asks comes first: a popup's about:blank has its opener's origin.
++        auto origin = view().dialog_origin().value_or_lazy_evaluated([this] { return view().url().origin(); });
+         if (!origin.is_opaque())
+             return qformatted("{} says", qstring_from_ak_string(origin.host().serialize()));
+-        return qformatted("{}:// says", qstring_from_ak_string(view().url().scheme()));
++        // A page with an opaque origin, such as a data: URL, has no site to name.
++        return QStringLiteral("This page says");
+     };
+ 
+     auto offer_to_block_further_dialogs = [this, is_browser_page] {

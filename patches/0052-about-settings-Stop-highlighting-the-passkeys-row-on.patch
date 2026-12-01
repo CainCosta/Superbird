@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 00:12:04 +0000
+Subject: [PATCH] about:settings: Stop highlighting the passkeys row once it is
+ shown
+
+After Show, the row kept its hover fill and its label still clicked the
+hidden button.
+
+diff --git a/Base/res/ladybird/about-pages/settings/privacy.js b/Base/res/ladybird/about-pages/settings/privacy.js
+index c884f586e..95181b6e8 100644
+--- a/Base/res/ladybird/about-pages/settings/privacy.js
++++ b/Base/res/ladybird/about-pages/settings/privacy.js
+@@ -149,7 +149,14 @@ function updatePasskeys(data) {
+         passkeysList.appendChild(failure);
+         return;
+     }
++    // NB: Once the list is shown, its row has nothing left to click: it stops being a control row, so it no longer
++    //     highlights under the pointer, and its label no longer clicks the hidden button.
+     passkeysShow.hidden = true;
++    const passkeysShowRow = passkeysShow.closest(".control-row");
++    if (passkeysShowRow) {
++        passkeysShowRow.classList.remove("control-row");
++        passkeysShowRow.querySelector('label[for="passkeys-show"]')?.removeAttribute("for");
++    }
+ 
+     if (data.passkeys.length === 0) {
+         const empty = document.createElement("p");
