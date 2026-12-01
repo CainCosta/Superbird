@@ -24,6 +24,15 @@ namespace {
 
 using BwJson = MiniJson::Value;
 
+std::string ascii_lower(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (unsigned char c : text)
+        out.push_back(static_cast<char>(std::tolower(c)));
+    return out;
+}
+
 std::string trim_trailing_slash(std::string_view url)
 {
     while (!url.empty() && url.back() == '/')
@@ -69,31 +78,32 @@ BitwardenRawCipher parse_cipher_node(BwJson const& obj)
     return c;
 }
 
+std::optional<std::string> encrypt_optional(std::string_view value, BitwardenSymmetricKey const& key)
+{
+    if (value.empty())
+        return std::string {};
+    return BitwardenCrypto::encrypt_string(value, key);
+}
+
+// `"value"`, or null for an empty one.
+std::string json_string_or_null(std::string_view value)
+{
+    if (value.empty())
+        return "null";
+    return "\"" + BitwardenProtocol::json_escape(value) + "\"";
+}
+
 std::optional<std::string> build_encrypted_cipher_json(
     NewLogin const& login,
     BitwardenSymmetricKey const& user_key)
 {
     auto enc_name = BitwardenCrypto::encrypt_string(login.name, user_key);
-    auto enc_user = login.username.empty() ? std::optional<std::string>("") : BitwardenCrypto::encrypt_string(login.username, user_key);
-    auto enc_pass = login.password.empty() ? std::optional<std::string>("") : BitwardenCrypto::encrypt_string(login.password, user_key);
-    if (!enc_name || !enc_user || !enc_pass)
+    auto enc_user = encrypt_optional(login.username, user_key);
+    auto enc_pass = encrypt_optional(login.password, user_key);
+    auto enc_totp = encrypt_optional(login.totp_uri.value_or(""), user_key);
+    auto enc_notes = encrypt_optional(login.notes.value_or(""), user_key);
+    if (!enc_name || !enc_user || !enc_pass || !enc_totp || !enc_notes)
         return std::nullopt;
-
-    std::string enc_totp;
-    if (login.totp_uri.has_value() && !login.totp_uri->empty()) {
-        auto r = BitwardenCrypto::encrypt_string(*login.totp_uri, user_key);
-        if (!r)
-            return std::nullopt;
-        enc_totp = std::move(*r);
-    }
-
-    std::string enc_notes;
-    if (login.notes.has_value() && !login.notes->empty()) {
-        auto r = BitwardenCrypto::encrypt_string(*login.notes, user_key);
-        if (!r)
-            return std::nullopt;
-        enc_notes = std::move(*r);
-    }
 
     std::string uris_json = "[";
     for (size_t i = 0; i < login.uris.size(); ++i) {
@@ -111,13 +121,13 @@ std::optional<std::string> build_encrypted_cipher_json(
     json += "\"organizationId\":null,";
     json += "\"folderId\":null,";
     json += "\"name\":\"" + BitwardenProtocol::json_escape(*enc_name) + "\",";
-    json += "\"notes\":" + (enc_notes.empty() ? std::string("null") : ("\"" + BitwardenProtocol::json_escape(enc_notes) + "\"")) + ",";
+    json += "\"notes\":" + json_string_or_null(*enc_notes) + ",";
     json += "\"favorite\":" + std::string(login.favorite ? "true" : "false") + ",";
     json += "\"reprompt\":0,";
     json += "\"login\":{";
-    json += "\"username\":" + (enc_user->empty() ? std::string("null") : ("\"" + BitwardenProtocol::json_escape(*enc_user) + "\"")) + ",";
-    json += "\"password\":" + (enc_pass->empty() ? std::string("null") : ("\"" + BitwardenProtocol::json_escape(*enc_pass) + "\"")) + ",";
-    json += "\"totp\":" + (enc_totp.empty() ? std::string("null") : ("\"" + BitwardenProtocol::json_escape(enc_totp) + "\"")) + ",";
+    json += "\"username\":" + json_string_or_null(*enc_user) + ",";
+    json += "\"password\":" + json_string_or_null(*enc_pass) + ",";
+    json += "\"totp\":" + json_string_or_null(*enc_totp) + ",";
     json += "\"uris\":" + uris_json;
     json += "}}";
     return json;
@@ -209,8 +219,7 @@ std::optional<SplitUrl> split_url(std::string_view url)
     auto authority_start = scheme_end + 3;
     auto path_start = url.find_first_of("/?#", authority_start);
     SplitUrl out;
-    out.origin = std::string(url.substr(0, path_start == std::string_view::npos ? url.size() : path_start));
-    std::transform(out.origin.begin(), out.origin.end(), out.origin.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    out.origin = ascii_lower(url.substr(0, path_start == std::string_view::npos ? url.size() : path_start));
     if (path_start == std::string_view::npos)
         return out;
     auto rest = url.substr(path_start);
@@ -239,17 +248,56 @@ std::optional<std::string> query_param(std::string_view query, std::string_view 
     return std::nullopt;
 }
 
-std::vector<std::pair<std::string, std::string>> anonymous_api_headers(std::string_view device_identifier)
+// The key a cipher is encrypted under, or its item key wrapped with: its organization's, else the user's. Null when
+// the organization's key is missing.
+BitwardenSymmetricKey const* wrapping_key(
+    BitwardenRawCipher const& cipher,
+    BitwardenSymmetricKey const& user_key,
+    std::map<std::string, BitwardenSymmetricKey> const& org_keys)
 {
-    return {
-        { "Content-Type", "application/json; charset=utf-8" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(BitwardenProtocol::CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(BitwardenProtocol::CLIENT_VERSION) },
-        { "Device-Type", BitwardenProtocol::device_type_code() },
-        // The server scopes emailed codes to the device that asks for them.
-        { "Device-Identifier", std::string(device_identifier) },
-    };
+    if (cipher.organization_id.empty())
+        return &user_key;
+    auto it = org_keys.find(cipher.organization_id);
+    return it == org_keys.end() ? nullptr : &it->second;
+}
+
+std::optional<BitwardenSymmetricKey> unwrap_item_key(BitwardenRawCipher const& cipher, BitwardenSymmetricKey const& wrapping)
+{
+    auto raw = BitwardenCrypto::decrypt_bytes(cipher.encrypted_key, wrapping);
+    if (!raw)
+        return std::nullopt;
+    return BitwardenSymmetricKey::from_bytes(raw->span());
+}
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
+// `leading`, then the headers that say which client is asking, which every request carries.
+Headers client_headers(Headers leading)
+{
+    leading.push_back({ "Accept", "application/json" });
+    leading.push_back({ "Bitwarden-Client-Name", std::string(BitwardenProtocol::CLIENT_NAME) });
+    leading.push_back({ "Bitwarden-Client-Version", std::string(BitwardenProtocol::CLIENT_VERSION) });
+    leading.push_back({ "Device-Type", BitwardenProtocol::device_type_code() });
+    return leading;
+}
+
+// The identity server's /connect/token takes a form.
+Headers token_headers()
+{
+    return client_headers({ { "Content-Type", "application/x-www-form-urlencoded; charset=utf-8" } });
+}
+
+Headers anonymous_api_headers(std::string_view device_identifier)
+{
+    auto headers = client_headers({ { "Content-Type", "application/json; charset=utf-8" } });
+    // The server scopes emailed codes to the device that asks for them.
+    headers.push_back({ "Device-Identifier", std::string(device_identifier) });
+    return headers;
+}
+
+Headers cipher_api_headers(std::string_view access_token)
+{
+    return client_headers({ { "Authorization", "Bearer " + std::string(access_token) }, { "Content-Type", "application/json" } });
 }
 
 } // namespace
@@ -364,13 +412,7 @@ BitwardenHttpRequest BitwardenProtocol::build_prelogin_request(
     BitwardenHttpRequest req;
     req.method = "POST";
     req.url = trim_trailing_slash(endpoints.identity_url) + "/accounts/prelogin";
-    req.headers = {
-        { "Content-Type", "application/json" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = client_headers({ { "Content-Type", "application/json" } });
     req.body = "{\"email\":\"" + json_escape(norm) + "\"}";
     return req;
 }
@@ -417,14 +459,8 @@ BitwardenHttpRequest BitwardenProtocol::build_password_token_request(
     BitwardenHttpRequest req;
     req.method = "POST";
     req.url = trim_trailing_slash(endpoints.identity_url) + "/connect/token";
-    req.headers = {
-        { "Content-Type", "application/x-www-form-urlencoded; charset=utf-8" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-        { "Auth-Email", BitwardenCrypto::auth_email_header(norm) },
-    };
+    req.headers = token_headers();
+    req.headers.push_back({ "Auth-Email", BitwardenCrypto::auth_email_header(norm) });
 
     std::string body;
     body += "grant_type=password";
@@ -629,13 +665,7 @@ BitwardenHttpRequest BitwardenProtocol::build_api_key_token_request(
     BitwardenHttpRequest req;
     req.method = "POST";
     req.url = trim_trailing_slash(endpoints.identity_url) + "/connect/token";
-    req.headers = {
-        { "Content-Type", "application/x-www-form-urlencoded; charset=utf-8" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = token_headers();
 
     std::string body;
     body += "grant_type=client_credentials";
@@ -656,13 +686,7 @@ BitwardenHttpRequest BitwardenProtocol::build_refresh_token_request(
     BitwardenHttpRequest req;
     req.method = "POST";
     req.url = trim_trailing_slash(endpoints.identity_url) + "/connect/token";
-    req.headers = {
-        { "Content-Type", "application/x-www-form-urlencoded; charset=utf-8" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = token_headers();
     req.body = "grant_type=refresh_token&client_id=" + url_encode(CLIENT_NAME) + "&refresh_token=" + url_encode(refresh_token);
     return req;
 }
@@ -741,9 +765,7 @@ BitwardenTokenResponse BitwardenProtocol::parse_token_response(int http_status, 
         return res;
     }
 
-    auto err_desc_lower = err_desc;
-    std::transform(err_desc_lower.begin(), err_desc_lower.end(), err_desc_lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (err_desc_lower.find("new device verification") != std::string::npos || err == "device_error") {
+    if (ascii_lower(err_desc).find("new device verification") != std::string::npos || err == "device_error") {
         BitwardenTwoFactorChallenge challenge;
         challenge.is_new_device_verification = true;
         // The server has already emailed the code by the time it says this.
@@ -767,13 +789,7 @@ BitwardenHttpRequest BitwardenProtocol::build_sync_request(
     BitwardenHttpRequest req;
     req.method = "GET";
     req.url = trim_trailing_slash(endpoints.api_url) + "/sync?excludeDomains=true";
-    req.headers = {
-        { "Authorization", "Bearer " + std::string(access_token) },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = client_headers({ { "Authorization", "Bearer " + std::string(access_token) } });
     return req;
 }
 
@@ -854,24 +870,17 @@ std::optional<BitwardenDecryptedLogin> BitwardenProtocol::decrypt_cipher(
     if (cipher.type != 1 || cipher.deleted)
         return std::nullopt;
 
-    BitwardenSymmetricKey const* base_key = &user_key;
-    if (!cipher.organization_id.empty()) {
-        auto it = org_keys.find(cipher.organization_id);
-        if (it == org_keys.end())
-            return std::nullopt;
-        base_key = &it->second;
-    }
+    auto const* base_key = wrapping_key(cipher, user_key, org_keys);
+    if (!base_key)
+        return std::nullopt;
 
     BitwardenSymmetricKey per_cipher_key;
     BitwardenSymmetricKey const* active_key = base_key;
     if (!cipher.encrypted_key.empty()) {
-        auto raw_ck = BitwardenCrypto::decrypt_bytes(cipher.encrypted_key, *base_key);
-        if (!raw_ck)
+        auto item_key = unwrap_item_key(cipher, *base_key);
+        if (!item_key)
             return std::nullopt;
-        auto ck = BitwardenSymmetricKey::from_bytes(raw_ck->span());
-        if (!ck)
-            return std::nullopt;
-        per_cipher_key = std::move(*ck);
+        per_cipher_key = std::move(*item_key);
         active_key = &per_cipher_key;
     }
 
@@ -930,14 +939,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_create_cipher_reque
     BitwardenHttpRequest req;
     req.method = "POST";
     req.url = trim_trailing_slash(endpoints.api_url) + "/ciphers";
-    req.headers = {
-        { "Authorization", "Bearer " + std::string(access_token) },
-        { "Content-Type", "application/json" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = cipher_api_headers(access_token);
     req.body = std::move(*body);
     return req;
 }
@@ -958,14 +960,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_update_cipher_reque
     BitwardenHttpRequest req;
     req.method = "PUT";
     req.url = trim_trailing_slash(endpoints.api_url) + "/ciphers/" + url_encode(cipher_id);
-    req.headers = {
-        { "Authorization", "Bearer " + std::string(access_token) },
-        { "Content-Type", "application/json" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(CLIENT_VERSION) },
-        { "Device-Type", device_type_code() },
-    };
+    req.headers = cipher_api_headers(access_token);
     req.body = std::move(*body);
     return req;
 }
@@ -998,21 +993,12 @@ std::optional<BitwardenSymmetricKey> resolve_cipher_key(
     BitwardenSymmetricKey const& user_key,
     std::map<std::string, BitwardenSymmetricKey> const& org_keys)
 {
-    BitwardenSymmetricKey const* base_key = &user_key;
-    if (!cipher.organization_id.empty()) {
-        auto it = org_keys.find(cipher.organization_id);
-        if (it == org_keys.end())
-            return std::nullopt;
-        base_key = &it->second;
-    }
-    if (!base_key->is_valid())
+    auto const* base_key = wrapping_key(cipher, user_key, org_keys);
+    if (!base_key || !base_key->is_valid())
         return std::nullopt;
     if (cipher.encrypted_key.empty())
         return *base_key;
-    auto raw = BitwardenCrypto::decrypt_bytes(cipher.encrypted_key, *base_key);
-    if (!raw)
-        return std::nullopt;
-    return BitwardenSymmetricKey::from_bytes(raw->span());
+    return unwrap_item_key(cipher, *base_key);
 }
 
 // The member of an object, or a new null member when there is none. Bitwarden's casing of keys varies, so an existing
@@ -1028,11 +1014,12 @@ BwJson& member(BwJson::Object& object, std::string const& key)
     return object[key];
 }
 
-BwJson string_or_null(std::optional<std::string> value)
+// A string, or null for an empty one.
+BwJson string_or_null(std::string value)
 {
-    if (!value.has_value())
+    if (value.empty())
         return BwJson { nullptr };
-    return BwJson { std::move(*value) };
+    return BwJson { std::move(value) };
 }
 
 std::string iso8601_now()
@@ -1059,13 +1046,6 @@ std::string hex_lower(std::span<uint8_t const> bytes)
         out.push_back(digits[byte & 0xf]);
     }
     return out;
-}
-
-std::optional<std::string> encrypt_optional(std::string_view value, BitwardenSymmetricKey const& key)
-{
-    if (value.empty())
-        return std::string {};
-    return BitwardenCrypto::encrypt_string(value, key);
 }
 
 // `{"uri":..., "uriChecksum":..., "match":...}`. The checksum is base64(SHA-256(uri)), encrypted like the URI.
@@ -1140,25 +1120,6 @@ std::optional<std::vector<uint8_t>> decrypted_credential_id(BwJson const& node, 
     if (!text)
         return std::nullopt;
     return BitwardenProtocol::passkey_credential_id_from_string(*text);
-}
-
-std::vector<std::pair<std::string, std::string>> cipher_api_headers(std::string_view access_token)
-{
-    return {
-        { "Authorization", "Bearer " + std::string(access_token) },
-        { "Content-Type", "application/json" },
-        { "Accept", "application/json" },
-        { "Bitwarden-Client-Name", std::string(BitwardenProtocol::CLIENT_NAME) },
-        { "Bitwarden-Client-Version", std::string(BitwardenProtocol::CLIENT_VERSION) },
-        { "Device-Type", BitwardenProtocol::device_type_code() },
-    };
-}
-
-std::string trim_slash(std::string_view url)
-{
-    while (!url.empty() && url.back() == '/')
-        url.remove_suffix(1);
-    return std::string(url);
 }
 
 }
@@ -1328,14 +1289,14 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
             return std::nullopt;
 
         member(object, "name") = BwJson { std::move(*name) };
-        member(object, "notes") = string_or_null(notes->empty() ? std::nullopt : std::move(notes));
+        member(object, "notes") = string_or_null(std::move(*notes));
         member(object, "favorite") = BwJson { wanted.favorite };
-        member(login, "username") = string_or_null(username->empty() ? std::nullopt : std::move(username));
-        member(login, "totp") = string_or_null(totp->empty() ? std::nullopt : std::move(totp));
+        member(login, "username") = string_or_null(std::move(*username));
+        member(login, "totp") = string_or_null(std::move(*totp));
 
         bool password_changed = !old_password.has_value() || *old_password != wanted.password;
         if (password_changed) {
-            member(login, "password") = string_or_null(password->empty() ? std::nullopt : std::move(password));
+            member(login, "password") = string_or_null(std::move(*password));
             member(login, "passwordRevisionDate") = BwJson { iso8601_now() };
             if (old_password.has_value() && !old_password->empty()) {
                 auto history_entry = BitwardenCrypto::encrypt_string(*old_password, *key);
@@ -1423,7 +1384,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
 
     BitwardenHttpRequest req;
     req.method = "PUT";
-    req.url = trim_slash(endpoints.api_url) + "/ciphers/" + url_encode(existing.id);
+    req.url = trim_trailing_slash(endpoints.api_url) + "/ciphers/" + url_encode(existing.id);
     req.headers = cipher_api_headers(access_token);
     req.body = serialize_json(root);
     return req;
@@ -1461,7 +1422,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_create_passkey_ciph
 
     BitwardenHttpRequest req;
     req.method = "POST";
-    req.url = trim_slash(endpoints.api_url) + "/ciphers";
+    req.url = trim_trailing_slash(endpoints.api_url) + "/ciphers";
     req.headers = cipher_api_headers(access_token);
     req.body = serialize_json(root);
     return req;
