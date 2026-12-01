@@ -967,14 +967,21 @@ void TreeTabView::mousePressEvent(QMouseEvent* event)
     auto hit = hit_test(pos);
 
     if (event->button() == Qt::MiddleButton) {
-        if (hit.index >= 0) {
-            if (hit.is_pinned) {
-                auto pinned = m_controller.pinned_tabs();
-                if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
-                    m_controller.request_close_tab(*pinned[static_cast<size_t>(hit.index)]);
-            } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
-                m_controller.request_close_tab(*m_rows[static_cast<size_t>(hit.index)].tab);
-            }
+        // A middle click in the empty space below the last tab opens a new tab, as it does in other browsers. A click in
+        // a gap between tabs does nothing, so a slightly missed middle click meant to close a tab can't open one.
+        if (hit.index < 0) {
+            auto tree_top = TREE_TOP_PADDING + compute_pinned_layout().total_height;
+            auto virtual_y = pos.y() - tree_top + verticalScrollBar()->value();
+            if (pos.y() >= tree_top && virtual_y / TREE_ROW_HEIGHT >= static_cast<int>(m_rows.size()))
+                m_controller.window().open_new_tab();
+            return;
+        }
+        if (hit.is_pinned) {
+            auto pinned = m_controller.pinned_tabs();
+            if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
+                m_controller.request_close_tab(*pinned[static_cast<size_t>(hit.index)]);
+        } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
+            m_controller.request_close_tab(*m_rows[static_cast<size_t>(hit.index)].tab);
         }
         return;
     }
