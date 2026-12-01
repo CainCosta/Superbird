@@ -88,6 +88,9 @@ struct CredentialSummary {
     bool has_password { false };
     bool has_totp { false };
     bool favorite { false };
+    // Set by UriMatcher::filter_and_rank when the login was saved for a different site that shares its accounts
+    // with the page (saved for live.com, shown on outlook.com): that site, so the UI can say where it is from.
+    std::string shared_from_site {};
 };
 
 struct CredentialSecret {

@@ -61,6 +61,9 @@ void InlineAutofillPopover::show_credentials(
         QString text = QString::fromStdString(c.username.empty() ? c.name : c.username);
         if (!c.name.empty() && c.name != c.username)
             text += " — " + QString::fromStdString(c.name);
+        // Saved for a sister site (live.com on outlook.com): say which, so the login isn't mistaken for this site's.
+        if (!c.shared_from_site.empty())
+            text += QStringLiteral(" · from ") + QString::fromStdString(c.shared_from_site);
         auto provider = QString::fromUtf8(provider_kind_name(c.provider).data());
         text += QStringLiteral(" · ") + provider;
         auto* item = new QListWidgetItem(text, m_list);

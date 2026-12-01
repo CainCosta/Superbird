@@ -211,6 +211,8 @@ fi
     "$PW_DIR/BitwardenProtocol.cpp" \
     "$PW_DIR/LocalVaultCrypto.cpp" \
     "$PW_DIR/UriMatcher.cpp" \
+    "$PW_DIR/SharedCredentials.cpp" \
+    "$PW_DIR/SharedCredentialsData.cpp" \
     "$PW_DIR/Totp.cpp" \
     "$PW_DIR/PasswordGenerator.cpp" \
     "$PW_DIR/CsvTransfer.cpp" \

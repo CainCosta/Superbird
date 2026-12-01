@@ -453,6 +453,12 @@ void PasswordPopover::rebuild_logins_content()
                     label += "\n" + metrics.elidedText(user, Qt::ElideRight, text_room);
                     tooltip += "\n" + user;
                 }
+                // Saved for a sister site (live.com on outlook.com): say which, so it isn't mistaken for this site's.
+                if (!cred.shared_from_site.empty()) {
+                    auto from = QStringLiteral("Saved for ") + QString::fromStdString(cred.shared_from_site);
+                    label += "\n" + metrics.elidedText(from, Qt::ElideRight, text_room);
+                    tooltip += "\n" + from;
+                }
                 fill_btn->setText(label);
                 fill_btn->setToolTip(tooltip);
                 fill_btn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);

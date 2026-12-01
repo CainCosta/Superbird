@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/SharedCredentials.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 
 #include <algorithm>
@@ -40,16 +41,6 @@ std::string_view trim(std::string_view s)
     return s;
 }
 
-bool icontains(std::string_view haystack, std::string_view needle_lower)
-{
-    if (needle_lower.empty())
-        return true;
-    if (needle_lower.size() > haystack.size())
-        return false;
-    auto h = ascii_lower(haystack);
-    return h.find(needle_lower) != std::string::npos;
-}
-
 // Common multi-label public suffixes used as fallback when no libpsl resolver is registered (e.g., standalone unit tests).
 bool is_known_multipart_public_suffix(std::string_view two_labels)
 {
@@ -64,6 +55,22 @@ bool is_known_multipart_public_suffix(std::string_view two_labels)
         "co.za", "github.io",
     };
     return std::find(SUFFIXES.begin(), SUFFIXES.end(), two_labels) != SUFFIXES.end();
+}
+
+// Below every rule match of the page's own site.
+constexpr int SHARED_SITE_RANK = 50;
+
+bool is_web_scheme(std::string_view scheme)
+{
+    return scheme == "http" || scheme == "https";
+}
+
+// The host a rule is for, or the rule as typed when it isn't a URL (an app id, say).
+std::string rule_host(std::string_view uri)
+{
+    if (auto parsed = UriMatcher::parse_url(uri))
+        return parsed->host;
+    return ascii_lower(trim(uri));
 }
 
 int base_rank_for_type(UriMatchType type)
@@ -366,6 +373,32 @@ UriMatchResult UriMatcher::match_credential(std::string_view page_url, Credentia
         if (res.matched && (!best.matched || res.rank > best.rank))
             best = res;
     }
+    if (best.matched)
+        return best;
+
+    // No rule matches the page's own site. A login saved for a site that signs in with the same account (live.com
+    // for outlook.com) is still offered, for the default "base domain" rules only: a host, prefix, exact or regex
+    // rule says the login belongs to that one place.
+    // Only on https pages: on plain http a network attacker could pose as outlook.com and be offered the live.com
+    // login, which widens the http risk from one site to a whole account family.
+    auto page = parse_url(page_url);
+    if (!page || page->scheme != "https" || is_ip_address(page->host))
+        return best;
+    for (auto const& rule : credential.uris) {
+        if (rule.match_type != UriMatchType::BaseDomain)
+            continue;
+        auto parsed = parse_url(rule.uri);
+        if (!parsed || !is_web_scheme(parsed->scheme))
+            continue;
+        if (SharedCredentials::can_offer(parsed->host, page->host)) {
+            best.matched = true;
+            best.rank = SHARED_SITE_RANK;
+            best.matched_type = UriMatchType::BaseDomain;
+            best.shared_site = true;
+            best.shared_from_site = registrable_domain(parsed->host);
+            return best;
+        }
+    }
     return best;
 }
 
@@ -385,6 +418,7 @@ std::vector<CredentialSummary> UriMatcher::filter_and_rank(
             continue;
         int score = res.rank * 10 + (cred.favorite ? 5 : 0);
         matches.push_back({ cred, score });
+        matches.back().summary.shared_from_site = res.shared_site ? res.shared_from_site : std::string {};
     }
 
     std::stable_sort(matches.begin(), matches.end(), [](Scored const& a, Scored const& b) {
@@ -405,30 +439,77 @@ std::vector<CredentialSummary> UriMatcher::search(
     std::vector<CredentialSummary> const& credentials)
 {
     auto q = ascii_lower(trim(query));
-    std::vector<CredentialSummary> out;
+    if (q.empty()) {
+        auto out = credentials;
+        std::stable_sort(out.begin(), out.end(), [](CredentialSummary const& a, CredentialSummary const& b) {
+            if (a.favorite != b.favorite)
+                return a.favorite > b.favorite;
+            return ascii_lower(a.name) < ascii_lower(b.name);
+        });
+        return out;
+    }
+
+    // The username is never searched: "outlook" is about the Outlook login, not every login whose username is an
+    // @outlook.com address.
+    enum Tier {
+        NameStart = 4,  // a word of the name starts with the query
+        Name = 3,       // the name contains it
+        Site = 2,       // a site's host contains it
+        SiteFamily = 1, // a site shares logins with sites the query names ("outlook" -> live.com)
+    };
+    auto families = SharedCredentials::entries_named_by(q);
+
+    struct Scored {
+        CredentialSummary summary;
+        int tier;
+    };
+    std::vector<Scored> matches;
     for (auto const& cred : credentials) {
-        if (q.empty()) {
-            out.push_back(cred);
-            continue;
-        }
-        bool matched = icontains(cred.name, q) || icontains(cred.username, q);
-        if (!matched) {
-            for (auto const& rule : cred.uris) {
-                if (icontains(rule.uri, q)) {
-                    matched = true;
+        int tier = 0;
+        auto name = ascii_lower(cred.name);
+        if (auto at = name.find(q); at != std::string::npos) {
+            tier = Name;
+            for (; at != std::string::npos; at = name.find(q, at + 1)) {
+                if (at == 0 || !std::isalnum(static_cast<unsigned char>(name[at - 1]))) {
+                    tier = NameStart;
                     break;
                 }
             }
         }
-        if (matched)
-            out.push_back(cred);
+        for (auto const& rule : cred.uris) {
+            if (tier >= Site)
+                break;
+            // "Never" only keeps a login from autofill; searching still finds it by its sites.
+            auto host = rule_host(rule.uri);
+            if (host.find(q) != std::string::npos) {
+                tier = Site;
+                break;
+            }
+            if (tier < SiteFamily) {
+                for (auto family : families) {
+                    if (SharedCredentials::host_in_entry(host, family)) {
+                        tier = SiteFamily;
+                        break;
+                    }
+                }
+            }
+        }
+        if (tier > 0)
+            matches.push_back({ cred, tier });
     }
 
-    std::stable_sort(out.begin(), out.end(), [](CredentialSummary const& a, CredentialSummary const& b) {
-        if (a.favorite != b.favorite)
-            return a.favorite > b.favorite;
-        return ascii_lower(a.name) < ascii_lower(b.name);
+    std::stable_sort(matches.begin(), matches.end(), [](Scored const& a, Scored const& b) {
+        if (a.tier != b.tier)
+            return a.tier > b.tier;
+        if (a.summary.favorite != b.summary.favorite)
+            return a.summary.favorite > b.summary.favorite;
+        return ascii_lower(a.summary.name) < ascii_lower(b.summary.name);
     });
+
+    std::vector<CredentialSummary> out;
+    out.reserve(matches.size());
+    for (auto& m : matches)
+        out.push_back(std::move(m.summary));
     return out;
 }
 
