@@ -157,7 +157,8 @@ bool AiModule::can_show_pane() const
 
 bool AiModule::pane_is_shown() const
 {
-    return m_pane && !m_pane->isHidden();
+    // NB: A pane held back while a page is full screen is still open; it comes back as the page leaves full screen.
+    return m_pane && (!m_pane->isHidden() || m_window.tab_widget().page_side_pane_is_held_back());
 }
 
 void AiModule::update_pane_button()
@@ -187,13 +188,20 @@ void AiModule::remove_pane()
 {
     if (!m_pane)
         return;
+    // The page takes the focus back, rather than leaving it in a pane that goes.
+    auto pane_had_focus = m_pane->isAncestorOf(QApplication::focusWidget());
     m_window.tab_widget().set_page_side_pane(nullptr, 0);
     delete m_pane.data();
+    if (auto* tab = m_window.current_tab(); tab && pane_had_focus)
+        tab->view().setFocus(Qt::OtherFocusReason);
 }
 
 void AiModule::toggle_pane()
 {
     // NB: Hiding keeps the pane, its conversation and its agent; only turning AI off or closing the window ends them.
+    // NB: A page that is full screen keeps all of the window; the pane waits for it to leave full screen.
+    if (m_window.tab_widget().is_page_full_screen())
+        return;
     if (m_pane) {
         if (!m_pane->isHidden()) {
             // The page takes the focus back, rather than leaving it in the hidden pane.
