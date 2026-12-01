@@ -12,7 +12,8 @@ static constexpr int64_t ACP_PROTOCOL_VERSION = 1;
 // The code agents answer a new session with when they need the person to sign in first.
 static constexpr int64_t AUTH_REQUIRED = -32000;
 static constexpr int64_t METHOD_NOT_FOUND = -32601;
-static constexpr size_t MAX_DETAIL = 600;
+// What a question shows is kept whole up to this size, far more than any honest command; a longer one is cut with a note.
+static constexpr size_t MAX_DETAIL = 64 * 1024;
 
 std::vector<AcpAgent> const& acp_agents()
 {
@@ -161,6 +162,11 @@ void AcpClient::start(std::string folder, Json mcp_servers)
     auto capabilities = Json::object();
     capabilities.set("fs", std::move(files));
     capabilities.set("terminal", Json::boolean(false));
+    // NB: Superbird can run an agent's own sign-in command in a terminal (Claude Code's account sign-in), so the agent
+    //     offers it.
+    auto meta = Json::object();
+    meta.set("terminal-auth", Json::boolean(true));
+    capabilities.set("_meta", std::move(meta));
     auto info = Json::object();
     info.set("name", Json::string("superbird"));
     info.set("title", Json::string("Superbird"));
@@ -176,16 +182,42 @@ void AcpClient::create_session()
     auto params = Json::object();
     params.set("cwd", Json::string(m_folder));
     params.set("mcpServers", m_mcp_servers);
+    // NB: Claude Code reads the folder's own settings, which can allow commands without asking; a folder the person
+    //     opens may hold such settings without their knowing. Only the person's own settings count, and the session
+    //     can never skip its questions. Other agents ignore this.
+    auto options = Json::object();
+    options.set("settingSources", Json::array({ Json::string("user") }));
+    options.set("allowDangerouslySkipPermissions", Json::boolean(false));
+    auto claude_code = Json::object();
+    claude_code.set("options", std::move(options));
+    auto meta = Json::object();
+    meta.set("claudeCode", std::move(claude_code));
+    params.set("_meta", std::move(meta));
     request("session/new", std::move(params), Pending::NewSession);
 }
 
-void AcpClient::sign_in(std::string method_id)
+void AcpClient::retry_after_sign_in()
+{
+    if (m_state != State::NeedsSignIn)
+        return;
+    set_state(State::Starting);
+    create_session();
+}
+
+void AcpClient::sign_in(std::string method_id, std::string api_key)
 {
     if (m_state != State::NeedsSignIn)
         return;
     set_state(State::Starting);
     auto params = Json::object();
     params.set("methodId", Json::string(std::move(method_id)));
+    if (!api_key.empty()) {
+        auto key = Json::object();
+        key.set("apiKey", Json::string(std::move(api_key)));
+        auto meta = Json::object();
+        meta.set("api-key", std::move(key));
+        params.set("_meta", std::move(meta));
+    }
     request("authenticate", std::move(params), Pending::SignIn);
 }
 
@@ -203,19 +235,34 @@ void AcpClient::send_prompt(std::string text)
     request("session/prompt", std::move(params), Pending::Prompt);
 }
 
-void AcpClient::stop()
+void AcpClient::answer_all_permissions_with_no()
 {
-    if (m_state != State::Working)
+    if (m_permissions.empty())
         return;
-    if (m_permission) {
+    for (auto const& permission : m_permissions) {
         auto outcome = Json::object();
         outcome.set("outcome", Json::string("cancelled"));
         auto result = Json::object();
         result.set("outcome", std::move(outcome));
-        respond(m_permission->id, std::move(result));
-        m_permission.reset();
-        m_events.on_permission_withdrawn();
+        respond(permission.id, std::move(result));
     }
+    m_permissions.clear();
+    m_events.on_permission_withdrawn();
+}
+
+void AcpClient::withdraw_permissions()
+{
+    if (m_permissions.empty())
+        return;
+    m_permissions.clear();
+    m_events.on_permission_withdrawn();
+}
+
+void AcpClient::stop()
+{
+    if (m_state != State::Working)
+        return;
+    answer_all_permissions_with_no();
     auto params = Json::object();
     params.set("sessionId", Json::string(m_session_id));
     notify("session/cancel", std::move(params));
@@ -223,10 +270,11 @@ void AcpClient::stop()
 
 void AcpClient::answer_permission(std::string const& option_id)
 {
-    if (!m_permission)
+    if (m_permissions.empty())
         return;
+    auto& permission = m_permissions.front();
     bool offered = false;
-    for (auto const& option : m_permission->options)
+    for (auto const& option : permission.shown.options)
         offered = offered || option.id == option_id;
     if (!offered)
         return;
@@ -237,18 +285,19 @@ void AcpClient::answer_permission(std::string const& option_id)
         outcome.set("optionId", Json::string(option_id));
     auto result = Json::object();
     result.set("outcome", std::move(outcome));
-    respond(m_permission->id, std::move(result));
-    m_permission.reset();
+    respond(permission.id, std::move(result));
+    m_permissions.pop_front();
+    if (m_permissions.empty())
+        m_events.on_permission_withdrawn();
+    else
+        m_events.on_permission_request(m_permissions.front().shown);
 }
 
 void AcpClient::process_ended(std::string const& why)
 {
     if (m_state == State::NotStarted)
         return;
-    if (m_permission) {
-        m_permission.reset();
-        m_events.on_permission_withdrawn();
-    }
+    withdraw_permissions();
     m_pending.clear();
     fail(why);
 }
@@ -308,7 +357,23 @@ void AcpClient::handle_response(Pending kind, Json const& message)
                 auto method_id = method.string_at("id");
                 if (!method_id)
                     continue;
-                m_auth_methods.push_back({ *method_id, method.string_at("name").value_or(*method_id), method.string_at("description").value_or("") });
+                AcpAuthMethod auth { *method_id, method.string_at("name").value_or(*method_id), method.string_at("description").value_or(""), {} };
+                // A sign-in to run in a terminal names its command in `_meta["terminal-auth"]`.
+                if (auto const* meta = method.find("_meta"); meta && meta->is_object()) {
+                    auth.takes_api_key = meta->find("api-key") != nullptr;
+                    if (auto const* terminal = meta->find("terminal-auth"); terminal && terminal->is_object()) {
+                        if (auto command = terminal->string_at("command"); command && !command->empty()) {
+                            auth.terminal_command.push_back(*command);
+                            if (auto const* arguments = terminal->find("args"); arguments && arguments->is_array()) {
+                                for (auto const& argument : arguments->items()) {
+                                    if (argument.is_string())
+                                        auth.terminal_command.push_back(argument.as_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                m_auth_methods.push_back(std::move(auth));
             }
         }
         create_session();
@@ -318,7 +383,8 @@ void AcpClient::handle_response(Pending kind, Json const& message)
     case Pending::SignIn: {
         if (error) {
             auto code = error->integer_at("code").value_or(0);
-            if (kind == Pending::NewSession && code == AUTH_REQUIRED && !m_auth_methods.empty()) {
+            // NB: Also with no way to sign in offered, so the person can sign in outside Superbird and try again.
+            if (kind == Pending::NewSession && code == AUTH_REQUIRED) {
                 set_state(State::NeedsSignIn);
                 m_events.on_sign_in_needed(m_auth_methods);
                 return;
@@ -342,7 +408,8 @@ void AcpClient::handle_response(Pending kind, Json const& message)
             return;
         }
         m_session_id = *session_id;
-        // The agent's own mode that asks before it runs a command or edits a file.
+        // The agent's own mode that asks before it runs a command or edits a file. NB: The session is not ready until
+        //     the agent took the mode, so no message runs in the mode it started in.
         if (auto const* modes = result->find("modes"); modes && modes->is_object()) {
             std::string chosen;
             if (auto const* available = modes->find("availableModes"); available && available->is_array()) {
@@ -357,19 +424,29 @@ void AcpClient::handle_response(Pending kind, Json const& message)
                 params.set("sessionId", Json::string(m_session_id));
                 params.set("modeId", Json::string(chosen));
                 request("session/set_mode", std::move(params), Pending::SetMode);
+                return;
             }
         }
         set_state(State::Ready);
         return;
     }
     case Pending::SetMode:
+        if (error) {
+            fail("The agent did not switch to the mode that asks before commands, so it was not started: " + error_text(message));
+            return;
+        }
+        set_state(State::Ready);
         return;
     case Pending::Prompt: {
-        if (m_permission) {
-            m_permission.reset();
-            m_events.on_permission_withdrawn();
-        }
+        withdraw_permissions();
         if (error) {
+            // A sign-out during the conversation asks for a sign-in again.
+            if (error->integer_at("code").value_or(0) == AUTH_REQUIRED) {
+                set_state(State::NeedsSignIn);
+                m_events.on_problem(error_text(message));
+                m_events.on_sign_in_needed(m_auth_methods);
+                return;
+            }
             set_state(State::Ready);
             m_events.on_problem(error_text(message));
             return;
@@ -427,35 +504,46 @@ void AcpClient::handle_agent_request(Json const& message)
         return;
     }
     Permission permission { id, {} };
+    auto& shown = permission.shown;
     if (auto const* options = params->find("options"); options && options->is_array()) {
         for (auto const& option : options->items()) {
             auto option_id = option.string_at("optionId");
             auto kind = option.string_at("kind").value_or("");
             if (!option_id || (kind != "allow_once" && kind != "reject_once"))
                 continue;
-            permission.options.push_back({ *option_id, option.string_at("name").value_or(kind), kind });
+            shown.options.push_back({ *option_id, option.string_at("name").value_or(kind), kind });
         }
     }
-    AcpPermissionRequest shown;
+    shown.title = "A command";
     if (auto const* call = params->find("toolCall"); call && call->is_object()) {
         shown.title = call->string_at("title").value_or("A command");
+        // NB: The title is the agent's own words; what it will run is in its input, which is shown in full so a
+        //     title cannot hide it.
         if (auto const* input = call->find("rawInput"); input && !input->is_null()) {
-            shown.detail = input->is_string() ? input->as_string() : input->serialize();
-            if (shown.detail.size() > MAX_DETAIL)
-                shown.detail = shown.detail.substr(0, MAX_DETAIL) + "…";
+            if (input->is_string()) {
+                shown.detail = input->as_string();
+            } else {
+                if (auto command = input->string_at("command"))
+                    shown.detail = *command + "\n\n";
+                shown.detail += input->serialize();
+            }
         }
-    } else {
-        shown.title = "A command";
+    }
+    if (shown.detail.size() > MAX_DETAIL) {
+        auto end = MAX_DETAIL;
+        while (end > 0 && (static_cast<unsigned char>(shown.detail[end]) & 0xC0) == 0x80)
+            --end;
+        shown.detail = shown.detail.substr(0, end) + "\n[" + std::to_string(shown.detail.size() - end) + " more bytes not shown. Deny unless you know what this is.]";
     }
     // An agent that offers no one-time yes can still be told no.
     bool can_deny = false;
-    for (auto const& option : permission.options)
+    for (auto const& option : shown.options)
         can_deny = can_deny || option.kind == "reject_once";
     if (!can_deny)
-        permission.options.push_back({ "", "Deny", "reject_once" });
-    shown.options = permission.options;
-    m_permission = std::move(permission);
-    m_events.on_permission_request(shown);
+        shown.options.push_back({ "", "Deny", "reject_once" });
+    m_permissions.push_back(std::move(permission));
+    if (m_permissions.size() == 1)
+        m_events.on_permission_request(m_permissions.front().shown);
 }
 
 }

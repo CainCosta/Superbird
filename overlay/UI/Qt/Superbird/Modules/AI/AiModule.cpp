@@ -76,22 +76,31 @@ bool AiModule::can_show_pane() const
 
 void AiModule::toggle_pane()
 {
+    // NB: Hiding keeps the pane, its conversation and its agent; only turning AI off or closing the window ends them.
     if (m_pane_dock) {
-        delete m_pane_dock;
-        m_pane_dock = nullptr;
+        if (m_pane_dock->isVisible()) {
+            m_pane_dock->hide();
+            return;
+        }
+        if (!can_show_pane())
+            return;
+        m_pane_dock->show();
+        if (auto* pane = static_cast<AcpPane*>(m_pane_dock->widget()))
+            pane->focus_input();
         return;
     }
     if (!can_show_pane())
         return;
     m_pane_dock = new QDockWidget("AI", &m_window);
+    // NB: The window's background is see-through, so the dock paints its own, or it shows what was drawn there before.
+    m_pane_dock->setAutoFillBackground(true);
     m_pane_dock->setFeatures(QDockWidget::DockWidgetClosable);
     m_pane_dock->setAllowedAreas(Qt::RightDockWidgetArea);
     auto* pane = new AcpPane(m_pane_dock);
     m_pane_dock->setWidget(pane);
     m_window.addDockWidget(Qt::RightDockWidgetArea, m_pane_dock);
     m_window.resizeDocks({ m_pane_dock }, { 380 }, Qt::Horizontal);
-    // NB: Closing the dock with its own button deletes it, so the module does not keep a pointer to one that is gone.
-    m_pane_dock->setAttribute(Qt::WA_DeleteOnClose);
+    // NB: Closing the dock with its own button hides it, like the shortcut does.
     QObject::connect(m_pane_dock, &QObject::destroyed, &m_window, [this] { m_pane_dock = nullptr; });
     pane->focus_input();
 }

@@ -9,6 +9,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -52,6 +53,11 @@ struct AcpAuthMethod {
     std::string id;
     std::string name;
     std::string description;
+    // For a sign-in that runs in a terminal (Claude's), the program and arguments to run there; empty for one the agent
+    // does itself.
+    std::vector<std::string> terminal_command;
+    // Whether the agent takes an API key with this sign-in (Codex's).
+    bool takes_api_key { false };
 };
 
 struct AcpPermissionOption {
@@ -64,6 +70,7 @@ struct AcpPermissionOption {
 // What an agent asks before it runs a command, edits a file or uses a tool.
 struct AcpPermissionRequest {
     std::string title;
+    // Everything the agent says it will do, in full: the command when it names one, then all it sent. Shown as written.
     std::string detail;
     // Only the choices for this one command: the pane never offers "always", so every command asks first.
     std::vector<AcpPermissionOption> options;
@@ -73,13 +80,14 @@ class AcpEvents {
 public:
     virtual ~AcpEvents() = default;
     virtual void on_state_changed() = 0;
-    // The agent needs the person to pick how to sign in; each method is something the agent itself offers.
+    // The agent needs the person to pick how to sign in; each method is something the agent itself offers. The list
+    // is empty when the agent offers none, and the person signs in outside Superbird and tries again.
     virtual void on_sign_in_needed(std::vector<AcpAuthMethod> const&) = 0;
     virtual void on_agent_text(std::string const&) = 0;
     virtual void on_agent_thought(std::string const&) = 0;
     virtual void on_tool(std::string const& id, std::string const& title, std::string const& status) = 0;
     virtual void on_permission_request(AcpPermissionRequest const&) = 0;
-    // The request is no longer waiting, because the agent ended the turn or the person stopped it.
+    // No request is waiting any more, because the agent ended the turn or the person stopped it.
     virtual void on_permission_withdrawn() = 0;
     virtual void on_turn_ended(std::string const& stop_reason) = 0;
     virtual void on_problem(std::string const&) = 0;
@@ -105,16 +113,19 @@ public:
     // Starts the conversation: the agent works in `folder` and reaches the browser through the MCP servers listed.
     void start(std::string folder, Json mcp_servers);
     void receive_line(std::string_view);
-    void sign_in(std::string method_id);
+    // `api_key`, when not empty, goes to the agent with a sign-in that takes one.
+    void sign_in(std::string method_id, std::string api_key = {});
+    // After the person signed in outside Superbird (in a terminal), starts the session again.
+    void retry_after_sign_in();
     void send_prompt(std::string text);
     // Ends the turn, and answers a waiting question with no.
     void stop();
-    // `option_id` is one of the waiting request's options.
+    // `option_id` is one of the options of the request shown, the oldest waiting. The next one is shown after it.
     void answer_permission(std::string const& option_id);
     // The adapter process ended.
     void process_ended(std::string const& why);
 
-    bool is_asking() const { return m_permission.has_value(); }
+    bool is_asking() const { return !m_permissions.empty(); }
 
 private:
     enum class Pending : uint8_t { Initialize, NewSession, SignIn, SetMode, Prompt };
@@ -131,6 +142,8 @@ private:
     void handle_update(Json const& params);
     void handle_agent_request(Json const& message);
     void create_session();
+    void answer_all_permissions_with_no();
+    void withdraw_permissions();
 
     AcpEvents& m_events;
     std::function<void(std::string)> m_send;
@@ -144,9 +157,10 @@ private:
 
     struct Permission {
         Json id;
-        std::vector<AcpPermissionOption> options;
+        AcpPermissionRequest shown;
     };
-    std::optional<Permission> m_permission;
+    // NB: An agent can ask again before the first question is answered; each waits its turn and each is answered.
+    std::deque<Permission> m_permissions;
 };
 
 }
