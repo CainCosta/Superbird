@@ -162,6 +162,10 @@ private:
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
     void decrypt_cached_ciphers();
     void remember_cipher(BitwardenRawCipher const& raw);
+    // A sign-in that went wrong: back to Locked (or Unconfigured), and the error to the callback.
+    void fail_login(std::string error, BitwardenLoginCallback const& callback);
+    // A sign-in that got the vault key: keeps Touch ID as asked, saves the account and tokens, then syncs.
+    void finish_login(bool enable_biometric, BitwardenLoginCallback callback);
     // Takes the server's answer to a create or update: keeps the cipher it sends back and reports the login.
     void finish_login_write(int status, std::string const& body, std::string const& net_err, std::string_view action, std::string_view done, WriteCallback const& callback);
     void clear_passkeys();
