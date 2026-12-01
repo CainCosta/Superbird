@@ -10,6 +10,10 @@ hairline in the chrome's divider color splits, and the pane can be
 dragged wider or narrower. The bookmarks bar that shows over the page
 on hover spans the pane too.
 
+A module button that a settings change shows or hides now repaints the
+toolbar once the layout settles; on macOS the buttons after it kept
+showing their old places until something else repainted the toolbar.
+
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
 index eef622fcb..b604b31b6 100644
 --- a/UI/Qt/TabBar.cpp
@@ -144,3 +148,63 @@ index 5bd7669ba..1fe202926 100644
      // The tabs in tab bar order. The page stack holds their pages in no particular order, minus any lent out.
      Vector<Tab*> m_tabs;
      QPointer<QWidget> m_page_host;
+diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
+index c598118b7..537fa1f30 100644
+--- a/UI/Qt/WindowToolbar.cpp
++++ b/UI/Qt/WindowToolbar.cpp
+@@ -2219,12 +2219,18 @@ void WindowToolbar::position_downloads_popover()
+ QToolButton& WindowToolbar::add_module_button(QAction& action)
+ {
+     auto* button = create_toolbar_button(*m_toolbar, action);
+-    QObject::connect(&action, &QAction::changed, button, [button, action = &action] {
++    QObject::connect(&action, &QAction::changed, button, [this, button, action = &action] {
++        if (button->isVisibleTo(button->parentWidget()) == action->isVisible())
++            return;
+         button->setVisible(action->isVisible());
++        repaint_after_module_button_change();
+     });
+     // NB: The button goes at once rather than through deleteLater(), whose deferred delete can wait on an event loop
+     //     level that a change from the settings page never returns to.
+-    QObject::connect(&action, &QObject::destroyed, button, [button] { delete button; });
++    QObject::connect(&action, &QObject::destroyed, button, [this, button] {
++        delete button;
++        repaint_after_module_button_change();
++    });
+     m_module_buttons.append(button);
+ 
+     // The button joins the layout the toolbar is in now: the row, just before the feedback button, or the sidebar footer.
+@@ -2239,6 +2245,22 @@ QToolButton& WindowToolbar::add_module_button(QAction& action)
+     return *button;
+ }
+ 
++void WindowToolbar::repaint_after_module_button_change()
++{
++    // NB: A module button that comes or goes from a settings change moves the buttons after it, but on macOS the moved
++    //     part of the toolbar keeps showing the old buttons until something else repaints it. Repaint all of it once the
++    //     layout has settled. A timer fires in any event loop level, unlike a deferred delete.
++    QTimer::singleShot(0, this, [this] {
++        if (auto* layout = m_toolbar->layout())
++            layout->activate();
++        if (m_sidebar_footer && m_sidebar_footer->layout())
++            m_sidebar_footer->layout()->activate();
++        m_toolbar->repaint();
++        if (m_sidebar_footer)
++            m_sidebar_footer->repaint();
++    });
++}
++
+ void WindowToolbar::move_popover_to_button(Popover& popover, QWidget& button)
+ {
+     if (m_arrangement == ToolbarArrangement::Sidebar)
+diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
+index b4f8d70fd..81d35d122 100644
+--- a/UI/Qt/WindowToolbar.h
++++ b/UI/Qt/WindowToolbar.h
+@@ -111,6 +111,7 @@ public:
+ 
+ private:
+     virtual bool event(QEvent*) override;
++    void repaint_after_module_button_change();
+     virtual bool eventFilter(QObject*, QEvent*) override;
+ 
+     virtual void tab_settings_changed() override;
