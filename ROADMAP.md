@@ -167,6 +167,7 @@ Each module below is independent, toggleable in `about:settings -> Superbird`, a
 | **M6** ✅ | Tree-Style Tabs Wave 1 polish (sidebar filter box + branch color tags) | None (overlay-only!) | TreeTabModel unit tests |
 | **M7** ✅ | uBO-compatible Content Blocking (lists, `!#if`, scriptlets, `$redirect`/`$removeparam`/`$csp`/WebSocket, procedural cosmetics, per-site cosmetic switch, mode switch, snapshot cache, opt-in logger) | 7 seams (`0022`–`0028`, `+712/−63`) | Rust/C++/Node unit tests, LibWeb `test-web` (16/16), WebDriver tests, live YouTube & Chromium+uBO 1.77.2 comparison |
 | **M8** ✅ | Multi-Provider Password Manager (Native Bitwarden/Vaultwarden, Built-in Local Vault, 1Password `op` v2, OS biometric keyring, LibWeb origin-checked autofill, Qt popover/inline/save-bar UI) | 2 seams (`0030`–`0031`, `+221/−0`) | `TestPasswords` + mock Bitwarden HTTP E2E, `test-web` (`superbird-*` 5/5), `TestUIQt`, WebDriver E2E, live `Passwords.db` zero-plaintext audit, portable macOS bundle |
+| **M9** ✅ | AI connection (one MCP connection apps such as Claude Desktop use to read pages, manage tabs, click and type; off by default, one approval per app, private windows and password fields hidden) | 2 seams (`0059`–`0060`: Hub text-action IPC, `--mcp` entry) | `TestAi` (policy, approvals, tool schemas, MCP session, page outline, wire) + scripted MCP client against a live build |
 
 ---
 

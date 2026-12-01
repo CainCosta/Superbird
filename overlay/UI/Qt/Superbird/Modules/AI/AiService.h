@@ -1,0 +1,149 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/Optional.h>
+#include <AK/Types.h>
+#include <AK/kmalloc.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
+
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+class QSocketNotifier;
+class QTimer;
+
+namespace Ladybird {
+class BrowserWindow;
+class NotificationBar;
+class RemoteView;
+class Tab;
+}
+
+namespace Superbird {
+
+class AiModule;
+
+// The one AI connection of the browser, shared by all windows: listens on a private socket for superbird-mcp, asks the
+// person before an app uses their tabs, and does what the tools ask in the tabs of normal windows.
+class AiService final : public QObject {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    static AiService& the();
+
+    void add_window(AiModule&);
+    void remove_window(AiModule&);
+    // Listens while AI is on and a window exists, and stops, closing every connection, otherwise.
+    void refresh();
+
+    std::vector<Ai::ApprovedApp> const& approved_apps() const { return m_approvals.apps(); }
+    void forget_app(std::string const& id);
+
+    // Ends every call in progress and takes back the approval of the apps that made them.
+    void stop();
+
+    Optional<u32> marker_for(Ladybird::Tab&) const;
+
+private:
+    struct Client;
+    struct Driven;
+    using Json = Ai::Json;
+    using Done = std::function<void(Ai::ToolResult)>;
+
+    AiService();
+    ~AiService() override;
+
+    bool is_on() const;
+    void start_listening();
+    void stop_listening();
+    void accept_connections();
+    void read_from(uint64_t client_id);
+    void flush(Client&);
+    void drop_client(uint64_t client_id);
+
+    void handle_request(Client&, Ai::WireRequest);
+    void ask_to_allow(Client&);
+    void resolve_approval(uint64_t client_id, bool allowed);
+    void run_request(uint64_t client_id, Ai::WireRequest);
+    void finish(uint64_t call_id, Ai::ToolResult);
+
+    void load_approvals();
+    void save_approvals();
+
+    // The tools.
+    void run_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done);
+    void list_tabs(Done);
+    void open_tab(Json const&, Done);
+    void select_tab(Json const&, Done);
+    void close_tab(Json const&, Done);
+    void navigate(Json const&, std::string const& app_name, Done);
+    void read_tree(Json const&, std::string const& app_name, std::string const& tool, Done);
+    void screenshot(Json const&, std::string const& app_name, Done);
+    void wait_for(Json const&, std::string const& app_name, Done);
+    void act_on_element(std::string const& tool, Json const&, std::string const& app_name, Done);
+    void send_key(Ladybird::Tab&, Ai::KeyPress const&);
+    void press_key(Json const&, std::string const& app_name, Done);
+    void scroll(Json const&, std::string const& app_name, Done);
+    void handle_dialog(Json const&, std::string const& app_name, Done);
+
+    struct Target {
+        Ladybird::Tab* tab { nullptr };
+        Ladybird::BrowserWindow* window { nullptr };
+    };
+    // The tab the arguments name, or the one showing in the front window; nothing, with the words to tell the AI, when
+    // an AI may not use it.
+    Optional<Target> resolve_tab(Json const&, std::string& problem);
+    std::string tab_id_for(Ladybird::Tab&);
+    Ladybird::BrowserWindow* front_window() const;
+    // Reads the page's tree and calls back with it, or with nothing when the page did not answer.
+    void fetch_tree(Ladybird::Tab&, std::function<void(std::optional<Ai::PageTree>)>);
+    void mark_driven(Ladybird::Tab&, std::string const& app_name);
+    void sweep_driven();
+    void tab_markers_changed(Ladybird::Tab&);
+
+    std::vector<AiModule*> m_windows;
+
+    int m_listen_fd { -1 };
+    QSocketNotifier* m_listen_notifier { nullptr };
+    std::string m_listening_path;
+    std::map<uint64_t, std::unique_ptr<Client>> m_clients;
+    uint64_t m_next_client_id { 1 };
+
+    struct InFlight {
+        uint64_t client_id { 0 };
+        int64_t request_id { 0 };
+    };
+    std::map<uint64_t, InFlight> m_in_flight;
+    uint64_t m_next_call_id { 1 };
+
+    Ai::ApprovedApps m_approvals;
+    bool m_approvals_loaded { false };
+
+    std::vector<std::pair<QPointer<Ladybird::Tab>, int>> m_tab_ids;
+    int m_next_tab_id { 1 };
+
+    std::vector<std::unique_ptr<Driven>> m_driven;
+    QTimer* m_sweep_timer { nullptr };
+
+    struct ViewState;
+    QHash<Ladybird::RemoteView*, ViewState*> m_view_states;
+};
+
+}

@@ -1,0 +1,358 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
+
+#include <cstdio>
+#include <cstdlib>
+
+using namespace Superbird::Ai;
+
+#define EXPECT(cond)                                                               \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            std::exit(1);                                                          \
+        }                                                                          \
+    } while (0)
+
+// SUPE-3: private windows, built-in pages and local files are never reachable; only web pages, the blank page and the
+// new tab page are.
+static void test_addresses()
+{
+    EXPECT(is_address_available("https://example.com/a?b=c"));
+    EXPECT(is_address_available("HTTP://localhost:8080/"));
+    EXPECT(is_address_available("about:blank"));
+    EXPECT(is_address_available("about:newtab"));
+    EXPECT(is_address_available("about:newtab?x=1"));
+
+    EXPECT(!is_address_available("about:settings"));
+    EXPECT(!is_address_available("about:settings#superbird"));
+    EXPECT(!is_address_available("about:passwords"));
+    EXPECT(!is_address_available("about:blankness"));
+    EXPECT(!is_address_available("file:///Users/someone/secrets.txt"));
+    EXPECT(!is_address_available("FILE:///etc/hosts"));
+    EXPECT(!is_address_available("javascript:alert(1)"));
+    EXPECT(!is_address_available("data:text/html,<p>hi</p>"));
+    EXPECT(!is_address_available("blob:https://example.com/1234"));
+    EXPECT(!is_address_available("view-source:https://example.com/"));
+    EXPECT(!is_address_available(" https://example.com/"));
+    EXPECT(!is_address_available(""));
+}
+
+static void test_normalize_address()
+{
+    EXPECT(normalize_address("example.com/page") == "https://example.com/page");
+    EXPECT(normalize_address("  https://example.com  ") == "https://example.com");
+    EXPECT(normalize_address("localhost:3000/x") == "https://localhost:3000/x");
+    EXPECT(normalize_address("about:blank") == "about:blank");
+    EXPECT(!normalize_address("about:settings").has_value());
+    EXPECT(!normalize_address("file:///etc/hosts").has_value());
+    EXPECT(!normalize_address("javascript:alert(1)").has_value());
+    EXPECT(!normalize_address("").has_value());
+}
+
+static void test_tab_availability()
+{
+    EXPECT(!why_tab_is_not_available({ false, "https://example.com/" }).has_value());
+    // A private window's tab answers as a tab that does not exist.
+    EXPECT(why_tab_is_not_available({ true, "https://example.com/" }) == TAB_NOT_AVAILABLE);
+    EXPECT(why_tab_is_not_available({ false, "about:settings" }) == TAB_NOT_AVAILABLE);
+    EXPECT(why_tab_is_not_available({ false, "file:///tmp/a.html" }) == TAB_NOT_AVAILABLE);
+}
+
+static void test_approvals()
+{
+    ApprovedApps apps;
+    EXPECT(!apps.is_approved("/Applications/Claude.app/Contents/MacOS/Claude"));
+    apps.approve("/Applications/Claude.app/Contents/MacOS/Claude", "Claude", 1000);
+    EXPECT(apps.is_approved("/Applications/Claude.app/Contents/MacOS/Claude"));
+    // Another program with the same name does not inherit the approval.
+    EXPECT(!apps.is_approved("/tmp/Claude"));
+
+    auto restored = ApprovedApps::from_json(apps.to_json());
+    EXPECT(restored.apps() == apps.apps());
+    EXPECT(restored.apps().size() == 1);
+    EXPECT(restored.apps()[0].name == "Claude");
+
+    EXPECT(restored.note_use("/Applications/Claude.app/Contents/MacOS/Claude", 1000 + 120));
+    EXPECT(!restored.note_use("/Applications/Claude.app/Contents/MacOS/Claude", 1000 + 130));
+    EXPECT(restored.apps()[0].last_used_at == 1120);
+
+    EXPECT(restored.remove("/Applications/Claude.app/Contents/MacOS/Claude"));
+    EXPECT(!restored.is_approved("/Applications/Claude.app/Contents/MacOS/Claude"));
+    EXPECT(!restored.remove("/Applications/Claude.app/Contents/MacOS/Claude"));
+
+    EXPECT(ApprovedApps::from_json("not json").apps().empty());
+    EXPECT(ApprovedApps::from_json("{\"apps\":[{\"id\":\"\",\"name\":\"x\"},{\"name\":\"y\"},{\"id\":\"a\",\"name\":\"b\"}]}").apps().size() == 1);
+}
+
+static void test_json()
+{
+    auto parsed = Json::parse("{\"a\":[1,2.5,\"x\\n\\u00e9\\ud83d\\ude00\"],\"b\":{\"c\":null,\"d\":true}}");
+    EXPECT(parsed.has_value());
+    auto const* a = parsed->find("a");
+    EXPECT(a && a->is_array() && a->items().size() == 3);
+    EXPECT(a->items()[0].as_integer() == 1);
+    EXPECT(a->items()[1].as_number() == 2.5);
+    EXPECT(a->items()[2].as_string() == "x\n\xC3\xA9\xF0\x9F\x98\x80");
+    EXPECT(parsed->find("b")->boolean_at("d") == true);
+    EXPECT(Json::parse(parsed->serialize())->serialize() == parsed->serialize());
+
+    EXPECT(!Json::parse("{\"a\":1} trailing").has_value());
+    EXPECT(!Json::parse("{\"a\":}").has_value());
+    EXPECT(!Json::parse("\"\\ud83d\"").has_value());
+    EXPECT(!Json::parse(std::string(200, '[')).has_value());
+}
+
+// SUPE-3: 17 tools in three groups, and no JavaScript tool, since page script can read password fields.
+static void test_tool_catalog()
+{
+    auto const& specs = tool_specs();
+    EXPECT(specs.size() == 17);
+
+    std::vector<std::string_view> read, tabs, act;
+    for (auto const& spec : specs) {
+        (spec.group == ToolGroup::Read ? read : spec.group == ToolGroup::Tabs ? tabs
+                                                                              : act)
+            .push_back(spec.name);
+    }
+    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "wait_for" }));
+    EXPECT((tabs == std::vector<std::string_view> { "open_tab", "select_tab", "close_tab", "navigate" }));
+    EXPECT((act == std::vector<std::string_view> { "click", "type", "press_key", "select_option", "hover", "scroll", "handle_dialog" }));
+
+    for (auto const& spec : specs) {
+        EXPECT(spec.name.find("script") == std::string_view::npos);
+        EXPECT(spec.name.find("eval") == std::string_view::npos);
+        EXPECT(spec.name.find("execute") == std::string_view::npos);
+    }
+
+    auto list = tool_list_json();
+    EXPECT(list.find("tools")->items().size() == 17);
+    auto const& click = list.find("tools")->items()[10];
+    EXPECT(click.string_at("name") == "click");
+    EXPECT(click.find("inputSchema")->find("required")->items()[0].as_string() == "ref");
+}
+
+static void test_argument_validation()
+{
+    auto const& type_tool = *find_tool("type");
+    auto good = *Json::parse("{\"ref\":\"e4\",\"text\":\"hi\",\"clear\":true}");
+    EXPECT(!validate_arguments(type_tool, good).has_value());
+    EXPECT(validate_arguments(type_tool, *Json::parse("{\"text\":\"hi\"}")) == "Missing argument \"ref\".");
+    EXPECT(validate_arguments(type_tool, *Json::parse("{\"ref\":\"e4\",\"text\":5}")) == "Argument \"text\" must be a string.");
+    EXPECT(validate_arguments(*find_tool("navigate"), *Json::parse("{\"action\":\"teleport\"}")).has_value());
+    EXPECT(!validate_arguments(*find_tool("navigate"), *Json::parse("{\"action\":\"back\"}")).has_value());
+    EXPECT(!validate_arguments(*find_tool("list_tabs"), Json::object()).has_value());
+}
+
+class RecordingBackend final : public McpBackend {
+public:
+    virtual void call_tool(std::string_view name, Json const& arguments, std::function<void(ToolResult)> done) override
+    {
+        calls.push_back(std::string(name) + " " + arguments.serialize());
+        done(ToolResult::text("done"));
+    }
+    std::vector<std::string> calls;
+};
+
+static std::vector<std::string> send_message(McpSession& session, std::string_view message)
+{
+    std::vector<std::string> replies;
+    session.handle_message(message, [&](std::string reply) { replies.push_back(std::move(reply)); });
+    return replies;
+}
+
+static void test_session()
+{
+    RecordingBackend backend;
+    McpSession session(backend);
+
+    auto init = send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}");
+    EXPECT(init.size() == 1);
+    auto init_json = *Json::parse(init[0]);
+    EXPECT(init_json.integer_at("id") == 1);
+    EXPECT(init_json.find("result")->string_at("protocolVersion") == "2024-11-05");
+    EXPECT(init_json.find("result")->find("serverInfo")->string_at("name") == "superbird");
+
+    EXPECT(send_message(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").empty());
+
+    auto list = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")[0]);
+    EXPECT(list.string_at("id") == "a");
+    EXPECT(list.find("result")->find("tools")->items().size() == 17);
+
+    auto call = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"click\",\"arguments\":{\"ref\":\"e9\"}}}")[0]);
+    EXPECT(backend.calls.size() == 1);
+    EXPECT(backend.calls[0] == "click {\"ref\":\"e9\"}");
+    EXPECT(call.find("result")->boolean_at("isError") == false);
+    EXPECT(call.find("result")->find("content")->items()[0].string_at("text") == "done");
+
+    // A call that does not fit the schema never reaches the browser.
+    auto bad = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"click\",\"arguments\":{}}}")[0]);
+    EXPECT(backend.calls.size() == 1);
+    EXPECT(bad.find("result")->boolean_at("isError") == true);
+
+    // Neither does a tool that is not on the list, such as one that would run JavaScript.
+    auto unknown = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_script\",\"arguments\":{\"script\":\"1\"}}}")[0]);
+    EXPECT(backend.calls.size() == 1);
+    EXPECT(unknown.find("error") != nullptr);
+
+    EXPECT(Json::parse(send_message(session, "{nope")[0])->find("error")->integer_at("code") == -32700);
+    EXPECT(Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}")[0])->find("error")->integer_at("code") == -32601);
+}
+
+static PageNode node(int64_t id, int64_t parent, std::string role, std::string name, std::vector<int64_t> children = {})
+{
+    PageNode result;
+    result.id = id;
+    result.parent_id = parent;
+    result.role = std::move(role);
+    result.name = std::move(name);
+    result.child_ids = std::move(children);
+    return result;
+}
+
+// A sign-in form as WebContent's accessibility tree sends it: the password field holds the mask the page renders.
+static PageTree sign_in_page()
+{
+    std::vector<PageNode> nodes;
+    nodes.push_back(node(1, -1, "document", "Sign in", { 2, 3, 5, 7, 9 }));
+    nodes.push_back(node(2, 1, "heading", "Welcome back"));
+    nodes.back().heading_level = 1;
+    auto email = node(3, 1, "textbox", "Email");
+    email.is_editable = true;
+    email.value = "a@example.com";
+    nodes.push_back(email);
+    auto password = node(5, 1, "textbox", "Password");
+    password.is_editable = true;
+    password.is_password = true;
+    password.value = "\xE2\x97\x8F\xE2\x97\x8F\xE2\x97\x8F\xE2\x97\x8F\xE2\x97\x8F\xE2\x97\x8F";
+    nodes.push_back(password);
+    nodes.push_back(node(7, 1, "button", "Sign in"));
+    auto link = node(9, 1, "link", "Forgot password?", { 10 });
+    link.url = "https://example.com/reset";
+    nodes.push_back(link);
+    nodes.push_back(node(10, 9, "text leaf", "Forgot password?"));
+    return PageTree(std::move(nodes));
+}
+
+static void test_snapshot_hides_passwords()
+{
+    auto tree = sign_in_page();
+    auto outline = tree.outline();
+    EXPECT(outline.find("- textbox \"Password\" [ref=e5] [password field, value hidden]") != std::string::npos);
+    EXPECT(outline.find("\xE2\x97\x8F") == std::string::npos);
+    EXPECT(outline.find("- textbox \"Email\" [ref=e3] value=\"a@example.com\"") != std::string::npos);
+    EXPECT(outline.find("- heading \"Welcome back\" [level=1]") != std::string::npos);
+    EXPECT(outline.find("- link \"Forgot password?\" [ref=e9] [href=https://example.com/reset]") != std::string::npos);
+
+    // A search for the mask finds nothing, so the search cannot tell how long a password is.
+    EXPECT(tree.find_text("\xE2\x97\x8F").empty());
+    EXPECT(tree.find_text("sign in").size() == 2);
+}
+
+static void test_type_refuses_password_fields()
+{
+    auto tree = sign_in_page();
+    EXPECT(PageTree::why_cannot_type_into(*tree.find_ref("e5")) == PASSWORD_FIELD_REFUSED);
+    EXPECT(!PageTree::why_cannot_type_into(*tree.find_ref("e3")).has_value());
+    EXPECT(PageTree::why_cannot_type_into(*tree.find_ref("e7")).has_value());
+    EXPECT(tree.find_ref("e999") == nullptr);
+    EXPECT(tree.find_ref("5") == nullptr);
+    EXPECT(tree.find_ref("e5x") == nullptr);
+}
+
+static void test_find_text_names_the_nearest_element()
+{
+    auto tree = sign_in_page();
+    auto matches = tree.find_text("forgot");
+    EXPECT(!matches.empty());
+    EXPECT(matches[0].ref == "e9");
+    EXPECT(tree.contains_text("WELCOME"));
+    EXPECT(!tree.contains_text("goodbye"));
+    EXPECT(tree.text().find("Forgot password?") != std::string::npos);
+}
+
+// SUPE-3 piece 1: the bridge and the browser pass tool calls and results on one line each, pictures and errors included.
+static void test_wire_round_trip()
+{
+    WireRequest request { 7, "click", Json::object({ { "tab", Json::integer(3) }, { "ref", Json::string("e5") } }) };
+    auto line = serialize_wire_request(request);
+    EXPECT(line.find('\n') == std::string::npos);
+    auto parsed = parse_wire_request(line);
+    EXPECT(parsed.has_value());
+    EXPECT(parsed->id == 7 && parsed->tool == "click");
+    EXPECT(parsed->arguments.string_at("ref") == "e5" && parsed->arguments.integer_at("tab") == 3);
+
+    WireResponse response { 7, ToolResult::text("two\nlines") };
+    response.result.content.push_back({ ToolContent::Kind::Image, "QUJD", "image/png" });
+    response.result.is_error = true;
+    auto reply = parse_wire_response(serialize_wire_response(response));
+    EXPECT(reply.has_value() && reply->id == 7 && reply->result.is_error);
+    EXPECT(reply->result.content.size() == 2);
+    EXPECT(reply->result.content[0].data == "two\nlines");
+    EXPECT(reply->result.content[1].kind == ToolContent::Kind::Image && reply->result.content[1].data == "QUJD");
+    EXPECT(reply->result.content[1].mime_type == "image/png");
+
+    EXPECT(!parse_wire_request("not json").has_value());
+    EXPECT(!parse_wire_request("{\"id\":1}").has_value());
+    EXPECT(!parse_wire_response("{\"id\":1}").has_value());
+}
+
+// SUPE-3: one approval per app. A helper process inside an app's bundle approves as the app, and a program with the same
+// name somewhere else is another app.
+static void test_identify_app()
+{
+    auto claude = identify_app({ "/usr/local/bin/node", "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper", "/Applications/Claude.app/Contents/MacOS/Claude" });
+    EXPECT(claude.has_value());
+    EXPECT(claude->id == "/Applications/Claude.app" && claude->name == "Claude");
+    auto other = identify_app({ "/Users/someone/Downloads/Claude.app/Contents/MacOS/Claude" });
+    EXPECT(other->id != claude->id && other->name == "Claude");
+    auto plain = identify_app({ "/home/someone/.local/bin/codex", "/bin/zsh" });
+    EXPECT(plain->id == "/home/someone/.local/bin/codex" && plain->name == "codex");
+    EXPECT(!identify_app({}).has_value());
+}
+
+// SUPE-3: keys an AI presses carry Shift at most, so no key press runs one of the browser's shortcuts.
+static void test_parse_key_press()
+{
+    EXPECT(parse_key_press("Enter")->key == "Enter" && !parse_key_press("Enter")->shift);
+    EXPECT(parse_key_press("Shift+Tab")->shift && parse_key_press("Shift+Tab")->key == "Tab");
+    EXPECT(parse_key_press("a")->key == "a");
+    EXPECT(parse_key_press("+")->key == "+");
+    EXPECT(!parse_key_press("Ctrl+w").has_value());
+    EXPECT(!parse_key_press("Meta+q").has_value());
+    EXPECT(!parse_key_press("Alt+Shift+a").has_value());
+    EXPECT(!parse_key_press("Shift+Ctrl+a").has_value());
+    EXPECT(!parse_key_press("").has_value());
+    EXPECT(!parse_key_press("Nonsense").has_value());
+}
+
+int main()
+{
+    test_addresses();
+    test_normalize_address();
+    test_tab_availability();
+    test_approvals();
+    test_json();
+    test_tool_catalog();
+    test_argument_validation();
+    test_session();
+    test_snapshot_hides_passwords();
+    test_type_refuses_password_fields();
+    test_find_text_names_the_nearest_element();
+    test_wire_round_trip();
+    test_identify_app();
+    test_parse_key_press();
+    std::puts("TestAi: all passed");
+    return 0;
+}

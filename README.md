@@ -50,6 +50,9 @@ Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's defaul
 
 ![Content blocking settings showing the active uBO-compatible engine and default filter lists](docs/screenshots/content-blocking.png)
 
+### AI connection (off until you turn it on)
+Apps such as Claude Desktop can read your tabs and click, type and open tabs through one Model Context Protocol connection. Turn **AI** on in `about:settings` → Superbird, then add `Superbird --mcp` to the app's MCP servers (the **AI connections…** command in the Command Palette shows the exact setting). Each app asks for your approval once, and then reaches the tabs of normal windows. Private windows, Superbird's own pages, local files and password fields stay hidden, and a **Stop** button on the tab takes an app's approval back.
+
 ### Modular by Design
 Every feature lives behind its own toggle in `about:settings#superbird`. Turn a module off and it leaves zero UI clutter behind — or strip modules out at compile time with `-DSUPERBIRD_MODULE_<NAME>=OFF`. You can also configure per-module options and custom keyboard shortcuts from the same page.
 

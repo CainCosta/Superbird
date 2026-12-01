@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:21:02 -0600
+Subject: [PATCH] Hub: Let the UI ask a page to edit a text field or choose an
+ option
+
+The Hub already passes accessibility actions from the UI to a page. Text actions
+(insert and delete text, choose an option, move the caret) could only come from
+WebContent's own tests, so a module of the UI could not fill in a form field.
+
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+index 2e5619934..c20b2f764 100644
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -1449,6 +1449,14 @@ void ConnectionFromUI::view_perform_accessibility_action(u64 view_id, i64 node_i
+     }
+ }
+ 
++void ConnectionFromUI::view_perform_accessibility_text_action(u64 view_id, i64 node_id, String action, i32 offset_start, i32 offset_end, String text)
++{
++    if (auto* view = find_view(view_id)) {
++        view->perform_accessibility_text_action(node_id, action, offset_start, offset_end, text);
++        view->push_state_to_ui();
++    }
++}
++
+ void ConnectionFromUI::view_clear_node_picker(u64 view_id)
+ {
+     if (auto* view = find_view(view_id)) {
+diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
+index 04e4f7200..3612e5d25 100644
+--- a/Services/Hub/ConnectionFromUI.h
++++ b/Services/Hub/ConnectionFromUI.h
+@@ -231,6 +231,7 @@ private:
+     virtual void view_report_website_issue(u64 view_id) override;
+     virtual void view_request_accessibility_tree(u64 view_id) override;
+     virtual void view_perform_accessibility_action(u64 view_id, i64 node_id, String action) override;
++    virtual void view_perform_accessibility_text_action(u64 view_id, i64 node_id, String action, i32 offset_start, i32 offset_end, String text) override;
+     virtual void view_clear_node_picker(u64 view_id) override;
+     virtual void view_node_picker_hover(u64 view_id, Web::DevicePixelPoint position) override;
+     virtual void view_node_picker_pick(u64 view_id, Web::DevicePixelPoint position) override;
+diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
+index 884af850d..b4e228281 100644
+--- a/Services/Hub/HubServer.ipc
++++ b/Services/Hub/HubServer.ipc
+@@ -307,6 +307,7 @@ endpoint HubServer
+     view_report_website_issue(u64 view_id) =|
+     view_request_accessibility_tree(u64 view_id) =|
+     view_perform_accessibility_action(u64 view_id, i64 node_id, String action) =|
++    view_perform_accessibility_text_action(u64 view_id, i64 node_id, String action, i32 offset_start, i32 offset_end, String text) =|
+     view_clear_node_picker(u64 view_id) =|
+     view_node_picker_hover(u64 view_id, Web::DevicePixelPoint position) =|
+     view_node_picker_pick(u64 view_id, Web::DevicePixelPoint position) =|
+diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
+index 195ebcc7d..b9a601eed 100644
+--- a/UI/Qt/RemoteView.h
++++ b/UI/Qt/RemoteView.h
+@@ -183,6 +183,7 @@ public:
+     void report_website_issue() { HubConnection::the().async_view_report_website_issue(view_id()); }
+     void request_accessibility_tree() { HubConnection::the().async_view_request_accessibility_tree(view_id()); }
+     void perform_accessibility_action(i64 node_id, String action) { HubConnection::the().async_view_perform_accessibility_action(view_id(), node_id, move(action)); }
++    void perform_accessibility_text_action(i64 node_id, String action, i32 offset_start, i32 offset_end, String text) { HubConnection::the().async_view_perform_accessibility_text_action(view_id(), node_id, move(action), offset_start, offset_end, move(text)); }
+     void clear_node_picker() { HubConnection::the().async_view_clear_node_picker(view_id()); }
+     bool is_node_picker_active() const { return m_state.is_node_picker_active; }
+     void node_picker_hover(Web::DevicePixelPoint device_pixel_point) { HubConnection::the().async_view_node_picker_hover(view_id(), move(device_pixel_point)); }
