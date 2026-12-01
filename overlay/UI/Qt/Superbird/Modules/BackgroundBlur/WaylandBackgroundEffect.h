@@ -12,6 +12,7 @@
 #include <AK/kmalloc.h>
 
 #include <QRegion>
+#include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurPlatform.h>
 
 class QWindow;
 struct ext_background_effect_manager_v1;
@@ -58,27 +59,25 @@ private:
 
 // The blur behind one window's surface. A surface can have only one effect object, so each window has one of these, and
 // it starts over whenever Qt gives the window a new surface.
-class WaylandWindowBlur {
-    AK_MAKE_NONCOPYABLE(WaylandWindowBlur);
-    AK_MAKE_NONMOVABLE(WaylandWindowBlur);
-
+class WaylandWindowBlur final : public WindowBlur {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    WaylandWindowBlur() = default;
-    ~WaylandWindowBlur();
+    explicit WaylandWindowBlur(QWidget& window)
+        : m_window(window)
+    {
+    }
+    virtual ~WaylandWindowBlur() override;
 
-    // Blurs what lies behind this region of the window, in the window's logical coordinates, from the surface's next
-    // commit on. An empty region blurs nothing.
-    void set_region(QWindow&, QRegion const&);
-
-    // Stops the blur from the surface's next commit on.
-    void clear();
+    // In the window's logical coordinates, which are the surface's. An empty region blurs nothing. The blur region is
+    // double-buffered state of the surface, so it takes effect with the frame Qt commits next.
+    virtual void set_region(QRegion const&) override;
 
     // The window's surface went away, or is about to. Its effect object goes with it.
-    void surface_lost();
+    virtual void surface_lost() override;
 
 private:
+    QWidget& m_window;
     wl_surface* m_surface { nullptr };
     ext_background_effect_surface_v1* m_effect { nullptr };
     QRegion m_region;

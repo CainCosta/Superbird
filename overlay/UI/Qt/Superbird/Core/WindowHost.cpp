@@ -201,6 +201,15 @@ String WindowHost::module_option(StringView module_id, StringView option_id)
     return {};
 }
 
+bool WindowHost::wants_translucent_window() const
+{
+#if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
+    return BackgroundBlurModule::wants_translucent_window();
+#else
+    return false;
+#endif
+}
+
 bool WindowHost::module_option_is_on(StringView module_id, StringView option_id)
 {
     return module_option(module_id, option_id) == "true"sv;

@@ -165,13 +165,32 @@ if (SUPERBIRD_MODULE_SWIPE_NAVIGATION)
     endif()
 endif()
 
-if (SUPERBIRD_MODULE_BACKGROUND_BLUR AND LINUX AND NOT ANDROID AND WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER_FOUND)
+# Wayland blur needs the Wayland client library and scanner. macOS has AppKit's vibrancy.
+set(SUPERBIRD_HAS_WAYLAND_BLUR OFF)
+if (LINUX AND NOT ANDROID AND WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER_FOUND)
+    set(SUPERBIRD_HAS_WAYLAND_BLUR ON)
+endif()
+if (SUPERBIRD_MODULE_BACKGROUND_BLUR AND (APPLE OR SUPERBIRD_HAS_WAYLAND_BLUR))
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_BACKGROUND_BLUR=1)
     target_sources(ladybird_impl PRIVATE
         Superbird/Modules/BackgroundBlur/BackgroundBlurModel.cpp
         Superbird/Modules/BackgroundBlur/BackgroundBlurModel.h
         Superbird/Modules/BackgroundBlur/BackgroundBlurModule.cpp
         Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h
+        Superbird/Modules/BackgroundBlur/BackgroundBlurPlatform.h
+    )
+endif()
+
+if (SUPERBIRD_MODULE_BACKGROUND_BLUR AND APPLE)
+    target_sources(ladybird_impl PRIVATE Superbird/Modules/BackgroundBlur/BackgroundBlurPlatformMac.mm)
+    set_source_files_properties(
+        Superbird/Modules/BackgroundBlur/BackgroundBlurPlatformMac.mm
+        PROPERTIES COMPILE_FLAGS "-fobjc-arc"
+    )
+endif()
+
+if (SUPERBIRD_MODULE_BACKGROUND_BLUR AND SUPERBIRD_HAS_WAYLAND_BLUR)
+    target_sources(ladybird_impl PRIVATE
         Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.cpp
         Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.h
     )

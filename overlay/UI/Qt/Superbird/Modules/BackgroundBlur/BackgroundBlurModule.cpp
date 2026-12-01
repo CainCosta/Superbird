@@ -10,7 +10,7 @@
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModel.h>
 #include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h>
-#include <UI/Qt/Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.h>
+#include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurPlatform.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
@@ -141,7 +141,7 @@ ModuleInfo BackgroundBlurModule::module_info()
     return {
         .id = MODULE_ID,
         .name = "Background Blur"sv,
-        .description = "Make the tab strip, toolbar and sidebar see-through, with the desktop blurred behind them. Needs a Wayland compositor that supports background effects (ext-background-effect-v1), such as Hyprland. Elsewhere the chrome stays solid."sv,
+        .description = "Make the tab strip, toolbar and sidebar see-through, with the desktop blurred behind them. On macOS, it applies to windows you open after turning it on, and not while Reduce Transparency is on. On Linux, it needs a Wayland compositor that supports background effects (ext-background-effect-v1), such as Hyprland. Elsewhere the chrome stays solid."sv,
         .enabled_by_default = false,
         .options = OPTIONS.span(),
     };
@@ -160,10 +160,8 @@ BackgroundBlurModule::BackgroundBlurModule(Ladybird::BrowserWindow& window)
 
 BackgroundBlurModule::~BackgroundBlurModule()
 {
-    if (m_capabilities_observer != 0) {
-        if (auto* manager = WaylandBackgroundEffectManager::the())
-            manager->remove_capabilities_observer(m_capabilities_observer);
-    }
+    if (m_capabilities_observer != 0)
+        remove_platform_blur_observer(m_capabilities_observer);
     // NB: The window is going away too, so it doesn't repaint.
     uninstall(RepaintWindow::No);
     delete m_event_filter.data();
@@ -190,8 +188,17 @@ void BackgroundBlurModule::on_active_tab_changed(Ladybird::Tab*)
     chrome_changed();
 }
 
+bool BackgroundBlurModule::wants_translucent_window()
+{
+    return ModuleRegistry::the().is_enabled(MODULE_ID) && platform_can_blur();
+}
+
 bool BackgroundBlurModule::decorations_are_in_surface() const
 {
+#if defined(AK_OS_MACOS)
+    // NB: The window's contents fill its whole frame on macOS, title bar included.
+    return false;
+#else
     // NB: Without a frame of our own, and with a compositor that draws no frame either, Qt draws its own frame into the
     //     window's surface, and the window's contents lie inset in it. Such compositors don't blur, but a compositor
     //     that blurs and draws no frame would get the blur in the wrong place, so the chrome stays solid there.
@@ -199,18 +206,19 @@ bool BackgroundBlurModule::decorations_are_in_surface() const
         return false;
     auto* window_handle = m_window.windowHandle();
     return window_handle && !window_handle->frameMargins().isNull();
+#endif
 }
 
 void BackgroundBlurModule::update_state()
 {
     auto enabled = ModuleRegistry::the().is_enabled(MODULE_ID);
 
-    // NB: The compositor is asked for its globals only once someone wants the blur.
-    auto* manager = enabled ? WaylandBackgroundEffectManager::the() : nullptr;
-    if (manager && m_capabilities_observer == 0)
-        m_capabilities_observer = manager->on_capabilities_changed([this] { update_state(); });
+    // NB: On Wayland, the compositor is asked for its globals only once someone wants the blur.
+    auto can_blur = enabled && platform_can_blur();
+    if (enabled && m_capabilities_observer == 0)
+        m_capabilities_observer = on_platform_blur_changed([this] { update_state(); });
 
-    if (enabled && manager && !m_event_filter) {
+    if (enabled && !m_event_filter) {
         auto* filter = new BackgroundBlurEventFilter(m_window, *this);
         m_event_filter = filter;
         m_window.installEventFilter(filter);
@@ -225,7 +233,7 @@ void BackgroundBlurModule::update_state()
     auto blurs = should_blur({
         .module_enabled = enabled,
         .window_is_translucent = m_window.testAttribute(Qt::WA_TranslucentBackground),
-        .compositor_blurs = manager && manager->can_blur(),
+        .compositor_blurs = can_blur,
         .increased_contrast = Ladybird::Theme::has_increased_contrast(),
         .decorations_in_surface = decorations_are_in_surface(),
     });
@@ -242,7 +250,7 @@ void BackgroundBlurModule::install()
         return;
     }
 
-    m_blur = make<WaylandWindowBlur>();
+    m_blur = WindowBlur::create(m_window);
     auto* layer = new ChromeFadeLayer(*this, m_window);
     m_layer = layer;
 
@@ -321,9 +329,8 @@ QRegion BackgroundBlurModule::chrome_region()
 
 void BackgroundBlurModule::chrome_painted(QRegion const& chrome)
 {
-    auto* window_handle = m_window.windowHandle();
-    if (m_blur && window_handle)
-        m_blur->set_region(*window_handle, chrome);
+    if (m_blur)
+        m_blur->set_region(chrome);
 }
 
 }

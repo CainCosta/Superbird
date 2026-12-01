@@ -69,6 +69,10 @@ public:
     // The first of them, as the platform writes it ("⌘K"), or nothing.
     static QString shortcut_text(StringView command_id);
 
+    // Whether this window's modules want it made with a surface that has alpha, as macOS decides that only as a window
+    // is made. Asked by the window before it makes its native window.
+    bool wants_translucent_window() const;
+
     // Lets the modules of the window showing this view add to a link's context menu.
     static void extend_link_context_menu(Ladybird::RemoteView&, Ladybird::Menu&, URL::URL const&);
     // Lets the modules of the window showing this view add to an editable field's context menu.

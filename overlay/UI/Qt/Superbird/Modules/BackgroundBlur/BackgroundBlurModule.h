@@ -26,17 +26,19 @@ namespace Superbird {
 class ModuleRegistry;
 
 namespace BackgroundBlur {
-class WaylandWindowBlur;
+class WindowBlur;
 }
 
 inline constexpr StringView BACKGROUND_BLUR_MODULE_ID = "background_blur"sv;
 
-// Background Blur: the window's tab strip, toolbar and sidebar turn see-through, and the desktop's compositor blurs
-// what lies behind them, through the ext-background-effect-v1 Wayland protocol. The page stays opaque.
+// Background Blur: the window's tab strip, toolbar and sidebar turn see-through, and the desktop blurs what lies behind
+// them: the compositor through the ext-background-effect-v1 Wayland protocol, or AppKit's vibrancy on macOS. The page
+// stays opaque.
 //
 // The chrome paints as it always does. Over it, a layer that takes no input fades every pixel of the chrome by the same
 // amount, so whatever the chrome draws in whatever order, it all turns equally see-through. Where the compositor can't
-// blur (X11, a compositor without the protocol, or one that withdrew its blur), the chrome stays opaque.
+// blur (X11, a compositor without the protocol, one that withdrew its blur, or Reduce Transparency on macOS), the chrome
+// stays opaque.
 class BackgroundBlurModule final : public SuperbirdModule {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -44,6 +46,9 @@ public:
     static constexpr StringView MODULE_ID = BACKGROUND_BLUR_MODULE_ID;
     static ModuleInfo module_info();
     static void register_actions(ModuleRegistry&);
+
+    // Whether a window about to be made should get a surface with alpha. macOS gives a window one only as it's made.
+    static bool wants_translucent_window();
 
     explicit BackgroundBlurModule(Ladybird::BrowserWindow&);
     virtual ~BackgroundBlurModule() override;
@@ -83,7 +88,7 @@ private:
     Ladybird::BrowserWindow& m_window;
     QPointer<QWidget> m_layer;
     QPointer<QObject> m_event_filter;
-    OwnPtr<BackgroundBlur::WaylandWindowBlur> m_blur;
+    OwnPtr<BackgroundBlur::WindowBlur> m_blur;
     u64 m_capabilities_observer { 0 };
     u8 m_chrome_opacity { 255 };
 };
