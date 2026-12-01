@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
@@ -19,16 +20,25 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QSaveFile>
+#include <QTemporaryFile>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTextCursor>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <csignal>
+#if defined(Q_OS_MACOS)
+#    include <sys/xattr.h>
+#endif
 #include <map>
 #include <memory>
 #include <unistd.h>
@@ -38,6 +48,22 @@ namespace Superbird {
 using namespace Ai;
 
 namespace {
+
+// How long an agent has to start (fetch its adapter, answer, open a session) before the pane gives up on it. A sign-in
+// the person is doing has no limit; they can cancel it.
+constexpr int START_TIMEOUT_MS = 3 * 60'000;
+// How long an ended agent has to quit before it is made to.
+constexpr int KILL_AFTER_MS = 3000;
+// A line from an agent is a message; no honest one comes close to this size.
+constexpr qsizetype MAX_LINE_BYTES = 32 * 1024 * 1024;
+
+// Bold by its font, not by markup, which a label may show as written.
+void make_bold(QLabel* label)
+{
+    auto font = label->font();
+    font.setBold(true);
+    label->setFont(font);
+}
 
 Optional<ByteString> folders_path()
 {
@@ -63,10 +89,44 @@ void save_folders(AgentFolders const& folders)
     auto path = folders_path();
     if (!path.has_value())
         return;
-    QFile file(QString::fromUtf8(path->characters()));
-    QDir().mkpath(QFileInfo(file).absolutePath());
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        file.write(QByteArray::fromStdString(folders.to_json()));
+    // NB: Written whole or not at all, so a crash cannot leave the file half written.
+    QSaveFile file(QString::fromUtf8(path->characters()));
+    QDir().mkpath(QFileInfo(file.fileName()).absolutePath());
+    if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray::fromStdString(folders.to_json())) < 0 || !file.commit())
+        dbgln("AI pane: could not save the agents' folders");
+}
+
+QString shell_quoted(std::string const& text)
+{
+    auto quoted = QString::fromStdString(text);
+    quoted.replace("'", "'\\''");
+    return "'" + quoted + "'";
+}
+
+// Runs an agent's own sign-in command in a terminal window, where it can open the browser and read what the person
+// types. Returns whether a terminal was opened.
+bool run_in_terminal(std::vector<std::string> const& command)
+{
+    QStringList words;
+    for (auto const& word : command)
+        words << shell_quoted(word);
+    // NB: A new file with a name no one can guess, made for its owner alone, so another user cannot put one in its place.
+    QTemporaryFile script(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).filePath("superbird-sign-in-XXXXXX.command"));
+    script.setAutoRemove(false);
+    if (!script.open())
+        return false;
+    auto path = script.fileName();
+    script.write(QString("#!/bin/sh\n%1\necho\necho 'You can close this window and go back to Superbird.'\nrm -f %2\n").arg(words.join(' '), shell_quoted(path.toStdString())).toUtf8());
+    script.close();
+    script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#if defined(Q_OS_MACOS)
+    // NB: macOS marks files the browser writes as downloaded, and then refuses to open a script so marked; this one is
+    //     the browser's own.
+    ::removexattr(QFile::encodeName(path).constData(), "com.apple.quarantine", 0);
+    return QProcess::startDetached("/usr/bin/open", { "-a", "Terminal", path });
+#else
+    return QProcess::startDetached("x-terminal-emulator", { "-e", path });
+#endif
 }
 
 // The setting that lets an agent reach the browser: the same superbird-mcp that apps such as Claude Desktop use.
@@ -143,9 +203,13 @@ public:
         permission_layout->setContentsMargins(0, 0, 0, 0);
         m_permission_title = new QLabel;
         m_permission_title->setWordWrap(true);
-        m_permission_detail = new QLabel;
-        m_permission_detail->setWordWrap(true);
-        m_permission_detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_permission_title->setTextFormat(Qt::PlainText);
+        make_bold(m_permission_title);
+        // NB: The whole of what the agent will do, as written, in a box that scrolls, so nothing is cut off or hidden.
+        m_permission_detail = new QPlainTextEdit;
+        m_permission_detail->setReadOnly(true);
+        m_permission_detail->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        m_permission_detail->setMaximumHeight(180);
         m_permission_buttons = new QHBoxLayout;
         permission_layout->addWidget(m_permission_title);
         permission_layout->addWidget(m_permission_detail);
@@ -160,13 +224,34 @@ public:
         input_row->addWidget(m_input, 1);
         m_send = new QPushButton("Send");
         QObject::connect(m_send, &QPushButton::clicked, this, [this] {
-            if (m_client && m_client->state() == AcpClient::State::Working)
+            auto state = m_client ? m_client->state() : AcpClient::State::NotStarted;
+            if (state == AcpClient::State::Working) {
                 m_client->stop();
-            else
+            } else if (state == AcpClient::State::Starting || state == AcpClient::State::NeedsSignIn) {
+                // Gives up on a start or a sign-in that is taking too long, such as a browser sign-in left unfinished.
+                end_process();
+                note(QString("Stopped starting %1.").arg(agent_name()));
+                refresh();
+            } else {
                 send();
+            }
         });
         input_row->addWidget(m_send);
         layout->addLayout(input_row);
+
+        m_start_timer = new QTimer(this);
+        m_start_timer->setSingleShot(true);
+        QObject::connect(m_start_timer, &QTimer::timeout, this, [this] {
+            if (!m_client || m_client->state() != AcpClient::State::Starting || m_signing_in)
+                return;
+            // The agent is ended, not only given up on, so it cannot go on later.
+            end_process();
+            note(QString("%1 did not answer. Check your internet connection and try again.").arg(agent_name()));
+            refresh();
+        });
+
+        // NB: The pane sits in a window whose background is see-through, so it paints its own.
+        setAutoFillBackground(true);
 
         m_folders = load_folders();
         refresh();
@@ -186,6 +271,8 @@ private:
             start ? QString::fromStdString(*start) : QDir::homePath());
         if (chosen.isEmpty())
             return;
+        // NB: Read again first, so the folder another agent or window chose since is kept.
+        m_folders = load_folders();
         m_folders.set_folder(std::string(m_agent.id), chosen.toStdString());
         save_folders(m_folders);
         // The agent works in one folder for its whole session, so a new folder starts a new session.
@@ -210,13 +297,13 @@ private:
         if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
             // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it.
             start_process();
-            m_queued = text;
+            m_queued = { text };
             return;
         }
         if (m_client->state() == AcpClient::State::Ready)
             m_client->send_prompt(text.toStdString());
         else
-            m_queued = text;
+            m_queued << text;
     }
 
     void say(QString const& who, QString const& text)
@@ -225,8 +312,9 @@ private:
         QTextCursor cursor = m_transcript->textCursor();
         QTextCharFormat bold;
         bold.setFontWeight(QFont::Bold);
+        // A blank line between one speaker and the next.
         if (!m_transcript->document()->isEmpty())
-            cursor.insertText("\n");
+            cursor.insertText(m_transcript->document()->toPlainText().endsWith('\n') ? "\n" : "\n\n", QTextCharFormat());
         cursor.insertText(who + "\n", bold);
         cursor.insertText(text + "\n");
         scroll_to_end();
@@ -265,11 +353,11 @@ private:
         QString status;
         switch (state) {
         case AcpClient::State::NotStarted:
-            status = folder ? QString("%1 starts when you send a message. It works in this folder and asks before each command.").arg(agent_name())
-                            : QString("Choose the folder %1 works in. It reads and changes files only there, and asks before each command.").arg(agent_name());
+            status = folder ? QString("%1 starts when you send a message. It works in this folder, in its mode that asks before running commands and changing files.").arg(agent_name())
+                            : QString("Choose the folder %1 works in. It runs in its mode that asks before running commands and changing files.").arg(agent_name());
             break;
         case AcpClient::State::Starting:
-            status = QString("Starting %1…").arg(agent_name());
+            status = m_signing_in ? QString("Waiting for you to finish signing in to %1…").arg(agent_name()) : QString("Starting %1…").arg(agent_name());
             break;
         case AcpClient::State::NeedsSignIn:
             status = QString("%1 needs you to sign in. It keeps the sign-in itself; Superbird keeps nothing.").arg(agent_name());
@@ -285,8 +373,18 @@ private:
             break;
         }
         m_status->setText(status);
-        m_send->setText(state == AcpClient::State::Working ? "Stop" : "Send");
+        m_send->setText(state == AcpClient::State::Working ? "Stop" : (state == AcpClient::State::Starting || state == AcpClient::State::NeedsSignIn) ? "Cancel" : "Send");
         m_sign_in_box->setVisible(state == AcpClient::State::NeedsSignIn);
+        if (state == AcpClient::State::Starting && !m_signing_in) {
+            if (!m_start_timer->isActive())
+                m_start_timer->start(START_TIMEOUT_MS);
+        } else {
+            m_start_timer->stop();
+        }
+        if (state != AcpClient::State::Starting)
+            m_signing_in = false;
+        // NB: The pane sits in a see-through window, so a change of size repaints it whole rather than over itself.
+        update();
     }
 
     void start_process()
@@ -301,7 +399,8 @@ private:
                 m_process->write(line.data(), static_cast<qint64>(line.size()));
             }
         }));
-        m_process = new QProcess(this);
+        // NB: Not a child of the page: an ended agent is left to quit, and its process is deleted when it has.
+        m_process = new QProcess;
         auto arguments = acp_launch_arguments(m_agent);
         // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,
         //     nvm), and the usual Homebrew folders are added in case their shell setup lives somewhere it does not read.
@@ -345,13 +444,23 @@ private:
     void end_process()
     {
         if (m_process) {
-            m_process->disconnect(this);
-            auto pid = m_process->processId();
-            if (pid > 0)
-                ::kill(-static_cast<pid_t>(pid), SIGTERM);
-            m_process->closeWriteChannel();
-            m_process->deleteLater();
+            auto* process = m_process;
             m_process = nullptr;
+            process->disconnect(this);
+            auto pid = static_cast<pid_t>(process->processId());
+            process->closeWriteChannel();
+            if (pid > 0 && process->state() != QProcess::NotRunning) {
+                ::kill(-pid, SIGTERM);
+                // An agent that does not quit when asked is made to; its process is deleted once it has.
+                QObject::connect(process, &QProcess::finished, process, &QObject::deleteLater);
+                QPointer<QProcess> watched = process;
+                QTimer::singleShot(KILL_AFTER_MS, process, [watched, pid] {
+                    if (watched && watched->state() != QProcess::NotRunning)
+                        ::kill(-pid, SIGKILL);
+                });
+            } else {
+                process->deleteLater();
+            }
         }
         m_client.reset();
         m_buffer.clear();
@@ -360,11 +469,20 @@ private:
         m_titles.clear();
         m_permission_box->hide();
         m_in_agent_text = false;
+        m_signing_in = false;
+        m_start_timer->stop();
     }
 
     void read_output()
     {
         m_buffer += m_process->readAllStandardOutput();
+        if (m_buffer.size() > MAX_LINE_BYTES && m_buffer.indexOf('\n') < 0) {
+            if (m_client)
+                m_client->process_ended(QString("%1 sent more than Superbird reads at once, so it was stopped.").arg(agent_name()).toStdString());
+            end_process();
+            refresh();
+            return;
+        }
         qsizetype newline;
         while (m_client && (newline = m_buffer.indexOf('\n')) >= 0) {
             auto line = m_buffer.left(newline);
@@ -377,9 +495,20 @@ private:
 
     void on_state_changed() override
     {
+        // NB: An agent that failed (one that refused the mode that asks first) is ended, after this call returns, as
+        //     its client is deleted with it.
+        if (m_client && m_client->state() == AcpClient::State::Failed && m_process) {
+            QTimer::singleShot(0, this, [this] {
+                if (m_client && m_client->state() == AcpClient::State::Failed && m_process) {
+                    end_process();
+                    refresh();
+                }
+            });
+        }
         refresh();
         if (m_client && m_client->state() == AcpClient::State::Ready && !m_queued.isEmpty()) {
-            auto text = m_queued;
+            // Everything sent while the agent was busy goes as one message, in order.
+            auto text = m_queued.join("\n\n");
             m_queued.clear();
             m_client->send_prompt(text.toStdString());
         }
@@ -391,15 +520,56 @@ private:
             delete item->widget();
             delete item;
         }
+        bool runs_in_terminal = false;
         for (auto const& method : methods) {
             auto* button = new QPushButton(QString::fromStdString(method.name));
             button->setToolTip(QString::fromStdString(method.description));
             auto id = method.id;
-            QObject::connect(button, &QPushButton::clicked, this, [this, id] {
-                if (m_client)
-                    m_client->sign_in(id);
+            auto command = method.terminal_command;
+            runs_in_terminal = runs_in_terminal || !command.empty();
+            // A sign-in with an API key takes the key here; it goes to the agent and Superbird keeps nothing.
+            QLineEdit* key_field = nullptr;
+            if (method.takes_api_key) {
+                key_field = new QLineEdit;
+                key_field->setEchoMode(QLineEdit::Password);
+                key_field->setPlaceholderText("API key (or leave empty to use the one in your shell)");
+                m_sign_in_layout->addWidget(key_field);
+            }
+            QPointer<QLineEdit> key = key_field;
+            QObject::connect(button, &QPushButton::clicked, this, [this, id, command, key] {
+                if (!m_client)
+                    return;
+                if (!command.empty()) {
+                    // The agent's sign-in runs in a terminal; the person comes back and presses Try again.
+                    if (!run_in_terminal(command))
+                        note("Superbird could not open a terminal for the sign-in.");
+                    else
+                        note(QString("Finish signing in in the Terminal window, then press Try again."));
+                    return;
+                }
+                m_signing_in = true;
+                std::string api_key;
+                if (key) {
+                    api_key = key->text().trimmed().toStdString();
+                    key->clear();
+                }
+                m_client->sign_in(id, std::move(api_key));
             });
             m_sign_in_layout->addWidget(button);
+        }
+        if (methods.empty() || runs_in_terminal) {
+            if (methods.empty()) {
+                auto* help = new QLabel(QString("Sign in to %1 in a terminal (run %2 there), then try again.").arg(agent_name(), m_agent.id == std::string_view("codex") ? "codex login" : "claude"));
+                help->setWordWrap(true);
+                help->setTextFormat(Qt::PlainText);
+                m_sign_in_layout->addWidget(help);
+            }
+            auto* retry = new QPushButton("Try again");
+            QObject::connect(retry, &QPushButton::clicked, this, [this] {
+                if (m_client)
+                    m_client->retry_after_sign_in();
+            });
+            m_sign_in_layout->addWidget(retry);
         }
         refresh();
     }
@@ -436,15 +606,23 @@ private:
 
     void on_permission_request(AcpPermissionRequest const& request) override
     {
-        m_permission_title->setText(QString("<b>%1 asks to:</b> %2").arg(agent_name(), QString::fromStdString(request.title).toHtmlEscaped()));
-        m_permission_detail->setText(QString::fromStdString(request.detail));
+        m_permission_title->setText(QString("%1 asks to: %2").arg(agent_name(), QString::fromStdString(request.title)));
+        m_permission_detail->setPlainText(QString::fromStdString(request.detail));
         m_permission_detail->setVisible(!request.detail.empty());
         while (auto* item = m_permission_buttons->takeAt(0)) {
-            delete item->widget();
+            // NB: Later, as the click of one of these buttons may be what showed this question.
+            if (auto* widget = item->widget()) {
+                widget->hide();
+                widget->deleteLater();
+            }
             delete item;
         }
         for (auto const& option : request.options) {
             auto* button = new QPushButton(QString::fromStdString(option.kind == "allow_once" ? "Allow" : "Deny"));
+            // NB: Off for a moment, so the second click of a double click on the last question's buttons does not
+            //     answer this one unread.
+            button->setEnabled(false);
+            QTimer::singleShot(std::max(QApplication::doubleClickInterval(), 400), button, [button] { button->setEnabled(true); });
             auto id = option.id;
             QObject::connect(button, &QPushButton::clicked, this, [this, id] {
                 m_permission_box->hide();
@@ -471,7 +649,9 @@ private:
     QProcess* m_process { nullptr };
     QByteArray m_buffer;
     QByteArray m_errors;
-    QString m_queued;
+    QStringList m_queued;
+    bool m_signing_in { false };
+    QTimer* m_start_timer { nullptr };
     std::map<std::string, std::string> m_titles;
     bool m_in_agent_text { false };
 
@@ -483,7 +663,7 @@ private:
     QVBoxLayout* m_sign_in_layout { nullptr };
     QWidget* m_permission_box { nullptr };
     QLabel* m_permission_title { nullptr };
-    QLabel* m_permission_detail { nullptr };
+    QPlainTextEdit* m_permission_detail { nullptr };
     QHBoxLayout* m_permission_buttons { nullptr };
     InputBox* m_input { nullptr };
     QPushButton* m_send { nullptr };
@@ -492,6 +672,8 @@ private:
 AcpPane::AcpPane(QWidget* parent)
     : QWidget(parent)
 {
+    // NB: Paints its own background, as the window behind it is see-through.
+    setAutoFillBackground(true);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
