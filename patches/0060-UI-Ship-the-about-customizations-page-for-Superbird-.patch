@@ -1,0 +1,93 @@
+From 2722a325bd5dcadb3cb6f09196b4bb7ba37ba03f Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:54:15 -0600
+Subject: [PATCH] UI: Ship the about:customizations page for Superbird's Themes
+ and Scripts
+
+The page's markup lives with the other about pages, and its script and
+style load from about-pages/customizations/, linked in from the overlay
+the way the New Tab page's are.
+---
+ .../ladybird/about-pages/customizations.html  | 18 ++++++++++++++++++
+ UI/cmake/ResourceFiles.cmake                  | 19 +++++++++++++++++++
+ 2 files changed, 37 insertions(+)
+ create mode 100644 Base/res/ladybird/about-pages/customizations.html
+
+diff --git a/Base/res/ladybird/about-pages/customizations.html b/Base/res/ladybird/about-pages/customizations.html
+new file mode 100644
+index 00000000..e9d6da97
+--- /dev/null
++++ b/Base/res/ladybird/about-pages/customizations.html
+@@ -0,0 +1,18 @@
++<!doctype html>
++<html lang="en">
++    <head>
++        <meta charset="UTF-8" />
++        <title>Themes and Scripts</title>
++        <link rel="icon" type="image/png" href="resource://icons/48x48/app-browser.png" />
++        <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
++        <style>
++            html {
++                color-scheme: light dark;
++            }
++        </style>
++        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/customizations/customizations.css" />
++    </head>
++    <body>
++        <script src="resource://ladybird/about-pages/customizations/customizations.js" type="module"></script>
++    </body>
++</html>
+diff --git a/UI/cmake/ResourceFiles.cmake b/UI/cmake/ResourceFiles.cmake
+index d2c908b7..70c18406 100644
+--- a/UI/cmake/ResourceFiles.cmake
++++ b/UI/cmake/ResourceFiles.cmake
+@@ -30,6 +30,7 @@ set(ABOUT_PAGES
+     bookmarks.html
+     certificate.html
+     crashes.html
++    customizations.html
+     downloads.html
+     history.html
+     licenses.html
+@@ -85,6 +86,19 @@ foreach (resource IN LISTS ABOUT_NEWTAB_RESOURCES)
+ endforeach()
+ set(ABOUT_NEWTAB_RESOURCES ${resolved_about_newtab_resources})
+ 
++# Superbird: the Themes and Scripts module's page, linked in from overlay/ like the New Tab page above.
++set(ABOUT_CUSTOMIZATIONS_RESOURCES
++    customizations.css
++    customizations.js
++)
++list(TRANSFORM ABOUT_CUSTOMIZATIONS_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladybird/about-pages/customizations/")
++set(resolved_about_customizations_resources)
++foreach (resource IN LISTS ABOUT_CUSTOMIZATIONS_RESOURCES)
++    file(REAL_PATH "${resource}" resolved_resource)
++    list(APPEND resolved_about_customizations_resources "${resolved_resource}")
++endforeach()
++set(ABOUT_CUSTOMIZATIONS_RESOURCES ${resolved_about_customizations_resources})
++
+ set(WEB_TEMPLATES
+     directory.html
+     error.html
+@@ -200,6 +214,10 @@ function(copy_resources_to_build base_directory bundle_target)
+         DESTINATION ${base_directory} TARGET ${bundle_target}
+     )
+ 
++    copy_resource_set(ladybird/about-pages/customizations RESOURCES ${ABOUT_CUSTOMIZATIONS_RESOURCES}
++        DESTINATION ${base_directory} TARGET ${bundle_target}
++    )
++
+     copy_resource_set(ladybird/templates RESOURCES ${WEB_TEMPLATES}
+         DESTINATION ${base_directory} TARGET ${bundle_target}
+     )
+@@ -239,6 +257,7 @@ function(install_ladybird_resources destination component)
+     install(FILES ${ABOUT_PAGES} DESTINATION "${destination}/ladybird/about-pages" COMPONENT ${component})
+     install(FILES ${ABOUT_SETTINGS_RESOURCES} DESTINATION "${destination}/ladybird/about-pages/settings" COMPONENT ${component})
+     install(FILES ${ABOUT_NEWTAB_RESOURCES} DESTINATION "${destination}/ladybird/about-pages/newtab" COMPONENT ${component})
++    install(FILES ${ABOUT_CUSTOMIZATIONS_RESOURCES} DESTINATION "${destination}/ladybird/about-pages/customizations" COMPONENT ${component})
+     install(FILES ${WEB_TEMPLATES} DESTINATION "${destination}/ladybird/templates" COMPONENT ${component})
+     if (PDFJS_BUILD_FILES)
+         install(FILES ${PDFJS_BUILD_FILES} DESTINATION "${destination}/ladybird/pdfjs/build" COMPONENT ${component})
+-- 
+2.53.0
+

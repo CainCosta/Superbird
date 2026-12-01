@@ -1,0 +1,233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:42:34 -0600
+Subject: [PATCH] LibWeb: Apply the themes and scripts a person keeps for a
+ site
+
+Superbird keeps per-site themes (UserCSS) and user scripts. The browser
+sends what applies to each web content process as JSON. A theme joins
+the user style sheet, where the page cannot see or remove it, and wins
+over the page's rules because every declaration arrives important. A
+script runs in the page's own JavaScript from the point where the
+content blocker's scriptlets start, before the page's own scripts.
+Private windows' processes are sent their own list.
+
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index d58064862..9f0cdd718 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -574,6 +574,8 @@ set(SOURCES
+     Superbird/Markdown.cpp
+     Superbird/MarkdownDocument.cpp
+     Superbird/PasswordAutofill.cpp
++    Superbird/SiteCustomization.cpp
++    Superbird/SiteCustomizationState.cpp
+     Superbird/ViewerPage.cpp
+     Superbird/XmlTreeView.cpp
+     Loader/FileRequest.cpp
+diff --git a/Libraries/LibWeb/CSS/StyleScope.cpp b/Libraries/LibWeb/CSS/StyleScope.cpp
+index 50e0518d2..585130781 100644
+--- a/Libraries/LibWeb/CSS/StyleScope.cpp
++++ b/Libraries/LibWeb/CSS/StyleScope.cpp
+@@ -29,6 +29,7 @@
+ #include <LibWeb/Loader/ContentBlocker.h>
+ #include <LibWeb/Namespace.h>
+ #include <LibWeb/Page/Page.h>
++#include <LibWeb/Superbird/SiteCustomizationState.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
+ #include <LibWeb/ValueParserRustFFI.h>
+ 
+@@ -292,7 +293,10 @@ void StyleScope::build_user_style_sheet_if_needed()
+ 
+     auto user_style_source = document().page().user_style();
+     auto const& content_blocker_style_source = document().content_blocker_style_sheet();
+-    if (!user_style_source.has_value() && content_blocker_style_source.is_empty())
++    // Superbird: the themes the person keeps for this site. They are in the user origin, where a page's scripts cannot
++    //            see or remove them, and arrive with every declaration important so that they win over the page's rules.
++    auto site_theme_source = Superbird::SiteCustomizations::the().theme_css_for(document());
++    if (!user_style_source.has_value() && content_blocker_style_source.is_empty() && site_theme_source.is_empty())
+         return;
+ 
+     Utf16StringBuilder source;
+@@ -303,6 +307,11 @@ void StyleScope::build_user_style_sheet_if_needed()
+             source.append_ascii('\n');
+         source.append(content_blocker_style_source.utf16_view());
+     }
++    if (!site_theme_source.is_empty()) {
++        if (!source.is_empty())
++            source.append_ascii('\n');
++        source.append(site_theme_source.utf16_view());
++    }
+ 
+     m_user_style_sheet = parse_css_stylesheet(CSS::Parser::ParsingParams(document()), source.view());
+ }
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 9da50cad7..7671dd078 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -232,6 +232,7 @@
+ #include <LibWeb/Layout/TreeBuilder.h>
+ #include <LibWeb/Layout/Viewport.h>
+ #include <LibWeb/Loader/ContentBlocker.h>
++#include <LibWeb/Superbird/SiteCustomizationState.h>
+ #include <LibWeb/MediaSession/ActiveMediaSessionTracker.h>
+ #include <LibWeb/Namespace.h>
+ #include <LibWeb/NavigationTiming/PerformanceNavigationTiming.h>
+@@ -1293,6 +1294,10 @@ void Document::run_content_blocker_scriptlets()
+         return;
+     m_has_run_content_blocker_scriptlets = true;
+ 
++    // Superbird: the user scripts the person keeps for this site start from the same point as the blocker's scriptlets.
++    //            They run in the page's own JavaScript, as a script of the page would.
++    run_site_scripts();
++
+     if (is_decoded_svg() || !content_blocking_enabled())
+         return;
+ 
+@@ -1319,6 +1324,28 @@ void Document::run_content_blocker_scriptlets()
+     (void)script->run(HTML::ClassicScript::RethrowErrors::No);
+ }
+ 
++void Document::run_site_scripts()
++{
++    if (is_decoded_svg())
++        return;
++
++    auto& settings = relevant_settings_object();
++    if (HTML::is_scripting_disabled(settings))
++        return;
++
++    for (auto& script_source : Superbird::SiteCustomizations::the().scripts_for(*this)) {
++        HTML::TemporaryExecutionContext execution_context { settings };
++        auto script = HTML::ClassicScript::create(
++            "superbird-user-script"sv,
++            move(script_source),
++            settings,
++            fallback_base_url(),
++            1,
++            HTML::ClassicScript::MutedErrors::Yes);
++        (void)script->run(HTML::ClassicScript::RethrowErrors::No);
++    }
++}
++
+ bool Document::content_blocker_style_sheet_may_need_refresh_for_class_or_id(Utf16FlyString const* id, ReadonlySpan<Utf16FlyString> class_names)
+ {
+     if (is_decoded_svg() || !m_content_blocker_style_sheet.has_value())
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index 6ed2ea772..df9db275a 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -1896,6 +1896,7 @@ public:
+     void invalidate_content_blocker_style_sheet();
+     bool content_blocker_style_sheet_may_need_refresh_for_class_or_id(Utf16FlyString const* id, ReadonlySpan<Utf16FlyString> class_names);
+     void run_content_blocker_scriptlets();
++    void run_site_scripts();
+ 
+     void exit_pointer_lock();
+ 
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index f7e4c2d30..0d09485f9 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1312,6 +1312,7 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
+ 
+     if (m_content_blocker_list_buffer.has_value())
+         client->async_set_content_blockers(*m_content_blocker_list_buffer);
++    client->async_set_site_customizations(client->is_private() == IsPrivate::Yes ? m_private_site_customizations_json : m_site_customizations_json);
+ 
+     m_web_content_clients.set(client);
+     return client;
+@@ -3380,6 +3381,16 @@ bool Application::has_content_blocking_rules() const
+     return m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->size() > 0;
+ }
+ 
++void Application::set_site_customizations(String normal_json, String private_json)
++{
++    m_site_customizations_json = move(normal_json);
++    m_private_site_customizations_json = move(private_json);
++    WebContentClient::for_each_client([&](WebContentClient& client) {
++        client.async_set_site_customizations(client.is_private() == IsPrivate::Yes ? m_private_site_customizations_json : m_site_customizations_json);
++        return IterationDecision::Continue;
++    });
++}
++
+ void Application::apply_content_blocking_policy(WebContentPage& page)
+ {
+     auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index 988f12502..30f4d0b13 100644
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -202,6 +202,10 @@ public:
+ 
+     bool content_blocking_enabled() const;
+     bool has_content_blocking_rules() const;
++
++    // Superbird: the themes and scripts kept for sites, as JSON. Private windows' processes get their own text, since
++    // what a private window may use is not the same.
++    void set_site_customizations(String normal_json, String private_json);
+     void apply_content_blocking_policy(WebContentPage&);
+     void content_blocker_settings_changed(Badge<ApplicationSettingsObserver>);
+     void superbird_settings_changed(Badge<ApplicationSettingsObserver>);
+@@ -647,6 +651,8 @@ private:
+     OwnPtr<FontServiceHost> m_font_service_host;
+     JsonValue m_site_compatibility_data;
+     Optional<Core::AnonymousBuffer> m_content_blocker_list_buffer;
++    String m_site_customizations_json { "[]"_string };
++    String m_private_site_customizations_json { "[]"_string };
+     RefPtr<Core::Timer> m_content_blocker_list_update_timer;
+     ByteString m_instance_data_directory;
+ #if defined(LADYBIRD_HAS_UPDATE_CHECK)
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 07c7f8de3..71034d43e 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -39,6 +39,7 @@
+ #include <LibUnicode/TimeZone.h>
+ #include <LibWeb/Bindings/MainThreadVM.h>
+ #include <LibWeb/Superbird/PasswordAutofill.h>
++#include <LibWeb/Superbird/SiteCustomizationState.h>
+ #include <LibWeb/CSS/CustomPropertyData.h>
+ #include <LibWeb/CSS/Parser/ErrorReporter.h>
+ #include <LibWeb/CSS/StyleComputer.h>
+@@ -3511,6 +3512,16 @@ void ConnectionFromClient::set_content_blockers(Core::AnonymousBuffer patterns_b
+         m_page_host->invalidate_user_style();
+ }
+ 
++void ConnectionFromClient::set_site_customizations(String entries_json)
++{
++    if (!Web::Superbird::SiteCustomizations::the().set_from_json(entries_json)) {
++        dbgln("Failed to set site themes and scripts");
++        return;
++    }
++    // Themes live in the user style sheet, so every document builds it again. Scripts run when a document starts.
++    m_page_host->invalidate_user_style();
++}
++
+ void ConnectionFromClient::set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host)
+ {
+     if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index 9fb9279a8..dc8ef9271 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -255,6 +255,7 @@ private:
+ 
+     virtual void set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites) override;
+     virtual void set_content_blockers(Core::AnonymousBuffer patterns) override;
++    virtual void set_site_customizations(String entries_json) override;
+ 
+     virtual void set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host) override;
+     virtual void set_force_dark_for_local_roots(Web::PageId page_id, bool enabled) override;
+diff --git a/Services/WebContent/WebContentServer.ipc b/Services/WebContent/WebContentServer.ipc
+index 7f831d323..11fd2bb2f 100644
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -268,6 +268,7 @@ endpoint WebContentServer routed by Web::PageId page_id
+ 
+     set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites) =|
+     set_content_blockers(Core::AnonymousBuffer patterns) =|
++    set_site_customizations(String entries_json) =|
+ 
+     set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host) =|
+     set_force_dark_for_local_roots(Web::PageId page_id, bool enabled) =|
