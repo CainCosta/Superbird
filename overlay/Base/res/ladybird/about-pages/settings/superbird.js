@@ -395,6 +395,22 @@ const optionValue = (moduleInfo, option) => {
     return Object.hasOwn(values, option.id) ? values[option.id] : option.default;
 };
 
+// Whether two settings values hold the same data, whatever order their keys came in.
+const sameValue = (a, b) => {
+    if (a === b) {
+        return true;
+    }
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+        return false;
+    }
+    if (Array.isArray(a) !== Array.isArray(b)) {
+        return false;
+    }
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    return aKeys.length === bKeys.length && aKeys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
+};
+
 const setOptionValue = (moduleInfo, option, value) => {
     SUPERBIRD_SETTINGS.options = { ...(SUPERBIRD_SETTINGS.options || {}) };
     SUPERBIRD_SETTINGS.options[moduleInfo.id] = { ...(SUPERBIRD_SETTINGS.options[moduleInfo.id] || {}), [option.id]: value };
@@ -904,12 +920,22 @@ document.addEventListener("WebUIMessage", event => {
             : [];
         renderModules();
     } else if (event.detail.name === "loadSettings") {
-        if (Object.hasOwn(event.detail.data, "superbird")) {
-            SUPERBIRD_SETTINGS = { modules: {}, options: {}, shortcuts: {}, ...(event.detail.data.superbird || {}) };
+        const superbird = Object.hasOwn(event.detail.data, "superbird")
+            ? { modules: {}, options: {}, shortcuts: {}, ...(event.detail.data.superbird || {}) }
+            : SUPERBIRD_SETTINGS;
+        const tabs = Object.hasOwn(event.detail.data, "tabs") ? event.detail.data.tabs || {} : TAB_SETTINGS;
+        // Each option this page sets comes back with the settings. Rebuilding the cards then would replace a slider
+        // in the middle of a drag, so settings that only differ in option values are taken without a rebuild while a
+        // slider is in use, and settings that match what the page shows are taken as they are.
+        const onlyOptionsDiffer =
+            sameValue({ ...superbird, options: null }, { ...SUPERBIRD_SETTINGS, options: null }) &&
+            sameValue(tabs, TAB_SETTINGS);
+        const sliderInUse = document.activeElement?.matches?.(".superbird-slider input[type=range]") ?? false;
+        if (onlyOptionsDiffer && (sliderInUse || sameValue(superbird.options, SUPERBIRD_SETTINGS.options))) {
+            return;
         }
-        if (Object.hasOwn(event.detail.data, "tabs")) {
-            TAB_SETTINGS = event.detail.data.tabs || {};
-        }
+        SUPERBIRD_SETTINGS = superbird;
+        TAB_SETTINGS = tabs;
         renderModules();
     }
 });

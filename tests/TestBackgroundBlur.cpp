@@ -84,12 +84,21 @@ static void test_unreadable_see_through_is_the_default()
     EXPECT(chrome_opacity_for_see_through("medium"sv) == default_opacity);
 }
 
+static void test_legacy_strength_carries_over()
+{
+    EXPECT(see_through_for_legacy_strength("subtle"sv) == "20"sv);
+    EXPECT(see_through_for_legacy_strength("medium"sv) == DEFAULT_SEE_THROUGH_TEXT);
+    EXPECT(see_through_for_legacy_strength("strong"sv) == "60"sv);
+    EXPECT(see_through_for_legacy_strength("bogus"sv) == DEFAULT_SEE_THROUGH_TEXT);
+}
+
 int main()
 {
     test_blurs_only_when_everything_allows_it();
     test_see_through_maps_to_chrome_opacity();
     test_see_through_is_clamped();
     test_unreadable_see_through_is_the_default();
+    test_legacy_strength_carries_over();
     std::puts("TestBackgroundBlur: all tests passed");
     return 0;
 }

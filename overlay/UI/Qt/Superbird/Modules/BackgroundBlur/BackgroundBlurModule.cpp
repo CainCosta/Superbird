@@ -237,7 +237,12 @@ void BackgroundBlurModule::update_state()
         m_event_filter = nullptr;
     }
 
-    m_chrome_opacity = chrome_opacity_for_see_through(WindowHost::module_option(MODULE_ID, SEE_THROUGH_OPTION));
+    if (auto see_through = WindowHost::stored_module_option(MODULE_ID, SEE_THROUGH_OPTION); see_through.has_value())
+        m_chrome_opacity = chrome_opacity_for_see_through(*see_through);
+    else if (auto strength = WindowHost::stored_module_option(MODULE_ID, LEGACY_STRENGTH_OPTION); strength.has_value())
+        m_chrome_opacity = chrome_opacity_for_see_through(see_through_for_legacy_strength(*strength));
+    else
+        m_chrome_opacity = chrome_opacity_for_see_through(DEFAULT_SEE_THROUGH_TEXT);
 
     auto blurs = should_blur({
         .module_enabled = enabled,
@@ -284,7 +289,15 @@ void BackgroundBlurModule::update_layers()
         hosts.append(widget);
     }
 
-    m_layers.remove_all_matching([](auto const& layer) { return !layer; });
+    // A host can leave the window, such as a view that moves to another one, and its layer goes with it.
+    m_layers.remove_all_matching([&](auto const& layer) {
+        if (!layer)
+            return true;
+        if (hosts.contains_slow(layer->parentWidget()))
+            return false;
+        delete layer.data();
+        return true;
+    });
     for (auto* host : hosts) {
         auto has_layer = false;
         for (auto const& layer : m_layers)

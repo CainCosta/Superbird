@@ -32,6 +32,15 @@ u8 chrome_opacity_for_see_through(StringView value)
     return static_cast<u8>(((100 - percent) * 255 + 50) / 100);
 }
 
+StringView see_through_for_legacy_strength(StringView strength)
+{
+    if (strength == "subtle"sv)
+        return "20"sv;
+    if (strength == "strong"sv)
+        return "60"sv;
+    return DEFAULT_SEE_THROUGH_TEXT;
+}
+
 bool should_blur(Conditions const& conditions)
 {
     return conditions.module_enabled

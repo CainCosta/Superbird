@@ -63,6 +63,8 @@ public:
 
     // A module's option as about:settings sets it, or its default.
     static String module_option(StringView module_id, StringView option_id);
+    // The value the settings keep for an option, without falling back to its default.
+    static Optional<String> stored_module_option(StringView module_id, StringView option_id);
     static bool module_option_is_on(StringView module_id, StringView option_id);
     // The shortcuts of a command (see ModuleShortcut): the ones picked in about:settings, or its defaults.
     static QList<QKeySequence> shortcuts_for(StringView command_id);

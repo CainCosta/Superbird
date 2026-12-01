@@ -185,13 +185,20 @@ static String to_string(StringView text)
     return MUST(String::from_utf8(text));
 }
 
-String WindowHost::module_option(StringView module_id, StringView option_id)
+Optional<String> WindowHost::stored_module_option(StringView module_id, StringView option_id)
 {
     auto const& settings = Ladybird::Application::settings().superbird_settings();
     if (auto options = settings.module_options.get(to_string(module_id)); options.has_value()) {
         if (auto value = options->get(to_string(option_id)); value.has_value())
             return *value;
     }
+    return {};
+}
+
+String WindowHost::module_option(StringView module_id, StringView option_id)
+{
+    if (auto value = stored_module_option(module_id, option_id); value.has_value())
+        return value.release_value();
     if (auto info = ModuleRegistry::the().module_info(module_id); info.has_value()) {
         for (auto const& option : info->options) {
             if (option.id == option_id)

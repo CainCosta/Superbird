@@ -24,6 +24,11 @@ inline constexpr StringView DEFAULT_SEE_THROUGH_TEXT = "40"sv;
 // Anything that isn't a whole number is the default, and numbers out of range are clamped.
 u8 chrome_opacity_for_see_through(StringView value);
 
+// Before the slider, the settings kept a strength by name. A strength they still keep, with no slider value next to it,
+// carries over as the slider value closest to it. An unknown strength is the default.
+inline constexpr StringView LEGACY_STRENGTH_OPTION = "strength"sv;
+StringView see_through_for_legacy_strength(StringView strength);
+
 // What decides whether a window's chrome turns see-through.
 struct Conditions {
     bool module_enabled { false };
