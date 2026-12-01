@@ -116,7 +116,12 @@ static std::string executable_of(pid_t pid)
 {
     char path[4096];
     auto length = readlink(("/proc/" + std::to_string(pid) + "/exe").c_str(), path, sizeof(path));
-    return length > 0 ? std::string(path, static_cast<size_t>(length)) : std::string();
+    std::string result = length > 0 ? std::string(path, static_cast<size_t>(length)) : std::string();
+    // NB: A program replaced on disk while it runs (an update) reads as "<path> (deleted)".
+    static constexpr std::string_view DELETED = " (deleted)";
+    if (result.ends_with(DELETED))
+        result.resize(result.size() - DELETED.size());
+    return result;
 }
 
 static std::vector<std::string> arguments_of(pid_t pid)

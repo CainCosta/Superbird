@@ -95,6 +95,8 @@ struct AiService::Client {
     AppIdentity app;
     bool identified { false };
     enum class State : uint8_t { Unknown, Asking, Allowed } state { State::Unknown };
+    // Counts the questions asked about this app, so the answer or timeout of an earlier one cannot settle a later one.
+    uint64_t question { 0 };
     std::vector<WireRequest> waiting;
 };
 
@@ -108,7 +110,8 @@ struct AiService::Driven {
 };
 
 struct AiService::ViewState {
-    std::vector<std::function<void(std::optional<PageTree>)>> waiters;
+    // Each with the flag that says it was answered, so one that timed out can be taken off the list.
+    std::vector<std::pair<std::shared_ptr<bool>, std::function<void(std::optional<PageTree>)>>> waiters;
 };
 
 AiService& AiService::the()
@@ -255,21 +258,32 @@ void AiService::ask_to_allow(Client& client)
         return;
     }
     auto client_id = client.id;
+    auto asked = ++client.question;
     auto name = to_qt(client.app.name);
+    // Whether this question is still the one waiting for an answer.
+    auto is_current = [this, client_id, asked] {
+        auto it = m_clients.find(client_id);
+        return it != m_clients.end() && it->second->state == Client::State::Asking && it->second->question == asked;
+    };
     // NB: The program's path is shown as well as its name, so a program that only calls itself "Claude" can be told
     //     from the real one.
     auto* popover = ask_to_confirm(*window, QString("Let %1 use your tabs?").arg(name),
         QString("%1 wants to read pages, open and close tabs, click and type in your normal windows. Passwords and private windows stay hidden. You can take this back under AI connections.\n\nProgram: %2").arg(name, to_qt(client.app.id)),
-        "Allow", [this, client_id] { resolve_approval(client_id, true); },
-        [this, client_id] {
-            if (auto it = m_clients.find(client_id); it != m_clients.end() && it->second->state == Client::State::Asking)
+        "Allow", [this, client_id, is_current] {
+            if (is_current())
+                resolve_approval(client_id, true);
+        },
+        [this, client_id, is_current] {
+            if (is_current())
                 resolve_approval(client_id, false);
         });
     QPointer<QWidget> question = popover;
-    QTimer::singleShot(APPROVAL_TIMEOUT_MS, this, [this, client_id, question] {
+    QTimer::singleShot(APPROVAL_TIMEOUT_MS, this, [this, client_id, question, is_current] {
+        if (!is_current())
+            return;
         if (question)
             question->close();
-        if (auto it = m_clients.find(client_id); it != m_clients.end() && it->second->state == Client::State::Asking)
+        if (is_current())
             resolve_approval(client_id, false);
     });
 }
@@ -802,7 +816,7 @@ void AiService::fetch_tree(Ladybird::Tab& tab, std::function<void(std::optional<
                 page.emplace(std::move(converted));
             }
             for (auto& waiter : waiters)
-                waiter(page);
+                waiter.second(page);
         };
         connect(view, &QObject::destroyed, this, [this, view] {
             if (auto* gone = m_view_states.take(view))
@@ -814,7 +828,7 @@ void AiService::fetch_tree(Ladybird::Tab& tab, std::function<void(std::optional<
     auto alive = call_alive();
     QPointer<Ladybird::Tab> asked_tab = &tab;
     auto asked_address = to_std(tab.url().serialize());
-    state->waiters.push_back([this, answered, callback, alive, asked_tab, asked_address](std::optional<PageTree> page) {
+    state->waiters.emplace_back(answered, [this, answered, callback, alive, asked_tab, asked_address](std::optional<PageTree> page) {
         if (*answered)
             return;
         *answered = true;
@@ -826,10 +840,13 @@ void AiService::fetch_tree(Ladybird::Tab& tab, std::function<void(std::optional<
             page.reset();
         callback(std::move(page));
     });
-    QTimer::singleShot(PAGE_ANSWER_TIMEOUT_MS, this, [answered, callback, alive] {
+    QTimer::singleShot(PAGE_ANSWER_TIMEOUT_MS, this, [this, view, answered, callback, alive] {
         if (*answered)
             return;
         *answered = true;
+        // NB: A page that never answers does not gather waiters.
+        if (auto it = m_view_states.find(view); it != m_view_states.end())
+            std::erase_if((*it)->waiters, [&](auto const& waiter) { return waiter.first == answered; });
         if (!alive())
             return;
         callback(std::nullopt);

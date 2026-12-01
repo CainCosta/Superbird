@@ -134,11 +134,37 @@ static std::string bundle_name(std::string_view bundle)
     return name.size() > 4 ? name.substr(0, name.size() - 4) : name;
 }
 
-// The script an interpreter runs, made absolute, or nothing.
+static bool is_shell(std::string_view name)
+{
+    for (std::string_view shell : { "sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh" }) {
+        if (name == shell)
+            return true;
+    }
+    return false;
+}
+
+// The script an interpreter or shell runs, made absolute, or nothing (for code given inline, or none).
 static std::optional<std::string> script_of(LaunchingProcess const& process)
 {
     for (size_t index = 1; index < process.arguments.size(); ++index) {
         auto const& argument = process.arguments[index];
+        // NB: Code given inline is no script; and an option's value (a module to preload, a path to search) is not
+        //     the script, or one script could name another to take its approval.
+        for (std::string_view inline_code : { "-c", "-e", "-p", "--eval", "--print" }) {
+            if (argument == inline_code)
+                return std::nullopt;
+        }
+        if (argument == "-m" && index + 1 < process.arguments.size())
+            return "-m " + process.arguments[index + 1];
+        bool takes_value = false;
+        for (std::string_view option : { "-r", "--require", "--import", "--loader", "--experimental-loader", "-I", "-W", "-X", "--config", "--env-file" }) {
+            if (argument == option)
+                takes_value = true;
+        }
+        if (takes_value) {
+            ++index;
+            continue;
+        }
         if (argument.empty() || argument.front() == '-' || argument == "run")
             continue;
         if (argument.front() == '/' || process.working_directory.empty())
@@ -171,7 +197,8 @@ std::optional<AppIdentity> identify_app(std::vector<LaunchingProcess> const& pro
     if (processes.empty())
         return std::nullopt;
     size_t nearest = 0;
-    while (nearest + 1 < processes.size() && is_wrapper(base_name(processes[nearest].executable)))
+    // NB: A shell running a script file is that script; one running a command (-c) or a session is passed over.
+    while (nearest + 1 < processes.size() && is_wrapper(base_name(processes[nearest].executable)) && !(is_shell(base_name(processes[nearest].executable)) && script_of(processes[nearest])))
         ++nearest;
     auto const& process = processes[nearest];
 
@@ -179,7 +206,7 @@ std::optional<AppIdentity> identify_app(std::vector<LaunchingProcess> const& pro
     std::optional<std::string> own_bundle = bundle_of(process.executable);
     if (own_bundle) {
         identity = { *own_bundle, bundle_name(*own_bundle) };
-    } else if (auto script = is_interpreter(base_name(process.executable)) ? script_of(process) : std::nullopt) {
+    } else if (auto script = (is_interpreter(base_name(process.executable)) || is_shell(base_name(process.executable))) ? script_of(process) : std::nullopt) {
         identity = { process.executable + " " + *script, script_name(*script) };
     } else {
         identity = { process.executable, base_name(process.executable) };

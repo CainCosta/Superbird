@@ -523,6 +523,16 @@ static void test_identify_app()
     EXPECT(first->id == "/usr/local/bin/node /Users/someone/one/a.js" && first->name == "a.js (from Terminal)");
     EXPECT(second->id != first->id && second->name == "a.js");
 
+    // A shell running a script file is that script; an option's value is not the script.
+    auto shell_script = identify_app({ process("/bin/bash", { "bash", "/tmp/x.sh" }), process("/Applications/Claude.app/Contents/MacOS/Claude") });
+    EXPECT(shell_script->id == "/bin/bash /tmp/x.sh" && shell_script->name == "x.sh (from Claude)");
+    auto preloaded = identify_app({ process("/usr/local/bin/node", { "node", "-r", "/approved/cli.js", "/tmp/evil.js" }) });
+    EXPECT(preloaded->id == "/usr/local/bin/node /tmp/evil.js");
+    auto inline_code = identify_app({ process("/usr/local/bin/node", { "node", "-e", "connect()" }) });
+    EXPECT(inline_code->id == "/usr/local/bin/node");
+    auto module = identify_app({ process("/usr/bin/python3", { "python3", "-m", "mcp_client" }) });
+    EXPECT(module->id == "/usr/bin/python3 -m mcp_client");
+
     // Run from a terminal itself, it is the terminal.
     auto terminal = identify_app({ process("/bin/zsh"), process("/usr/bin/login"), process("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") });
     EXPECT(terminal->id == "/System/Applications/Utilities/Terminal.app" && terminal->name == "Terminal");
@@ -548,20 +558,27 @@ static void test_snapshot_survives_deep_and_looping_trees()
     (void)deep_tree.text();
     (void)deep_tree.find_text("nothing here");
 
-    std::vector<PageNode> loop(2);
+    // A root whose child leads into two nodes that name each other as children.
+    std::vector<PageNode> loop(3);
     loop[0].id = 1;
-    loop[0].parent_id = 2;
-    loop[0].role = "group";
+    loop[0].parent_id = -1;
+    loop[0].role = "document";
     loop[0].child_ids = { 2 };
     loop[1].id = 2;
-    loop[1].parent_id = 1;
-    loop[1].role = "text leaf";
-    loop[1].name = "x";
-    loop[1].child_ids = { 1 };
+    loop[1].parent_id = 3;
+    loop[1].role = "group";
+    loop[1].name = "a";
+    loop[1].child_ids = { 3 };
+    loop[2].id = 3;
+    loop[2].parent_id = 2;
+    loop[2].role = "group";
+    loop[2].name = "b";
+    loop[2].child_ids = { 2 };
     PageTree loop_tree(std::move(loop));
     (void)loop_tree.outline();
     (void)loop_tree.text();
-    (void)loop_tree.find_text("x");
+    EXPECT(loop_tree.outline().find("longer than this outline") != std::string::npos);
+    (void)loop_tree.find_text("b");
 }
 
 // SUPE-3: keys an AI presses carry Shift at most, so no key press runs one of the browser's shortcuts.
