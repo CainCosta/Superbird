@@ -76,6 +76,10 @@ private:
     Workspaces::TabKey key_for(Ladybird::Tab&);
     std::vector<Workspaces::TabKey> strip_order();
     Ladybird::Tab* tab_for_key(Workspaces::TabKey);
+    void activate_tab_for_key(Workspaces::TabKey);
+    void follow_current_tab_workspace();
+    void forget_tab_ui(Ladybird::Tab*);
+    std::vector<std::string> workspace_names() const;
 
     void switch_to(Workspaces::WorkspaceId);
     // Opens the picker of presets and custom workspaces. What it makes is switched to, or handed to `on_created`.
@@ -95,6 +99,7 @@ private:
     void update_switcher();
     void update_pill_actions();
     void schedule_persist();
+    void flush_pending_persist();
     void persist_now();
 
     Ladybird::BrowserWindow& m_window;
