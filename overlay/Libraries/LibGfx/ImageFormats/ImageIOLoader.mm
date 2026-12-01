@@ -5,6 +5,7 @@
  */
 
 #include <AK/ScopeGuard.h>
+#include <AK/kmalloc.h>
 #include <AK/StringView.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/ImageIOLoader.h>
@@ -16,6 +17,8 @@
 namespace Gfx {
 
 struct ImageIOLoadingContext {
+    AK_ALLOC_WITH_KMALLOC;
+
     CGImageSourceRef source { nullptr };
     IntSize size;
 

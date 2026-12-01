@@ -8,6 +8,10 @@ HEIC/HEIF and TIFF images go to macOS's ImageIO, after Ladybird's own
 decoders have passed on them. ImageIO is only used for those types, and
 the frame is drawn in sRGB with its orientation applied.
 
+The image decoder's sandbox lets it reach the video decoder, which
+ImageIO uses for HEIC's HEVC frames; without it those images come out
+blank.
+
 diff --git a/Libraries/LibCore/MimeData.cpp b/Libraries/LibCore/MimeData.cpp
 index 395654b3f..8852b22fd 100644
 --- a/Libraries/LibCore/MimeData.cpp
@@ -100,3 +104,17 @@ index b621459b9..67ddfef4f 100644
  }
  
  }
+diff --git a/Services/ImageDecoder/SandboxMacOS.cpp b/Services/ImageDecoder/SandboxMacOS.cpp
+index 78e77b730..6a2dd1ea0 100644
+--- a/Services/ImageDecoder/SandboxMacOS.cpp
++++ b/Services/ImageDecoder/SandboxMacOS.cpp
+@@ -26,7 +26,8 @@ ErrorOr<void> apply_sandbox(StringView mach_server_name)
+     return Sandbox::apply_macos_sandbox({
+         .paths = paths.span(),
+         .mach_server_name = mach_server_name,
+-        .system_services = Sandbox::SystemService::IOSurface,
++        // Superbird: HEIC images are decoded by ImageIO, which looks up the HEVC decoder through VideoToolbox.
++        .system_services = Sandbox::SystemService::IOSurface | Sandbox::SystemService::VideoDecoding,
+     });
+ }
+ 
