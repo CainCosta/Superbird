@@ -255,6 +255,9 @@ void sanitize_attributes(DOM::Element& element, bool allow_file_urls)
             // The page's own controls have ids that start with "superbird-"; Markdown can't take them over.
             if (name == "id"sv || name == "name"sv)
                 return !value.bytes_as_string_view().starts_with("superbird-"sv, CaseSensitivity::CaseInsensitive);
+            // Nor can it dress up as them: the toolbar's classes start with "sbmd-".
+            if (name == "class"sv)
+                return !value.bytes_as_string_view().contains("sbmd-"sv, CaseSensitivity::CaseInsensitive);
             return true;
         }();
         if (!keep)

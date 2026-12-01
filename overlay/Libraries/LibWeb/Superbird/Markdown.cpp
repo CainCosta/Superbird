@@ -381,7 +381,8 @@ struct InlineNode {
     bool can_close { false };
     // A bracket that may still open a link: later text must not merge into it.
     bool is_bracket { false };
-    std::string open_tags {};
+    // Opening tags in the order they matched; the innermost comes first, so they're written out in reverse.
+    std::vector<std::string_view> open_tags {};
     std::string close_tags {};
 
     static InlineNode make(Kind kind, std::string text, bool is_bracket = false)
@@ -938,7 +939,7 @@ private:
             }
             open_node.count -= use;
             close_node.count -= use;
-            open_node.open_tags = "<" + std::string(tag) + ">" + open_node.open_tags;
+            open_node.open_tags.push_back(tag);
             close_node.close_tags += "</" + std::string(tag) + ">";
 
             // Delimiters between the pair can no longer match anything outside it.
@@ -969,7 +970,11 @@ private:
             case InlineNode::Kind::Delimiter:
                 out += node.close_tags;
                 out.append(node.count, node.delimiter);
-                out += node.open_tags;
+                for (auto it = node.open_tags.rbegin(); it != node.open_tags.rend(); ++it) {
+                    out += '<';
+                    out += *it;
+                    out += '>';
+                }
                 break;
             }
         }

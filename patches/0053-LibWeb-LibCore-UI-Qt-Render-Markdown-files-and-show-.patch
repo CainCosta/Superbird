@@ -46,7 +46,7 @@ index 23dd6cb35..a97f23ea0 100644
      Loader/FileRequest.cpp
      Loader/GeneratedPagesLoader.cpp
 diff --git a/Libraries/LibWeb/DOM/DocumentLoading.cpp b/Libraries/LibWeb/DOM/DocumentLoading.cpp
-index c85bf8246..31689d910 100644
+index c85bf8246..53d7c8a87 100644
 --- a/Libraries/LibWeb/DOM/DocumentLoading.cpp
 +++ b/Libraries/LibWeb/DOM/DocumentLoading.cpp
 @@ -45,6 +45,7 @@
@@ -88,9 +88,9 @@ index c85bf8246..31689d910 100644
  
      VERIFY(navigation_params->response->body());
  
-+    // Superbird: Sniffing only decides whether such a file is text. One that looks like a page, which could run
-+    //            script, still downloads.
-+    if (sniffing_unknown_local_file && (type.is_html() || type.is_xml() || type.is_javascript()))
++    // Superbird: Sniffing only decides whether such a file is text. Anything else, such as a page that could run
++    //            script or a picture, still downloads.
++    if (sniffing_unknown_local_file && type.essence() != "text/plain"sv)
 +        return nullptr;
 +
      // 2. If the user agent has been configured to process resources of the given type using some mechanism other than
