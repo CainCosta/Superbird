@@ -13,8 +13,10 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
+#include <LibWeb/Superbird/SiteCustomization.h>
 
 #include <QHash>
 #include <QObject>
@@ -103,6 +105,22 @@ private:
     void scroll(Json const&, std::string const& app_name, Done);
     void handle_dialog(Json const&, std::string const& app_name, Done);
 
+    // The site tools, in AiSiteTools.cpp. Nothing when the name is not one of them.
+    bool run_site_tool(std::string const& name, Json const&, std::string const& app_name, Done);
+    void list_customizations(Json const&, Done);
+    void get_customization(Json const&, Done);
+    void site_guide(Json const&, Done);
+    void inspect_page(Json const&, std::string const& app_name, Done);
+    void computed_style(Json const&, std::string const& app_name, Done);
+    void with_page_inspector(Json const&, std::string const& app_name, std::function<void(Ai::PageInspector&, Done)> use, Done);
+    void try_customization(bool is_script, Json const&, std::string const& app_name, Done);
+    void end_try(Done);
+    void save_customization(bool is_script, Json const&, std::string const& app_name, Done);
+    void set_customization_enabled(Json const&, std::string const& app_name, Done);
+    void ask_about_script(std::string const& app_name, std::string const& question, Web::Superbird::SiteCustomization::Parsed const&, std::string const& source, std::string const& accept_text, std::function<void()> go, Done);
+    // Takes the try in progress off the page, and reloads the tab if a script was being tried.
+    void end_trial();
+
     struct Target {
         Ladybird::Tab* tab { nullptr };
         Ladybird::BrowserWindow* window { nullptr };
@@ -138,6 +156,16 @@ private:
 
     std::vector<std::pair<QPointer<Ladybird::Tab>, int>> m_tab_ids;
     int m_next_tab_id { 1 };
+
+    // The theme or script an AI is trying on a tab, which is never saved.
+    struct Trial {
+        QPointer<Ladybird::Tab> tab;
+        bool is_script { false };
+    };
+    std::optional<Trial> m_trial;
+    QTimer* m_trial_timer { nullptr };
+    // Counts presses of Stop, so a question the person answers after one saves nothing.
+    uint64_t m_stop_generation { 0 };
 
     std::vector<std::unique_ptr<Driven>> m_driven;
     QTimer* m_sweep_timer { nullptr };

@@ -12,6 +12,7 @@
 
 #include <curl/curl.h>
 
+#include <memory>
 #include <thread>
 
 namespace Superbird::SiteCustomizations {
@@ -79,6 +80,52 @@ void fetch_text(std::string url, std::function<void(bool, std::string)> callback
             },
             Qt::QueuedConnection);
     }).detach();
+}
+
+
+// Reads every library a script asks for that the person does not already hold, one after another, since a library may
+// itself be large and the list is short. The answer is the libraries in the header's order, or why one was not read.
+namespace {
+
+struct Gathering : std::enable_shared_from_this<Gathering> {
+    std::vector<std::string> wanted;
+    Libraries held;
+    Libraries found;
+    std::function<void(bool ok, Libraries, std::string error)> done;
+
+    void step(size_t index)
+    {
+        if (index == wanted.size()) {
+            done(true, std::move(found), {});
+            return;
+        }
+        for (auto const& library : held) {
+            if (library.first == wanted[index]) {
+                found.push_back(library);
+                step(index + 1);
+                return;
+            }
+        }
+        fetch_text(wanted[index], [self = shared_from_this(), index](bool ok, std::string text) {
+            if (!ok) {
+                self->done(false, {}, "The library " + self->wanted[index] + " could not be read: " + text);
+                return;
+            }
+            self->found.emplace_back(self->wanted[index], std::move(text));
+            self->step(index + 1);
+        });
+    }
+};
+
+}
+
+void gather_libraries(std::vector<std::string> wanted, Libraries held, std::function<void(bool ok, Libraries, std::string error)> done)
+{
+    auto gathering = std::make_shared<Gathering>();
+    gathering->wanted = std::move(wanted);
+    gathering->held = std::move(held);
+    gathering->done = std::move(done);
+    gathering->step(0);
 }
 
 }

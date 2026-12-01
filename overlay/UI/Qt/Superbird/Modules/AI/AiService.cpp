@@ -187,6 +187,8 @@ void AiService::forget_app(std::string const& id)
 
 void AiService::stop()
 {
+    ++m_stop_generation;
+    end_trial();
     std::vector<std::string> apps;
     for (auto const& [call_id, flight] : m_in_flight) {
         if (auto it = m_clients.find(flight.client_id); it != m_clients.end())
@@ -314,6 +316,7 @@ void AiService::start_listening()
 
 void AiService::stop_listening()
 {
+    end_trial();
     if (m_listen_fd < 0)
         return;
     delete m_listen_notifier;
@@ -1127,6 +1130,8 @@ void AiService::run_tool(std::string const& name, Json const& arguments, std::st
         scroll(arguments, app_name, std::move(done));
     else if (name == "handle_dialog")
         handle_dialog(arguments, app_name, std::move(done));
+    else if (run_site_tool(name, arguments, app_name, done))
+        return;
     else
         act_on_element(name, arguments, app_name, std::move(done));
 }

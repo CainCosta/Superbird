@@ -112,6 +112,29 @@ void SiteCustomizationsModule::set_trial(std::vector<Sc::Entry> entries)
     publish();
 }
 
+std::vector<Sc::Entry> SiteCustomizationsModule::trial_entries(Sc::Parsed const& parsed, std::string composed)
+{
+    Sc::Entry entry;
+    entry.id = -1;
+    entry.kind = parsed.kind;
+    entry.no_frames = parsed.no_frames;
+    std::vector<Sc::Entry> entries;
+    if (parsed.kind == Sc::Kind::Theme) {
+        for (auto const& section : parsed.sections) {
+            auto section_entry = entry;
+            section_entry.includes = section.patterns;
+            section_entry.content = Sc::force_important(section.css);
+            entries.push_back(AK::move(section_entry));
+        }
+    } else {
+        entry.content = AK::move(composed);
+        entry.includes = parsed.includes;
+        entry.excludes = parsed.excludes;
+        entries.push_back(AK::move(entry));
+    }
+    return entries;
+}
+
 bool SiteCustomizationsModule::has_trial()
 {
     return !s_trial.empty();

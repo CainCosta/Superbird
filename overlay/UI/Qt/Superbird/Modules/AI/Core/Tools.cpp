@@ -38,6 +38,19 @@ std::vector<ToolSpec> const& tool_specs()
         { "hover", ToolGroup::Act, "Moves the pointer over an element.", { tab_id(), { "ref", "string", REF_DESCRIPTION, true } } },
         { "scroll", ToolGroup::Act, "Scrolls the page, or brings an element into view.", { tab_id(), { "direction", "string", "Which way to scroll.", false, "up|down|left|right" }, { "amount", "integer", "How far, in pixels. Defaults to a screen." }, { "ref", "string", "An element to bring into view instead." } } },
         { "handle_dialog", ToolGroup::Act, "Answers an alert, confirm or prompt a page is showing.", { tab_id(), { "action", "string", "Accept or dismiss it.", true, "accept|dismiss" }, { "text", "string", "The answer for a prompt." } } },
+
+        { "list_customizations", ToolGroup::SiteRead, "Lists the themes and scripts the person keeps in Superbird: id, kind, name, whether it is on, who made it, and the sites it covers. Read the site_guide first when you are about to make one.", { { "kind", "string", "Only themes or only scripts.", false, "theme|script" }, { "url", "string", "Only the ones that run at this address." } } },
+        { "get_customization", ToolGroup::SiteRead, "Reads one theme or script in full: its source, whether it is on, and its earlier versions with who made each.", { { "id", "integer", "The id from list_customizations.", true } } },
+        { "inspect_page", ToolGroup::SiteRead, "Lists the elements of a page, or of the part a selector names, with their tags, ids, classes and main attributes, to write a theme or script against. Never shows field values, and shows a password field only as a password field.", { tab_id(), { "selector", "string", "A CSS selector for where to start, with tags, ids, classes, attributes and combinators. Defaults to body." }, { "depth", "integer", "How many levels to show, 1 to 6. Defaults to 3." } } },
+        { "computed_style", ToolGroup::SiteRead, "Reads the style the page declares for the first element a selector matches: the rules of the page's own style elements that match it, and its style attribute, in order. Style sheets in other files, browser defaults, inherited values and :hover-type rules are not included, so use screenshot to see the result. Refused for a password field.", { tab_id(), { "selector", "string", "A CSS selector with tags, ids, classes, attributes and combinators. No pseudo-classes.", true }, { "properties", "string", "CSS property names separated by commas, such as color, background-color. Defaults to all declared." } } },
+        { "site_guide", ToolGroup::SiteRead, "Returns the guide for making themes and scripts in Superbird: the overview, or the full skill make-a-theme or make-a-script. Read it before you make one.", { { "topic", "string", "Which guide. Defaults to overview.", false, "overview|make-a-theme|make-a-script" } } },
+
+        { "try_theme", ToolGroup::Site, "Tries a theme on the open tab without saving it: the whole UserCSS file as source. It must match the tab's address. It stays until end_try, Stop or about ten minutes pass. Only one try runs at a time.", { tab_id(), { "source", "string", "The whole UserCSS file.", true } } },
+        { "try_script", ToolGroup::Site, "Tries a user script on the open tab without saving it: the whole script with its ==UserScript== header. It must match the tab's address, and the tab reloads so it runs from the start. Refused on a page with a password field. It stays until end_try, Stop or about ten minutes pass.", { tab_id(), { "source", "string", "The whole user script.", true } } },
+        { "end_try", ToolGroup::Site, "Ends the try in progress. The tab reloads if a script was being tried.", {} },
+        { "save_theme", ToolGroup::Site, "Saves a theme for the person, who can switch it off or restore a version in Themes and Scripts. It saves without asking. Give an id to replace the source of a theme that exists; the old source is kept as a version.", { { "source", "string", "The whole UserCSS file.", true }, { "id", "integer", "The theme to replace, from list_customizations. Leave out for a new one." } } },
+        { "save_script", ToolGroup::Site, "Saves a user script after the person allows it in Superbird, where they see the sites and the code. Waits for their answer, up to a minute, and fails if they say no or do not answer. Give an id to replace a script that exists.", { { "source", "string", "The whole user script.", true }, { "id", "integer", "The script to replace, from list_customizations. Leave out for a new one." } } },
+        { "set_enabled", ToolGroup::Site, "Switches a theme or script on or off. Switching a script on asks the person, like saving one. There is no way to delete one.", { { "id", "integer", "The id from list_customizations.", true }, { "enabled", "boolean", "On or off.", true } } },
     };
     return specs;
 }
@@ -91,7 +104,7 @@ Json tool_list_json()
             schema.set("required", std::move(required));
 
         auto annotations = Json::object();
-        annotations.set("readOnlyHint", Json::boolean(spec.group == ToolGroup::Read));
+        annotations.set("readOnlyHint", Json::boolean(spec.group == ToolGroup::Read || spec.group == ToolGroup::SiteRead));
         annotations.set("openWorldHint", Json::boolean(true));
 
         auto tool = Json::object();

@@ -17,6 +17,10 @@ enum class ToolGroup : uint8_t {
     Read,
     Tabs,
     Act,
+    // The site tools that only read: what is kept, the page's elements and styles, and the guide.
+    SiteRead,
+    // The site tools that try or keep a theme or script.
+    Site,
 };
 
 struct ToolProperty {
@@ -35,7 +39,7 @@ struct ToolSpec {
     std::vector<ToolProperty> properties;
 };
 
-// The tools of the connection, in the order they are listed. There is no tool that runs JavaScript in a page, since
+// The tools of the connection, in the order they are listed: 17 to use tabs and 11 for themes and scripts. There is no tool that runs JavaScript in a page, since
 // page script can read any password field.
 std::vector<ToolSpec> const& tool_specs();
 ToolSpec const* find_tool(std::string_view name);

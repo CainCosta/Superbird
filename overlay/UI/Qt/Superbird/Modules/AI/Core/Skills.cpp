@@ -1,0 +1,157 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
+
+using namespace std::string_view_literals;
+
+namespace Superbird::Ai {
+
+// NB: Keep these equal to Skills/*.SKILL.md; TestAi compares them.
+static constexpr std::string_view MAKE_A_THEME_MARKDOWN = R"SKILL(---
+name: make-a-theme
+description: Make a per-site theme for the Superbird browser: restyle a website with CSS the person keeps and Superbird applies every visit. Use when the person asks to change how a site looks (dark mode, bigger text, hide a banner, different colors or fonts).
+---
+
+# Make a theme for a site
+
+A theme is a UserCSS file: CSS with a small header, the same format the Stylus extension uses. Superbird keeps it, applies it to every normal-window tab whose address matches, and puts it after the page's own styles, so it wins ties without `!important`.
+
+## Steps
+
+1. Call `list_customizations` with the site's address in `url`. If a theme for the site exists, call `get_customization` and change it with `save_theme` and its `id` instead of making a second one.
+2. Look at the page. Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
+3. Write the theme and call `try_theme` with the whole file. It applies to the open tab at once and is never saved. Use `screenshot` to look at the result, change the file and call `try_theme` again until it is right.
+4. Call `end_try`, then `save_theme` with the final file. Themes save without asking. Tell the person what you saved and that they can switch it off or restore an earlier version in Themes and Scripts (about:customizations).
+
+## File format
+
+```css
+/* ==UserStyle==
+@name        Calmer Example
+@namespace   superbird.example
+@version     1.0.0
+@description Softer colors for example.com
+@author      Claude
+==/UserStyle== */
+
+@-moz-document domain("example.com") {
+    body { background: #1b1b1f; color: #e6e6e6; }
+    a { color: #8ab4f8; }
+}
+```
+
+- `@name` is required. `@namespace` and `@name` together identify the theme: saving a file with the same pair replaces that theme and keeps the old version.
+- Put every rule inside `@-moz-document` with `domain("example.com")`, `url-prefix("https://example.com/app/")`, `url("...")` or `regexp("...")`. List several, separated by commas, to cover a few sites. Leave it out only for a theme meant for every site.
+- Only http and https pages are touched. Superbird's own pages, local files and Reader View never get themes. Private windows get them only if the person turned that on.
+
+## Good practice
+
+- Change the least that does the job. Do not hide things the person did not ask about.
+- Do not use `!important`; it is not needed.
+- Use `color-scheme: dark` and CSS variables the page already has when it has them.
+- Keep text readable: check contrast of the colors you choose.
+- Never try to hide or style password fields to make them look like text.
+
+## Limits
+
+Themes are CSS only. They cannot run code, read the page or load other sites' data. If the person wants behavior (click, rewrite, fetch), use the make-a-script skill.
+)SKILL"sv;
+
+static constexpr std::string_view MAKE_A_SCRIPT_MARKDOWN = R"SKILL(---
+name: make-a-script
+description: Make a per-site user script for the Superbird browser: JavaScript the person keeps and Superbird runs on matching pages. Use when the person asks to change what a website does (auto-click, expand, rewrite text, add a button, remove an element that CSS cannot).
+---
+
+# Make a user script for a site
+
+A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. The person must approve each save in Superbird; you cannot save one silently.
+
+## Steps
+
+1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and needs no approval.
+2. Call `list_customizations` with the site's address in `url`. If a script for the site exists, call `get_customization` and update it with `save_script` and its `id`.
+3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
+4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
+5. Call `end_try` (the tab reloads without the script), then `save_script`. Superbird asks the person to allow it and shows the sites and the code. If they say no, do not retry; tell them what the script would have done.
+
+## File format
+
+```js
+// ==UserScript==
+// @name         Expand all comments
+// @namespace    superbird.example
+// @version      1.0.0
+// @description  Opens every collapsed comment on example.com
+// @author       Claude
+// @match        https://example.com/posts/*
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+    'use strict';
+    document.querySelectorAll('.comment.collapsed .toggle').forEach(button => button.click());
+})();
+```
+
+- `@name` is required. `@name` with `@namespace` identifies the script: saving the same pair replaces it and keeps the old version.
+- `@match` (or `@include`, `@exclude`, `@exclude-match`) says where it runs. Make it as narrow as the job allows; never `*://*/*` for a task about one site.
+- `@run-at` is `document-start`, `document-end` or `document-idle` (the default).
+- `@require` loads a library from an address; `GM_addStyle(css)` adds a style and `GM_info` describes the script. Nothing else from the Greasemonkey API exists: no `GM_xmlhttpRequest`, saved values or menu commands. A script that needs them is refused with a reason.
+- Scripts run in the page's own JavaScript, as `@grant none` scripts do, so the page can see them and they see the page's variables. Wrap the code in a function so your names do not clash with the page's.
+- Only http and https pages run scripts. Never in private windows, Superbird's own pages, local files or Reader View.
+
+## Safety
+
+- Never read, copy, send or change password fields, cookies, tokens or form contents the person did not ask about. A script is code the person keeps running every visit; keep it small and readable.
+- Do not add network calls the person did not ask for, and do not load a library from an address you cannot name a reason for.
+- Say in plain words, before saving, what the script does and on which sites.
+- You can switch a saved item off with `set_enabled`; you cannot delete it. Switching a script on asks the person, like saving.
+)SKILL"sv;
+
+static constexpr std::string_view OVERVIEW = R"SKILL(Superbird keeps per-site themes (CSS) and user scripts (JavaScript) and applies them every time the person visits a matching site. Two skills explain how to make them well; read the one that fits before you start:
+- make-a-theme: restyle a site. Themes save without asking.
+- make-a-script: change what a site does. The person must allow each script in Superbird before it is saved or switched on.
+Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; set_enabled switches an item on or off. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
+
+std::vector<Skill> const& skills()
+{
+    static std::vector<Skill> const all = {
+        { "make-a-theme", "Restyle a website with a per-site theme the person keeps.", MAKE_A_THEME_MARKDOWN },
+        { "make-a-script", "Change what a website does with a per-site user script the person keeps.", MAKE_A_SCRIPT_MARKDOWN },
+    };
+    return all;
+}
+
+Skill const* find_skill(std::string_view name)
+{
+    for (auto const& skill : skills()) {
+        if (skill.name == name)
+            return &skill;
+    }
+    return nullptr;
+}
+
+std::string_view site_overview()
+{
+    return OVERVIEW;
+}
+
+std::string site_guide_text(std::string_view topic)
+{
+    if (topic.empty() || topic == "overview")
+        return std::string(OVERVIEW);
+    std::string dashed(topic);
+    for (auto& character : dashed) {
+        if (character == '_')
+            character = '-';
+    }
+    if (auto const* skill = find_skill(dashed))
+        return std::string(skill->markdown);
+    return {};
+}
+
+}
