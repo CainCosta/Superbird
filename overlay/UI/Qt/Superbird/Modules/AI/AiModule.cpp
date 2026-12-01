@@ -7,24 +7,33 @@
 #include <AK/Array.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Icon.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
+#include <UI/Qt/Tab.h>
+#include <UI/Qt/TabBar.h>
+#include <UI/Qt/Theme.h>
+#include <UI/Qt/WindowToolbar.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QDockWidget>
-#include <QLabel>
-#include <QPlainTextEdit>
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace Superbird {
@@ -47,26 +56,98 @@ ModuleInfo AiModule::module_info()
     };
 }
 
+static constexpr int PANE_WIDTH = 380;
+
+// A brain, drawn on a 16-point grid: three lobes a side, the line between the halves and a fold in each lobe pair.
+static QIcon create_brain_icon(QColor color, int size)
+{
+    QIcon icon;
+    for (int scale = 1; scale <= 3; ++scale) {
+        QPixmap pixmap(size * scale, size * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.scale(size / 16.0, size / 16.0);
+        painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+
+        struct Lobe {
+            qreal x;
+            qreal y;
+            qreal radius;
+        };
+        static constexpr Array<Lobe, 6> lobes { {
+            { 5.6, 4.6, 2.6 },
+            { 3.9, 8.2, 2.5 },
+            { 5.4, 11.6, 2.6 },
+            { 10.4, 4.6, 2.6 },
+            { 12.1, 8.2, 2.5 },
+            { 10.6, 11.6, 2.6 },
+        } };
+        QPainterPath outline;
+        outline.addRect(5.0, 3.6, 6.0, 8.0);
+        for (auto const& lobe : lobes) {
+            QPainterPath circle;
+            circle.addEllipse(QPointF(lobe.x, lobe.y), lobe.radius, lobe.radius);
+            outline = outline.united(circle);
+        }
+        painter.drawPath(outline);
+
+        QPainterPath folds;
+        folds.moveTo(8.0, 3.6);
+        folds.lineTo(8.0, 11.6);
+        folds.moveTo(8.0, 6.4);
+        folds.cubicTo(6.8, 6.4, 6.0, 5.7, 5.9, 4.6);
+        folds.moveTo(8.0, 6.4);
+        folds.cubicTo(9.2, 6.4, 10.0, 5.7, 10.1, 4.6);
+        folds.moveTo(3.9, 9.8);
+        folds.cubicTo(5.2, 9.8, 6.1, 9.2, 6.3, 8.0);
+        folds.moveTo(12.1, 9.8);
+        folds.cubicTo(10.8, 9.8, 9.9, 9.2, 9.7, 8.0);
+        painter.drawPath(folds);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
 AiModule::AiModule(Ladybird::BrowserWindow& window)
     : m_window(window)
 {
     AiService::the().add_window(*this);
+    update_pane_button();
 }
 
 AiModule::~AiModule()
 {
-    delete m_pane_dock;
+    remove_pane();
+    // NB: The button goes first, so that it never shows an action that is gone. Both go right away: a deferred delete
+    //     from a settings change would wait for an event loop level that never comes.
+    delete m_pane_button.data();
+    delete m_pane_action.data();
     AiService::the().remove_window(*this);
 }
 
 void AiModule::on_enabled_changed(bool enabled)
 {
-    if (!enabled && m_pane_dock) {
-        // The pane's agents end with it.
-        delete m_pane_dock;
-        m_pane_dock = nullptr;
-    }
+    // The pane's agents end with it.
+    if (!enabled)
+        remove_pane();
+    update_pane_button();
     AiService::the().refresh();
+}
+
+void AiModule::on_settings_changed()
+{
+    // NB: The tooltip names the shortcut, which can be changed in the settings.
+    update_pane_button();
+}
+
+void AiModule::on_chrome_style_changed()
+{
+    if (m_pane_action)
+        m_pane_action->setIcon(create_brain_icon(Ladybird::Theme::chrome(m_window).icon, Ladybird::TOOLBAR_ICON_SIZE));
 }
 
 bool AiModule::can_show_pane() const
@@ -74,35 +155,76 @@ bool AiModule::can_show_pane() const
     return ModuleRegistry::the().is_enabled(MODULE_ID) && m_window.is_private() == WebView::IsPrivate::No;
 }
 
+bool AiModule::pane_is_shown() const
+{
+    // NB: A pane held back while a page is full screen is still open; it comes back as the page leaves full screen.
+    return m_pane && (!m_pane->isHidden() || m_window.tab_widget().page_side_pane_is_held_back());
+}
+
+void AiModule::update_pane_button()
+{
+    auto wanted = can_show_pane();
+    if (!m_pane_action) {
+        // NB: The button is made with the window and stays for its life, only hiding, so that turning AI off and on
+        //     again keeps its place among the other module buttons.
+        m_pane_action = new QAction("AI", &m_window);
+        m_pane_action->setCheckable(true);
+        QObject::connect(m_pane_action, &QAction::triggered, &m_window, [this] {
+            toggle_pane();
+        });
+        on_chrome_style_changed();
+        m_pane_action->setVisible(wanted);
+        m_pane_button = &m_window.toolbar().add_module_button(*m_pane_action);
+    }
+    auto shortcut = WindowHost::shortcut_text(PANE_ACTION_ID);
+    m_pane_action->setToolTip(shortcut.isEmpty() ? QStringLiteral("Show or hide the AI pane") : QString("Show or hide the AI pane  %1").arg(shortcut));
+    m_pane_action->setChecked(pane_is_shown());
+    m_pane_action->setVisible(wanted);
+    if (m_pane_button)
+        m_pane_button->setVisible(wanted);
+}
+
+void AiModule::remove_pane()
+{
+    if (!m_pane)
+        return;
+    // The page takes the focus back, rather than leaving it in a pane that goes.
+    auto pane_had_focus = m_pane->isAncestorOf(QApplication::focusWidget());
+    m_window.tab_widget().set_page_side_pane(nullptr, 0);
+    delete m_pane.data();
+    if (auto* tab = m_window.current_tab(); tab && pane_had_focus)
+        tab->view().setFocus(Qt::OtherFocusReason);
+}
+
 void AiModule::toggle_pane()
 {
     // NB: Hiding keeps the pane, its conversation and its agent; only turning AI off or closing the window ends them.
-    if (m_pane_dock) {
-        if (m_pane_dock->isVisible()) {
-            m_pane_dock->hide();
-            return;
+    // NB: A page that is full screen keeps all of the window; the pane waits for it to leave full screen.
+    if (m_window.tab_widget().is_page_full_screen())
+        return;
+    if (m_pane) {
+        if (!m_pane->isHidden()) {
+            // The page takes the focus back, rather than leaving it in the hidden pane.
+            auto pane_had_focus = m_pane->isAncestorOf(QApplication::focusWidget());
+            m_pane->hide();
+            if (auto* tab = m_window.current_tab(); tab && pane_had_focus)
+                tab->view().setFocus(Qt::OtherFocusReason);
+        } else if (can_show_pane()) {
+            m_pane->show();
+            static_cast<AcpPane*>(m_pane.data())->focus_input();
         }
-        if (!can_show_pane())
-            return;
-        m_pane_dock->show();
-        if (auto* pane = static_cast<AcpPane*>(m_pane_dock->widget()))
-            pane->focus_input();
+        update_pane_button();
         return;
     }
-    if (!can_show_pane())
+    if (!can_show_pane()) {
+        update_pane_button();
         return;
-    m_pane_dock = new QDockWidget("AI", &m_window);
-    // NB: The window's background is see-through, so the dock paints its own, or it shows what was drawn there before.
-    m_pane_dock->setAutoFillBackground(true);
-    m_pane_dock->setFeatures(QDockWidget::DockWidgetClosable);
-    m_pane_dock->setAllowedAreas(Qt::RightDockWidgetArea);
-    auto* pane = new AcpPane(m_pane_dock);
-    m_pane_dock->setWidget(pane);
-    m_window.addDockWidget(Qt::RightDockWidgetArea, m_pane_dock);
-    m_window.resizeDocks({ m_pane_dock }, { 380 }, Qt::Horizontal);
-    // NB: Closing the dock with its own button hides it, like the shortcut does.
-    QObject::connect(m_pane_dock, &QObject::destroyed, &m_window, [this] { m_pane_dock = nullptr; });
+    }
+    auto* pane = new AcpPane;
+    m_pane = pane;
+    m_window.tab_widget().set_page_side_pane(pane, PANE_WIDTH);
     pane->focus_input();
+    update_pane_button();
 }
 
 Optional<u32> AiModule::tab_marker_rgb(Ladybird::Tab& tab) const
