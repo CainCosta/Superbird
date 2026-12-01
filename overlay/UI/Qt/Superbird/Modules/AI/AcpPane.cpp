@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
@@ -26,6 +27,7 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QTemporaryFile>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTextBrowser>
@@ -34,6 +36,9 @@
 #include <QVBoxLayout>
 
 #include <csignal>
+#if defined(Q_OS_MACOS)
+#    include <sys/xattr.h>
+#endif
 #include <map>
 #include <memory>
 #include <unistd.h>
@@ -87,10 +92,8 @@ void save_folders(AgentFolders const& folders)
     // NB: Written whole or not at all, so a crash cannot leave the file half written.
     QSaveFile file(QString::fromUtf8(path->characters()));
     QDir().mkpath(QFileInfo(file.fileName()).absolutePath());
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QByteArray::fromStdString(folders.to_json()));
-        file.commit();
-    }
+    if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray::fromStdString(folders.to_json())) < 0 || !file.commit())
+        dbgln("AI pane: could not save the agents' folders");
 }
 
 QString shell_quoted(std::string const& text)
@@ -107,15 +110,19 @@ bool run_in_terminal(std::vector<std::string> const& command)
     QStringList words;
     for (auto const& word : command)
         words << shell_quoted(word);
-    auto directory = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    auto path = QString("%1/superbird-sign-in-%2.command").arg(directory).arg(QCoreApplication::applicationPid());
-    QFile script(path);
-    if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    // NB: A new file with a name no one can guess, made for its owner alone, so another user cannot put one in its place.
+    QTemporaryFile script(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).filePath("superbird-sign-in-XXXXXX.command"));
+    script.setAutoRemove(false);
+    if (!script.open())
         return false;
+    auto path = script.fileName();
     script.write(QString("#!/bin/sh\n%1\necho\necho 'You can close this window and go back to Superbird.'\nrm -f %2\n").arg(words.join(' '), shell_quoted(path.toStdString())).toUtf8());
     script.close();
     script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
 #if defined(Q_OS_MACOS)
+    // NB: macOS marks files the browser writes as downloaded, and then refuses to open a script so marked; this one is
+    //     the browser's own.
+    ::removexattr(QFile::encodeName(path).constData(), "com.apple.quarantine", 0);
     return QProcess::startDetached("/usr/bin/open", { "-a", "Terminal", path });
 #else
     return QProcess::startDetached("x-terminal-emulator", { "-e", path });
@@ -235,8 +242,12 @@ public:
         m_start_timer = new QTimer(this);
         m_start_timer->setSingleShot(true);
         QObject::connect(m_start_timer, &QTimer::timeout, this, [this] {
-            if (m_client && m_client->state() == AcpClient::State::Starting && !m_signing_in)
-                m_client->process_ended(QString("%1 did not answer. Check your internet connection and try again.").arg(agent_name()).toStdString());
+            if (!m_client || m_client->state() != AcpClient::State::Starting || m_signing_in)
+                return;
+            // The agent is ended, not only given up on, so it cannot go on later.
+            end_process();
+            note(QString("%1 did not answer. Check your internet connection and try again.").arg(agent_name()));
+            refresh();
         });
 
         // NB: The pane sits in a window whose background is see-through, so it paints its own.
@@ -484,6 +495,16 @@ private:
 
     void on_state_changed() override
     {
+        // NB: An agent that failed (one that refused the mode that asks first) is ended, after this call returns, as
+        //     its client is deleted with it.
+        if (m_client && m_client->state() == AcpClient::State::Failed && m_process) {
+            QTimer::singleShot(0, this, [this] {
+                if (m_client && m_client->state() == AcpClient::State::Failed && m_process) {
+                    end_process();
+                    refresh();
+                }
+            });
+        }
         refresh();
         if (m_client && m_client->state() == AcpClient::State::Ready && !m_queued.isEmpty()) {
             // Everything sent while the agent was busy goes as one message, in order.
@@ -589,11 +610,19 @@ private:
         m_permission_detail->setPlainText(QString::fromStdString(request.detail));
         m_permission_detail->setVisible(!request.detail.empty());
         while (auto* item = m_permission_buttons->takeAt(0)) {
-            delete item->widget();
+            // NB: Later, as the click of one of these buttons may be what showed this question.
+            if (auto* widget = item->widget()) {
+                widget->hide();
+                widget->deleteLater();
+            }
             delete item;
         }
         for (auto const& option : request.options) {
             auto* button = new QPushButton(QString::fromStdString(option.kind == "allow_once" ? "Allow" : "Deny"));
+            // NB: Off for a moment, so the second click of a double click on the last question's buttons does not
+            //     answer this one unread.
+            button->setEnabled(false);
+            QTimer::singleShot(std::max(QApplication::doubleClickInterval(), 400), button, [button] { button->setEnabled(true); });
             auto id = option.id;
             QObject::connect(button, &QPushButton::clicked, this, [this, id] {
                 m_permission_box->hide();

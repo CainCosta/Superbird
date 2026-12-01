@@ -419,7 +419,13 @@ void AcpClient::handle_response(Pending kind, Json const& message)
                         chosen = *mode_id;
                 }
             }
-            if (!chosen.empty() && chosen != modes->string_at("currentModeId").value_or("")) {
+            // NB: An agent that lists modes but none that asks first is not used.
+            if (chosen.empty()) {
+                fail("The agent offers no mode that asks before running commands, so it was not started.");
+                return;
+            }
+            m_safe_mode = chosen;
+            if (chosen != modes->string_at("currentModeId").value_or("")) {
                 auto params = Json::object();
                 params.set("sessionId", Json::string(m_session_id));
                 params.set("modeId", Json::string(chosen));
@@ -430,6 +436,10 @@ void AcpClient::handle_response(Pending kind, Json const& message)
         set_state(State::Ready);
         return;
     }
+    case Pending::ModeBack:
+        if (error)
+            fail("The agent did not go back to the mode that asks before commands, so it was stopped.");
+        return;
     case Pending::SetMode:
         if (error) {
             fail("The agent did not switch to the mode that asks before commands, so it was not started: " + error_text(message));
@@ -482,6 +492,17 @@ void AcpClient::handle_update(Json const& params)
     } else if (kind == "agent_thought_chunk") {
         if (auto text = text_of(update->find("content")); !text.empty())
             m_events.on_agent_thought(text);
+    } else if (kind == "current_mode_update") {
+        // NB: An agent that leaves the mode that asks first (a slash command can) is put back in it, and the turn ends.
+        auto mode = update->string_at("currentModeId").value_or("");
+        if (!m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
+            m_events.on_problem("The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
+            auto params = Json::object();
+            params.set("sessionId", Json::string(m_session_id));
+            params.set("modeId", Json::string(m_safe_mode));
+            request("session/set_mode", std::move(params), Pending::ModeBack);
+            stop();
+        }
     } else if (kind == "tool_call" || kind == "tool_call_update") {
         auto tool_id = update->string_at("toolCallId");
         if (!tool_id)
@@ -501,6 +522,11 @@ void AcpClient::handle_agent_request(Json const& message)
     auto const* params = message.find("params");
     if (!params || params->string_at("sessionId").value_or("") != m_session_id || m_state != State::Working) {
         respond_error(id, METHOD_NOT_FOUND, "No turn is waiting for this.");
+        return;
+    }
+    // NB: More waiting questions than anyone could read are refused rather than kept.
+    if (m_permissions.size() >= 32) {
+        respond_error(id, METHOD_NOT_FOUND, "Too many questions are waiting.");
         return;
     }
     Permission permission { id, {} };
@@ -527,6 +553,19 @@ void AcpClient::handle_agent_request(Json const& message)
                     shown.detail = *command + "\n\n";
                 shown.detail += input->serialize();
             }
+        }
+    }
+    // An edit names its files in locations rather than in an input.
+    if (shown.detail.empty()) {
+        if (auto const* call = params->find("toolCall"); call && call->is_object()) {
+            if (auto const* locations = call->find("locations"); locations && locations->is_array()) {
+                for (auto const& location : locations->items()) {
+                    if (auto path = location.string_at("path"))
+                        shown.detail += *path + "\n";
+                }
+            }
+            if (auto const* content = call->find("content"); content && !content->is_null())
+                shown.detail += content->serialize();
         }
     }
     if (shown.detail.size() > MAX_DETAIL) {

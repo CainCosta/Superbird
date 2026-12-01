@@ -375,6 +375,31 @@ void test_terminal_sign_in_and_retry()
     EXPECT(none.events.sign_in_methods.empty());
 }
 
+// An agent with no mode that asks first is not used, and one that leaves that mode is put back in it.
+void test_stays_in_the_mode_that_asks()
+{
+    Harness none;
+    none.client.start("/p", browser_server());
+    none.reply(none.last_id(), R"({"protocolVersion":1})");
+    none.reply(none.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"yolo","availableModes":[{"id":"yolo"}]}})");
+    EXPECT(none.client.state() == AcpClient::State::Failed);
+
+    Harness h;
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    h.reply(h.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+    h.client.send_prompt("Hi");
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}}})");
+    EXPECT(h.sent[h.sent.size() - 2].string_at("method") == "session/set_mode");
+    EXPECT(h.sent[h.sent.size() - 2].find("params")->string_at("modeId") == "default");
+    EXPECT(h.last().string_at("method") == "session/cancel");
+
+    // An edit with no input shows the files it names.
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":21,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"Editing files","locations":[{"path":"/p/a.txt"}]},"options":[]}})");
+    EXPECT(h.events.permissions.back().detail.starts_with("/p/a.txt\n"));
+}
+
 void test_agents_and_folders()
 {
     EXPECT(find_acp_agent("claude-code") != nullptr);
@@ -411,6 +436,7 @@ int main()
     test_questions_wait_their_turn();
     test_question_shows_the_whole_command();
     test_terminal_sign_in_and_retry();
+    test_stays_in_the_mode_that_asks();
     test_agents_and_folders();
     std::puts("TestAcpClient: all passed");
 }

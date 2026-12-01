@@ -128,7 +128,7 @@ public:
     bool is_asking() const { return !m_permissions.empty(); }
 
 private:
-    enum class Pending : uint8_t { Initialize, NewSession, SignIn, SetMode, Prompt };
+    enum class Pending : uint8_t { Initialize, NewSession, SignIn, SetMode, ModeBack, Prompt };
 
     int64_t request(std::string method, Json params, Pending);
     void notify(std::string method, Json params);
@@ -151,6 +151,8 @@ private:
     std::string m_folder;
     Json m_mcp_servers;
     std::string m_session_id;
+    // The mode that asks first, which the session is kept in.
+    std::string m_safe_mode;
     std::vector<AcpAuthMethod> m_auth_methods;
     int64_t m_next_id { 1 };
     std::map<int64_t, Pending> m_pending;
