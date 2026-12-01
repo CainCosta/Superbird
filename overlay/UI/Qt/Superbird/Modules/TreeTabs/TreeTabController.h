@@ -14,6 +14,7 @@
 #include <UI/Qt/Superbird/Core/Module.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabModel.h>
 
+#include <QByteArray>
 #include <QObject>
 #include <QPoint>
 #include <QPointer>
@@ -44,7 +45,6 @@ public:
 
     // Opener tracking: set immediately before creating a child tab, consumed by on_tab_added().
     void set_pending_opener(Tab* opener);
-    void clear_pending_opener();
 
     // Lifecycle hooks invoked from BrowserWindow / TabWidget seams.
     void on_tab_added(Tab& tab);
@@ -68,6 +68,8 @@ public:
     Vector<Tab*> pinned_tabs() const;
     Vector<VisibleTreeRow> visible_rows() const;
     static bool tab_has_audio(Tab const& tab);
+    // Whether the tab's case-folded title or URL matches a case-folded quick filter query (see tab_matches_filter()).
+    static bool tab_matches_folded_query(Tab const& tab, QByteArray const& folded_query);
 
     // User actions (invoked from TreeTabView, Tab context menus, and keyboard shortcuts).
     void activate_tab(Tab& tab);
@@ -111,6 +113,11 @@ public:
     void set_tab_hidden_predicate(Function<bool(Tab&)> predicate) { m_is_tab_hidden = move(predicate); }
 
 private:
+    TreeNode const* node_for(Tab const&) const;
+    Vector<Tab*> unpinned_tabs() const;
+    QPoint new_window_position(Optional<QPoint> global_position) const;
+    void activate_if_hiding_current_tab(Tab& collapsed_tab, TreeNodeId collapsed_node_id);
+    void structure_changed();
     void sync_flat_tab_order();
     void reconcile_model_with_window();
     void schedule_persist();

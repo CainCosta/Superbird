@@ -14,7 +14,6 @@
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabController.h>
-#include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabFilter.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabView.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabViewAccessible.h>
 
@@ -148,6 +147,49 @@ static void paint_sidebery_tab_background(
     painter.restore();
 }
 
+// A tab's favicon (a globe when it has none), faded while the tab isn't loaded.
+static void paint_favicon(QPainter& painter, Tab& tab, QRect const& rect, QPalette const& chrome_palette)
+{
+    painter.save();
+    if (!tab.is_loaded())
+        painter.setOpacity(TREE_UNLOADED_OPACITY);
+    auto icon = tab.tab_icon();
+    if (icon.isNull())
+        icon = create_chrome_icon(ChromeIcon::Globe, chrome_palette);
+    icon.paint(&painter, rect);
+    painter.restore();
+}
+
+// The loading ring around a favicon, while it fades in or out.
+static void paint_loading_ring(QPainter& painter, Tab& tab, QPointF const& center, QPalette const& chrome_palette)
+{
+    if (tab.loading_ring_opacity() <= 0.01)
+        return;
+    painter.save();
+    painter.setOpacity(tab.loading_ring_opacity());
+    auto phase = tab.is_waiting_for_response() ? ChromeStyle::LoadingPhase::WaitingForResponse : ChromeStyle::LoadingPhase::Receiving;
+    ChromeStyle::paint_loading_ring(painter, chrome_palette, center, ChromeStyle::LoadingRingSize::Favicon, phase);
+    painter.restore();
+}
+
+// The rounded wash behind a hovered row button.
+static void paint_button_hover(QPainter& painter, QRectF const& rect, QColor const& color)
+{
+    QPainterPath background;
+    background.addRoundedRect(rect, 4, 4);
+    painter.fillPath(background, color);
+}
+
+static QRect centered_favicon_rect(QRect const& rect)
+{
+    return { rect.center().x() - TREE_FAVICON_SIZE / 2, rect.center().y() - TREE_FAVICON_SIZE / 2, TREE_FAVICON_SIZE, TREE_FAVICON_SIZE };
+}
+
+static bool is_loading(Tab const& tab)
+{
+    return tab.is_loading() || tab.loading_ring_opacity() > 0.01;
+}
+
 TreeTabView::TreeTabView(TreeTabController& controller, QWidget* parent)
     : QAbstractScrollArea(parent)
     , m_controller(controller)
@@ -249,17 +291,30 @@ Optional<TreeTabView::ShownTab> TreeTabView::shown_tab_for(Tab const* tab) const
 Optional<TreeTabView::ShownTab> TreeTabView::shown_tab_at(QPoint const& viewport_pos) const
 {
     auto hit = hit_test(viewport_pos);
-    if (hit.index < 0)
+    auto* tab = tab_for_hit(hit);
+    if (!tab)
         return {};
+    return ShownTab { .tab = tab, .is_pinned = hit.is_pinned, .index = hit.index };
+}
+
+// The tab a hit landed on (a pinned tile's or a row's), if any.
+Tab* TreeTabView::tab_for_hit(HitResult const& hit) const
+{
+    if (hit.index < 0)
+        return nullptr;
     if (hit.is_pinned) {
         auto pinned = m_controller.pinned_tabs();
-        if (hit.index >= static_cast<int>(pinned.size()) || !pinned[static_cast<size_t>(hit.index)])
-            return {};
-        return ShownTab { .tab = pinned[static_cast<size_t>(hit.index)], .is_pinned = true, .index = hit.index };
+        return hit.index < static_cast<int>(pinned.size()) ? pinned[static_cast<size_t>(hit.index)] : nullptr;
     }
-    if (hit.index >= static_cast<int>(m_rows.size()) || !m_rows[static_cast<size_t>(hit.index)].tab)
-        return {};
-    return ShownTab { .tab = m_rows[static_cast<size_t>(hit.index)].tab, .is_pinned = false, .index = hit.index };
+    return hit.index < static_cast<int>(m_rows.size()) ? m_rows[static_cast<size_t>(hit.index)].tab : nullptr;
+}
+
+// The row a viewport y would fall on, counting from the first row (rows past the last too). The y must be below the
+// pinned tiles.
+int TreeTabView::row_index_at_y(int viewport_y, int pinned_height) const
+{
+    auto virtual_y = viewport_y - (TREE_TOP_PADDING + pinned_height) + verticalScrollBar()->value();
+    return virtual_y / TREE_ROW_HEIGHT;
 }
 
 QRect TreeTabView::shown_tab_rect(ShownTab const& shown) const
@@ -422,11 +477,7 @@ bool TreeTabView::eventFilter(QObject* watched, QEvent* event)
         if (key == Qt::Key_Return || key == Qt::Key_Enter) {
             auto query = m_filter_field->text().trimmed().toCaseFolded().toUtf8();
             for (auto const& row : m_rows) {
-                if (!row.tab)
-                    continue;
-                auto title = row.tab->title().toCaseFolded().toUtf8();
-                auto url = QString::fromUtf8(row.tab->url().to_byte_string().characters()).toCaseFolded().toUtf8();
-                if (Superbird::TreeTabs::tab_matches_filter({ title.constData(), static_cast<size_t>(title.size()) }, { url.constData(), static_cast<size_t>(url.size()) }, { query.constData(), static_cast<size_t>(query.size()) })) {
+                if (row.tab && TreeTabController::tab_matches_folded_query(*row.tab, query)) {
                     m_controller.activate_tab(*row.tab);
                     break;
                 }
@@ -559,12 +610,10 @@ TreeTabView::HitResult TreeTabView::hit_test(QPoint const& viewport_pos) const
             return { .is_pinned = true, .index = i, .part = RowHitPart::Row };
     }
 
-    auto tree_top = TREE_TOP_PADDING + pinned.total_height;
-    if (viewport_pos.y() < tree_top)
+    if (viewport_pos.y() < TREE_TOP_PADDING + pinned.total_height)
         return {};
 
-    auto virtual_y = viewport_pos.y() - tree_top + verticalScrollBar()->value();
-    auto row_index = virtual_y / TREE_ROW_HEIGHT;
+    auto row_index = row_index_at_y(viewport_pos.y(), pinned.total_height);
     if (row_index < 0 || row_index >= static_cast<int>(m_rows.size()))
         return {};
 
@@ -605,14 +654,14 @@ void TreeTabView::update_loading_timer()
 {
     bool any_loading = false;
     for (auto const& row : m_rows) {
-        if (row.tab && (row.tab->is_loading() || row.tab->loading_ring_opacity() > 0.01)) {
+        if (row.tab && is_loading(*row.tab)) {
             any_loading = true;
             break;
         }
     }
     if (!any_loading) {
         for (auto* tab : m_controller.pinned_tabs()) {
-            if (tab && (tab->is_loading() || tab->loading_ring_opacity() > 0.01)) {
+            if (tab && is_loading(*tab)) {
                 any_loading = true;
                 break;
             }
@@ -651,29 +700,8 @@ void TreeTabView::paint_pinned_region(QPainter& painter, PinnedLayout const& lay
         bool is_hovered = (m_hover.is_pinned && m_hover.index == i);
 
         paint_sidebery_tab_background(painter, QRectF(rect), chrome_palette, is_active, is_hovered, false);
-
-        auto icon_rect = QRect(
-            rect.center().x() - TREE_FAVICON_SIZE / 2,
-            rect.center().y() - TREE_FAVICON_SIZE / 2,
-            TREE_FAVICON_SIZE,
-            TREE_FAVICON_SIZE);
-
-        painter.save();
-        if (!tab->is_loaded())
-            painter.setOpacity(TREE_UNLOADED_OPACITY);
-        auto icon = tab->tab_icon();
-        if (icon.isNull())
-            icon = create_chrome_icon(ChromeIcon::Globe, chrome_palette);
-        icon.paint(&painter, icon_rect);
-        painter.restore();
-
-        if (tab->loading_ring_opacity() > 0.01) {
-            painter.save();
-            painter.setOpacity(tab->loading_ring_opacity());
-            auto phase = tab->is_waiting_for_response() ? ChromeStyle::LoadingPhase::WaitingForResponse : ChromeStyle::LoadingPhase::Receiving;
-            ChromeStyle::paint_loading_ring(painter, chrome_palette, QPointF(rect.center()), ChromeStyle::LoadingRingSize::Favicon, phase);
-            painter.restore();
-        }
+        paint_favicon(painter, *tab, centered_favicon_rect(rect), chrome_palette);
+        paint_loading_ring(painter, *tab, QPointF(rect.center()), chrome_palette);
 
         if (tab->needs_attention() && !is_active) {
             painter.setPen(Qt::NoPen);
@@ -733,19 +761,7 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
             bar_color.setAlphaF(0.8);
             painter.fillRect(QRect(row_rect.left() + 2, row_rect.top() + 7, 2, row_rect.height() - 14), bar_color);
         }
-        auto icon_rect = QRect(
-            row_rect.center().x() - TREE_FAVICON_SIZE / 2,
-            row_rect.center().y() - TREE_FAVICON_SIZE / 2,
-            TREE_FAVICON_SIZE,
-            TREE_FAVICON_SIZE);
-        painter.save();
-        if (!tab->is_loaded())
-            painter.setOpacity(TREE_UNLOADED_OPACITY);
-        auto icon = tab->tab_icon();
-        if (icon.isNull())
-            icon = create_chrome_icon(ChromeIcon::Globe, chrome_palette);
-        icon.paint(&painter, icon_rect);
-        painter.restore();
+        paint_favicon(painter, *tab, centered_favicon_rect(row_rect), chrome_palette);
         return;
     }
 
@@ -782,11 +798,8 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
     auto twisty_rect = twisty_rect_for_row(row_rect, row.depth);
     if (row.has_children) {
         bool twisty_hovered = is_hovered && m_hover.part == RowHitPart::Twisty;
-        if (twisty_hovered) {
-            QPainterPath bg;
-            bg.addRoundedRect(QRectF(twisty_rect).adjusted(-1, -1, 1, 1), 4, 4);
-            painter.fillPath(bg, colors.strip_hover);
-        }
+        if (twisty_hovered)
+            paint_button_hover(painter, QRectF(twisty_rect).adjusted(-1, -1, 1, 1), colors.strip_hover);
         auto chevron_color = twisty_hovered ? colors.text : colors.muted;
         auto chevron = create_chrome_icon_pixmap(ChromeIcon::ChevronDown, chevron_color, dpr);
         painter.save();
@@ -802,22 +815,8 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
     int content_x = twisty_rect.right() + (row.has_children ? 4 : -10);
     auto favicon_rect = QRect(content_x, row_rect.top() + (row_rect.height() - TREE_FAVICON_SIZE) / 2, TREE_FAVICON_SIZE, TREE_FAVICON_SIZE);
 
-    painter.save();
-    if (!tab->is_loaded())
-        painter.setOpacity(TREE_UNLOADED_OPACITY);
-    auto icon = tab->tab_icon();
-    if (icon.isNull())
-        icon = create_chrome_icon(ChromeIcon::Globe, chrome_palette);
-    icon.paint(&painter, favicon_rect);
-    painter.restore();
-
-    if (tab->loading_ring_opacity() > 0.01) {
-        painter.save();
-        painter.setOpacity(tab->loading_ring_opacity());
-        auto phase = tab->is_waiting_for_response() ? ChromeStyle::LoadingPhase::WaitingForResponse : ChromeStyle::LoadingPhase::Receiving;
-        ChromeStyle::paint_loading_ring(painter, chrome_palette, QPointF(favicon_rect.center()), ChromeStyle::LoadingRingSize::Favicon, phase);
-        painter.restore();
-    }
+    paint_favicon(painter, *tab, favicon_rect, chrome_palette);
+    paint_loading_ring(painter, *tab, QPointF(favicon_rect.center()), chrome_palette);
 
     if ((tab->needs_attention() && !is_active) || (row.collapsed && row.has_attention_descendant)) {
         painter.setPen(Qt::NoPen);
@@ -831,11 +830,8 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
     if (shows_close) {
         auto close_rect = close_button_rect_for_row(row_rect);
         bool close_hovered = is_hovered && m_hover.part == RowHitPart::CloseButton;
-        if (close_hovered) {
-            QPainterPath bg;
-            bg.addRoundedRect(QRectF(close_rect), 4, 4);
-            painter.fillPath(bg, colors.strip_hover);
-        }
+        if (close_hovered)
+            paint_button_hover(painter, QRectF(close_rect), colors.strip_hover);
         auto close_color = close_hovered ? colors.text : colors.muted;
         auto close_pixmap = create_chrome_icon_pixmap(ChromeIcon::TabClose, close_color, dpr);
         painter.drawPixmap(QRectF(close_rect.center().x() - 6, close_rect.center().y() - 6, 12, 12), close_pixmap, QRectF(close_pixmap.rect()));
@@ -847,11 +843,8 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
     if (show_audio) {
         auto audio_rect = audio_button_rect_for_row(row_rect, shows_close);
         bool audio_hovered = has_audio && is_hovered && m_hover.part == RowHitPart::AudioButton;
-        if (audio_hovered) {
-            QPainterPath bg;
-            bg.addRoundedRect(QRectF(audio_rect), 4, 4);
-            painter.fillPath(bg, colors.strip_hover);
-        }
+        if (audio_hovered)
+            paint_button_hover(painter, QRectF(audio_rect), colors.strip_hover);
         bool is_muted = tab->is_loaded() && tab->view().page_mute_state() == Web::HTML::MuteState::Muted;
         auto audio_icon = is_muted ? ChromeIcon::VolumeMuted : ChromeIcon::Volume;
         auto audio_pixmap = create_chrome_icon_pixmap(audio_icon, is_active ? colors.text : colors.icon, dpr);
@@ -970,19 +963,13 @@ void TreeTabView::mousePressEvent(QMouseEvent* event)
         // A middle click in the empty space below the last tab opens a new tab, as it does in other browsers. A click in
         // a gap between tabs does nothing, so a slightly missed middle click meant to close a tab can't open one.
         if (hit.index < 0) {
-            auto tree_top = TREE_TOP_PADDING + compute_pinned_layout().total_height;
-            auto virtual_y = pos.y() - tree_top + verticalScrollBar()->value();
-            if (pos.y() >= tree_top && virtual_y / TREE_ROW_HEIGHT >= static_cast<int>(m_rows.size()))
+            auto pinned_height = compute_pinned_layout().total_height;
+            if (pos.y() >= TREE_TOP_PADDING + pinned_height && row_index_at_y(pos.y(), pinned_height) >= static_cast<int>(m_rows.size()))
                 m_controller.window().open_new_tab();
             return;
         }
-        if (hit.is_pinned) {
-            auto pinned = m_controller.pinned_tabs();
-            if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
-                m_controller.request_close_tab(*pinned[static_cast<size_t>(hit.index)]);
-        } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
-            m_controller.request_close_tab(*m_rows[static_cast<size_t>(hit.index)].tab);
-        }
+        if (auto* tab = tab_for_hit(hit))
+            m_controller.request_close_tab(*tab);
         return;
     }
 
@@ -991,7 +978,6 @@ void TreeTabView::mousePressEvent(QMouseEvent* event)
 
     m_press_pos = pos;
     m_pressed_node_id.clear();
-    m_pressed_pinned_tab.clear();
     m_dragging = false;
 
     if (hit.index < 0) {
@@ -1000,10 +986,7 @@ void TreeTabView::mousePressEvent(QMouseEvent* event)
     }
 
     if (hit.is_pinned) {
-        auto pinned = m_controller.pinned_tabs();
-        if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)]) {
-            auto* tab = pinned[static_cast<size_t>(hit.index)];
-            m_pressed_pinned_tab = tab;
+        if (auto* tab = tab_for_hit(hit)) {
             m_controller.clear_selection();
             m_controller.activate_tab(*tab);
         }
@@ -1049,16 +1032,14 @@ void TreeTabView::mousePressEvent(QMouseEvent* event)
 void TreeTabView::update_drop_target(QPoint const& viewport_pos)
 {
     auto pinned = compute_pinned_layout();
-    auto tree_top = TREE_TOP_PADDING + pinned.total_height;
-    if (m_rows.is_empty() || viewport_pos.y() < tree_top) {
+    if (m_rows.is_empty() || viewport_pos.y() < TREE_TOP_PADDING + pinned.total_height) {
         m_drop_row_index.clear();
         m_auto_expand_timer->stop();
         m_auto_expand_node_id.clear();
         return;
     }
 
-    auto virtual_y = viewport_pos.y() - tree_top + verticalScrollBar()->value();
-    auto row_index = clamp(virtual_y / TREE_ROW_HEIGHT, 0, static_cast<int>(m_rows.size()) - 1);
+    auto row_index = clamp(row_index_at_y(viewport_pos.y(), pinned.total_height), 0, static_cast<int>(m_rows.size()) - 1);
     auto rect = tree_row_rect(row_index, pinned.total_height);
 
     qreal rel_y = rect.height() > 0 ? static_cast<qreal>(viewport_pos.y() - rect.top()) / rect.height() : 0.5;
@@ -1087,7 +1068,6 @@ void TreeTabView::clear_drag_state()
 {
     m_dragging = false;
     m_pressed_node_id.clear();
-    m_pressed_pinned_tab.clear();
     m_drop_row_index.clear();
     m_auto_expand_timer->stop();
     m_auto_expand_node_id.clear();
@@ -1125,17 +1105,8 @@ bool TreeTabView::set_hover(HitResult const& hit, RefreshTooltip refresh_tooltip
     if (same && refresh_tooltip == RefreshTooltip::IfChanged)
         return false;
     m_hover = hit;
-    QString tooltip;
-    if (hit.index >= 0) {
-        if (hit.is_pinned) {
-            auto pinned = m_controller.pinned_tabs();
-            if (hit.index < static_cast<int>(pinned.size()) && pinned[static_cast<size_t>(hit.index)])
-                tooltip = pinned[static_cast<size_t>(hit.index)]->title();
-        } else if (hit.index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(hit.index)].tab) {
-            tooltip = m_rows[static_cast<size_t>(hit.index)].tab->title();
-        }
-    }
-    setToolTip(tooltip);
+    auto* tab = tab_for_hit(hit);
+    setToolTip(tab ? tab->title() : QString {});
     return !same;
 }
 
@@ -1228,19 +1199,18 @@ void TreeTabView::keyPressEvent(QKeyEvent* event)
         }
     }
 
+    auto activate_row = [&](int index) {
+        if (index >= 0 && index < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(index)].tab)
+            m_controller.activate_tab(*m_rows[static_cast<size_t>(index)].tab);
+    };
+
     switch (event->key()) {
-    case Qt::Key_Down: {
-        int next = min(static_cast<int>(m_rows.size()) - 1, current_row + 1);
-        if (next >= 0 && m_rows[static_cast<size_t>(next)].tab)
-            m_controller.activate_tab(*m_rows[static_cast<size_t>(next)].tab);
+    case Qt::Key_Down:
+        activate_row(min(static_cast<int>(m_rows.size()) - 1, current_row + 1));
         return;
-    }
-    case Qt::Key_Up: {
-        int prev = current_row <= 0 ? 0 : current_row - 1;
-        if (prev >= 0 && m_rows[static_cast<size_t>(prev)].tab)
-            m_controller.activate_tab(*m_rows[static_cast<size_t>(prev)].tab);
+    case Qt::Key_Up:
+        activate_row(current_row <= 0 ? 0 : current_row - 1);
         return;
-    }
     case Qt::Key_Left: {
         if (current_row >= 0) {
             auto const& row = m_rows[static_cast<size_t>(current_row)];
@@ -1258,8 +1228,8 @@ void TreeTabView::keyPressEvent(QKeyEvent* event)
             auto const& row = m_rows[static_cast<size_t>(current_row)];
             if (row.tab && row.has_children && row.collapsed) {
                 m_controller.set_branch_collapsed(*row.tab, false);
-            } else if (row.has_children && current_row + 1 < static_cast<int>(m_rows.size()) && m_rows[static_cast<size_t>(current_row + 1)].tab) {
-                m_controller.activate_tab(*m_rows[static_cast<size_t>(current_row + 1)].tab);
+            } else if (row.has_children) {
+                activate_row(current_row + 1);
             }
         }
         return;
