@@ -436,72 +436,48 @@ function renderPopup() {
 
     const engine = currentEngine();
     let index = 0;
+    // NB: The rows come in this order, so the index of each matches the index into suggestionRows().
+    const option = (row, children) => {
+        const rowIndex = index++;
+        return element(
+            "button",
+            {
+                type: "button",
+                role: "option",
+                id: `suggestion-${rowIndex}`,
+                className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
+                "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
+                onClick: event => activateRow(row, wantsNewTab(event)),
+            },
+            children
+        );
+    };
     const addressRows = rows.filter(row => row.kind === "address");
     const searchRows = rows.filter(row => row.kind === "search");
     const pageRows = rows.filter(row => row.kind === "page");
     for (const row of addressRows) {
-        const rowIndex = index++;
         popup.append(
-            element(
-                "button",
-                {
-                    type: "button",
-                    role: "option",
-                    id: `suggestion-${rowIndex}`,
-                    className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                    "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                    onClick: event => activateRow(row, wantsNewTab(event)),
-                },
-                [
-                    element("span", { className: "row-icon" }, svg(ICONS.page)),
-                    element("span", { className: "row-text", text: row.text }),
-                    element("span", { className: "row-note", text: "Open site" }),
-                ]
-            )
+            option(row, [
+                element("span", { className: "row-icon" }, svg(ICONS.page)),
+                element("span", { className: "row-text", text: row.text }),
+                element("span", { className: "row-note", text: "Open site" }),
+            ])
         );
     }
     if (searchRows.length > 0) {
         popup.append(element("div", { className: "popup-label", text: state.page.suggestions ? `${engine?.name ?? "Search"} suggestions` : `Search with ${engine?.name ?? "the web"}` }));
-        for (const row of searchRows) {
-            const rowIndex = index++;
-            popup.append(
-                element(
-                    "button",
-                    {
-                        type: "button",
-                        role: "option",
-                        id: `suggestion-${rowIndex}`,
-                        className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                        "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, wantsNewTab(event)),
-                    },
-                    [element("span", { className: "row-icon" }, svg(ICONS.search)), element("span", { className: "row-text", text: row.text })]
-                )
-            );
-        }
+        for (const row of searchRows)
+            popup.append(option(row, [element("span", { className: "row-icon" }, svg(ICONS.search)), element("span", { className: "row-text", text: row.text })]));
     }
     if (pageRows.length > 0) {
         popup.append(element("div", { className: "popup-label", text: "From your history" }));
         for (const row of pageRows) {
-            const rowIndex = index++;
-            const icon = favicon(row.entry.faviconBase64Png, () => svg(ICONS.page));
             popup.append(
-                element(
-                    "button",
-                    {
-                        type: "button",
-                        role: "option",
-                        id: `suggestion-${rowIndex}`,
-                        className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                        "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, wantsNewTab(event)),
-                    },
-                    [
-                        element("span", { className: "row-icon" }, icon),
-                        element("span", { className: "row-text", text: row.entry.title || row.entry.url }),
-                        element("span", { className: "row-note", text: row.entry.bookmarked ? "Bookmark" : "" }),
-                    ]
-                )
+                option(row, [
+                    element("span", { className: "row-icon" }, favicon(row.entry.faviconBase64Png, () => svg(ICONS.page))),
+                    element("span", { className: "row-text", text: row.entry.title || row.entry.url }),
+                    element("span", { className: "row-note", text: row.entry.bookmarked ? "Bookmark" : "" }),
+                ])
             );
         }
     }
