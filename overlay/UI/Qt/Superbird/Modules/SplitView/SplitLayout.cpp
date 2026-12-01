@@ -22,11 +22,16 @@ std::unique_ptr<SplitLayout::Node> make_leaf(PaneId pane)
     return node;
 }
 
+std::vector<double> equal_ratios(size_t count)
+{
+    return std::vector<double>(count, 1.0 / static_cast<double>(count));
+}
+
 std::unique_ptr<SplitLayout::Node> make_split(Orientation orientation, std::vector<std::unique_ptr<SplitLayout::Node>> children)
 {
     auto node = std::make_unique<SplitLayout::Node>();
     node->orientation = orientation;
-    node->ratios.assign(children.size(), 1.0 / static_cast<double>(children.size()));
+    node->ratios = equal_ratios(children.size());
     node->children = std::move(children);
     return node;
 }
@@ -63,6 +68,12 @@ SplitLayout::Node* parent_in(SplitLayout::Node& node, SplitLayout::Node const& t
     return nullptr;
 }
 
+size_t index_of_child(SplitLayout::Node const& parent, SplitLayout::Node const& child)
+{
+    auto it = std::find_if(parent.children.begin(), parent.children.end(), [&](auto const& candidate) { return candidate.get() == &child; });
+    return static_cast<size_t>(it - parent.children.begin());
+}
+
 PaneId first_pane(SplitLayout::Node const& node)
 {
     if (node.is_leaf())
@@ -74,7 +85,7 @@ void equalize_node(SplitLayout::Node& node)
 {
     if (node.is_leaf())
         return;
-    node.ratios.assign(node.children.size(), 1.0 / static_cast<double>(node.children.size()));
+    node.ratios = equal_ratios(node.children.size());
     for (auto& child : node.children)
         equalize_node(*child);
 }
@@ -92,10 +103,8 @@ std::vector<double> normalize_ratios(std::vector<double> ratios)
             ratio = 0;
         sum += ratio;
     }
-    if (sum <= 0 || static_cast<double>(count) * MINIMUM_RATIO >= 1.0) {
-        ratios.assign(count, 1.0 / static_cast<double>(count));
-        return ratios;
-    }
+    if (sum <= 0 || static_cast<double>(count) * MINIMUM_RATIO >= 1.0)
+        return equal_ratios(count);
     for (auto& ratio : ratios)
         ratio /= sum;
 
@@ -139,12 +148,8 @@ std::optional<SplitLayout> SplitLayout::grid(std::vector<PaneId> const& panes)
 {
     if (panes.size() < 2 || panes.size() > MAXIMUM_PANES)
         return {};
-    for (size_t i = 0; i < panes.size(); ++i) {
-        for (size_t j = i + 1; j < panes.size(); ++j) {
-            if (panes[i] == panes[j])
-                return {};
-        }
-    }
+    if (std::set<PaneId>(panes.begin(), panes.end()).size() != panes.size())
+        return {};
     if (panes.size() == 2)
         return create(panes[0], panes[1]);
 
@@ -222,8 +227,7 @@ bool SplitLayout::add_pane(PaneId pane, PaneId beside, Orientation orientation)
 
     auto* parent = parent_of(*leaf);
     if (parent && parent->orientation == orientation) {
-        auto it = std::find_if(parent->children.begin(), parent->children.end(), [&](auto const& child) { return child.get() == leaf; });
-        auto index = static_cast<size_t>(it - parent->children.begin());
+        auto index = index_of_child(*parent, *leaf);
         auto share = parent->ratios[index] / 2;
         parent->ratios[index] = share;
         parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(index + 1), make_leaf(pane));
@@ -249,9 +253,8 @@ bool SplitLayout::remove_pane(PaneId pane)
     if (!leaf || leaf == m_root.get())
         return false;
     auto* parent = parent_of(*leaf);
-    auto it = std::find_if(parent->children.begin(), parent->children.end(), [&](auto const& child) { return child.get() == leaf; });
-    auto index = static_cast<size_t>(it - parent->children.begin());
-    parent->children.erase(it);
+    auto index = index_of_child(*parent, *leaf);
+    parent->children.erase(parent->children.begin() + static_cast<std::ptrdiff_t>(index));
     parent->ratios.erase(parent->ratios.begin() + static_cast<std::ptrdiff_t>(index));
     parent->ratios = normalize_ratios(parent->ratios);
 
@@ -324,7 +327,6 @@ void SplitLayout::equalize()
 {
     equalize_node(*m_root);
 }
-
 
 namespace {
 

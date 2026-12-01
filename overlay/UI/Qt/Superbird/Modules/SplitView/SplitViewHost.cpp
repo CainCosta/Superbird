@@ -41,13 +41,23 @@ SplitViewHost::~SplitViewHost()
 
 void SplitViewHost::release_tabs()
 {
+    clear_panes(TabsGo::OutOfHost);
+}
+
+void SplitViewHost::clear_panes(TabsGo tabs_go)
+{
     for (auto& it : m_panes) {
         auto& tab = it.value.tab;
         if (!tab)
             continue;
         if (tab->is_loaded())
             tab->view().removeEventFilter(this);
-        tab->setParent(nullptr);
+        if (tabs_go == TabsGo::IntoHost) {
+            tab->hide();
+            tab->setParent(this);
+        } else {
+            tab->setParent(nullptr);
+        }
     }
     m_panes.clear();
     if (m_root)
@@ -57,24 +67,12 @@ void SplitViewHost::release_tabs()
 void SplitViewHost::rebuild(Split::SplitLayout const& layout, Function<Ladybird::Tab*(Split::PaneId)> const& tab_for)
 {
     // Keep the tabs out of harm's way while the old panes go.
-    for (auto& it : m_panes) {
-        if (auto& tab = it.value.tab) {
-            if (tab->is_loaded())
-                tab->view().removeEventFilter(this);
-            tab->hide();
-            tab->setParent(this);
-        }
-    }
-    m_panes.clear();
-    if (m_root)
-        delete m_root.data();
+    clear_panes(TabsGo::IntoHost);
 
     m_root = build_node(layout.root(), tab_for);
     if (m_root)
         static_cast<QVBoxLayout*>(this->layout())->addWidget(m_root);
-    m_focused = layout.focused();
-    for (auto& it : m_panes)
-        style_pane(it.key, it.value);
+    set_focused(layout.focused());
 }
 
 QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Function<Ladybird::Tab*(Split::PaneId)> const& tab_for)
@@ -98,8 +96,7 @@ QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Functio
     }
 
     // The splitter learns its size only once it's shown, so the ratios are applied then.
-    auto ratios = node.ratios;
-    QTimer::singleShot(0, splitter, [splitter, ratios] {
+    QTimer::singleShot(0, splitter, [splitter, ratios = node.ratios] {
         auto total = splitter->orientation() == Qt::Horizontal ? splitter->width() : splitter->height();
         QList<int> sizes;
         for (size_t i = 0; i < ratios.size() && static_cast<int>(i) < splitter->count(); ++i)
@@ -113,13 +110,14 @@ QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Functio
         QObject::connect(splitter, &QSplitter::splitterMoved, this, [this, splitter, pane = *leaf_child] {
             if (!on_ratios_changed)
                 return;
-            std::vector<double> ratios;
+            auto sizes = splitter->sizes();
             double total = 0;
-            for (auto size : splitter->sizes())
+            for (auto size : sizes)
                 total += size;
             if (total <= 0)
                 return;
-            for (auto size : splitter->sizes())
+            std::vector<double> ratios;
+            for (auto size : sizes)
                 ratios.push_back(size / total);
             on_ratios_changed(pane, std::move(ratios));
         });
@@ -213,8 +211,7 @@ void SplitViewHost::update_titles()
 void SplitViewHost::set_focused(Split::PaneId pane)
 {
     m_focused = pane;
-    for (auto& it : m_panes)
-        style_pane(it.key, it.value);
+    update_chrome_style();
 }
 
 void SplitViewHost::update_chrome_style()
@@ -256,10 +253,11 @@ bool SplitViewHost::eventFilter(QObject* watched, QEvent* event)
     if (type != QEvent::MouseButtonPress && type != QEvent::FocusIn)
         return QWidget::eventFilter(watched, event);
 
+    auto property = watched->property(PANE_PROPERTY);
     for (auto& it : m_panes) {
         auto& pane = it.value;
         auto matches = (pane.tab && pane.tab->is_loaded() && watched == &pane.tab->view())
-            || (watched->property(PANE_PROPERTY).isValid() && watched->property(PANE_PROPERTY).toLongLong() == it.key);
+            || (property.isValid() && property.toLongLong() == it.key);
         if (!matches)
             continue;
         if (it.key != m_focused && on_pane_activated) {
