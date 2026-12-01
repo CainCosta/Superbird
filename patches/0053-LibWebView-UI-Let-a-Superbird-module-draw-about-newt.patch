@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:29:14 +0000
+Subject: [PATCH] LibWebView+UI: Let a Superbird module draw about:newtab
+
+Superbird's New Tab module answers about:newtab the way the browser's
+own History and Bookmarks pages are answered. A page that the
+application registers now takes the place of a static page of the same
+name, so the module can register newtab, and the about page list shows
+it once.
+
+The page itself loads its script and style from about-pages/newtab/,
+which the overlay links in. Without the module there is no WebUI
+bridge, the script does nothing, and the page stays blank as before.
+
+The module also lists the user's custom search engines, so Settings
+hands those out.
+
+diff --git a/Base/res/ladybird/about-pages/newtab.html b/Base/res/ladybird/about-pages/newtab.html
+index c3973b0a2..04f23db98 100644
+--- a/Base/res/ladybird/about-pages/newtab.html
++++ b/Base/res/ladybird/about-pages/newtab.html
+@@ -10,5 +10,10 @@
+                 color-scheme: light dark;
+             }
+         </style>
++        <!-- Superbird: the New Tab module draws the page. Without it, the page stays blank. -->
++        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/newtab/newtab.css" />
+     </head>
++    <body>
++        <script src="resource://ladybird/about-pages/newtab/newtab.js" type="module"></script>
++    </body>
+ </html>
+diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
+index 9b2c593ac..66da34438 100644
+--- a/Libraries/LibWebView/Settings.h
++++ b/Libraries/LibWebView/Settings.h
+@@ -388,6 +388,8 @@ public:
+     SearchEngineSettings const& search_engine_settings() const { return m_search_engine_settings; }
+     void set_search_engine_settings(SearchEngineSettings);
+     Optional<SearchEngine> find_search_engine_by_name(StringView name) const;
++    // Superbird: the engines the user added, after the built-in ones.
++    Vector<SearchEngine> const& custom_search_engines() const { return m_custom_search_engines; }
+ 
+     static Optional<SearchEngine> parse_custom_search_engine(JsonValue const&);
+     void add_custom_search_engine(SearchEngine);
+diff --git a/Libraries/LibWebView/WebUI.cpp b/Libraries/LibWebView/WebUI.cpp
+index 69f1e590c..b949f9a3a 100644
+--- a/Libraries/LibWebView/WebUI.cpp
++++ b/Libraries/LibWebView/WebUI.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/AnyOf.h>
+ #include <AK/NeverDestroyed.h>
+ #include <LibIPC/Transport.h>
+ #include <LibIPC/TransportHandle.h>
+@@ -45,8 +46,12 @@ Vector<WebUI::Page> WebUI::pages()
+ {
+     Vector<Page> pages;
+     pages.ensure_capacity(s_pages.size() + application_pages().size());
+-    for (auto const& page : s_pages)
++    for (auto const& page : s_pages) {
++        // Superbird: a page the application answers takes the place of a static page of the same name.
++        if (any_of(application_pages(), [&](auto const& application_page) { return application_page.host == page.host; }))
++            continue;
+         pages.unchecked_append(page);
++    }
+     for (auto const& page : application_pages())
+         pages.unchecked_append({ page.host, page.title, PageType::Application });
+     return pages;
+@@ -54,20 +59,23 @@ Vector<WebUI::Page> WebUI::pages()
+ 
+ Optional<WebUI::Page> WebUI::page_for_host(StringView host)
+ {
+-    for (auto const& page : s_pages) {
+-        if (page.host == host)
+-            return page;
+-    }
++    // Superbird: a page the application answers takes the place of a static page of the same name, such as a new tab
++    //            page that a module draws.
+     for (auto const& page : application_pages()) {
+         if (page.host == host)
+             return Page { page.host, page.title, PageType::Application };
+     }
++    for (auto const& page : s_pages) {
++        if (page.host == host)
++            return page;
++    }
+     return {};
+ }
+ 
+ void WebUI::add_application_page(String host, String title)
+ {
+-    if (!page_for_host(host).has_value())
++    auto page = page_for_host(host);
++    if (!page.has_value() || page->type == PageType::Static)
+         application_pages().append({ move(host), move(title) });
+ }
+ 
+diff --git a/UI/cmake/ResourceFiles.cmake b/UI/cmake/ResourceFiles.cmake
+index 19824627a..d2c908b77 100644
+--- a/UI/cmake/ResourceFiles.cmake
++++ b/UI/cmake/ResourceFiles.cmake
+@@ -72,6 +72,19 @@ foreach (resource IN LISTS ABOUT_SETTINGS_RESOURCES)
+ endforeach()
+ set(ABOUT_SETTINGS_RESOURCES ${resolved_about_settings_resources})
+ 
++# Superbird: the New Tab module's page, linked in from overlay/ like superbird.js above.
++set(ABOUT_NEWTAB_RESOURCES
++    newtab.css
++    newtab.js
++)
++list(TRANSFORM ABOUT_NEWTAB_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladybird/about-pages/newtab/")
++set(resolved_about_newtab_resources)
++foreach (resource IN LISTS ABOUT_NEWTAB_RESOURCES)
++    file(REAL_PATH "${resource}" resolved_resource)
++    list(APPEND resolved_about_newtab_resources "${resolved_resource}")
++endforeach()
++set(ABOUT_NEWTAB_RESOURCES ${resolved_about_newtab_resources})
++
+ set(WEB_TEMPLATES
+     directory.html
+     error.html
+@@ -183,6 +196,10 @@ function(copy_resources_to_build base_directory bundle_target)
+         DESTINATION ${base_directory} TARGET ${bundle_target}
+     )
+ 
++    copy_resource_set(ladybird/about-pages/newtab RESOURCES ${ABOUT_NEWTAB_RESOURCES}
++        DESTINATION ${base_directory} TARGET ${bundle_target}
++    )
++
+     copy_resource_set(ladybird/templates RESOURCES ${WEB_TEMPLATES}
+         DESTINATION ${base_directory} TARGET ${bundle_target}
+     )
+@@ -221,6 +238,7 @@ function(install_ladybird_resources destination component)
+         COMPONENT ${component})
+     install(FILES ${ABOUT_PAGES} DESTINATION "${destination}/ladybird/about-pages" COMPONENT ${component})
+     install(FILES ${ABOUT_SETTINGS_RESOURCES} DESTINATION "${destination}/ladybird/about-pages/settings" COMPONENT ${component})
++    install(FILES ${ABOUT_NEWTAB_RESOURCES} DESTINATION "${destination}/ladybird/about-pages/newtab" COMPONENT ${component})
+     install(FILES ${WEB_TEMPLATES} DESTINATION "${destination}/ladybird/templates" COMPONENT ${component})
+     if (PDFJS_BUILD_FILES)
+         install(FILES ${PDFJS_BUILD_FILES} DESTINATION "${destination}/ladybird/pdfjs/build" COMPONENT ${component})

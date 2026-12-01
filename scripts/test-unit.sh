@@ -150,6 +150,13 @@ GL_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/Glance"
     "$ROOT_DIR/overlay/UI/Qt/Superbird/Core/ModuleRegistry.cpp" \
     "$TMP_DIR/ak_stubs.cpp" \
     -o "$TMP_DIR/test_glance"
+
+"$CXX" "${COMMON_FLAGS[@]}" \
+    "$ROOT_DIR/tests/TestNewTab.cpp" \
+    "$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/NewTab/NewTabModel.cpp" \
+    "$TMP_DIR/ak_stubs.cpp" \
+    -o "$TMP_DIR/test_new_tab"
+"$TMP_DIR/test_new_tab"
 "$TMP_DIR/test_glance"
 
 CC_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/CompactChrome"
