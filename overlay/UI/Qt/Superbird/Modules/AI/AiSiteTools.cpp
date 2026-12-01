@@ -31,6 +31,7 @@
 #    include <QScreen>
 #    include <QTimer>
 #    include <QVBoxLayout>
+#    include <algorithm>
 
 #    include <memory>
 #endif
@@ -117,23 +118,38 @@ static Json string_list(std::vector<std::string> const& values)
     return list;
 }
 
-// Whether a pattern reaches any site at all, rather than the sites it names: it matches two unrelated made-up ones.
-static bool is_every_site(Sc::UrlPattern const& pattern)
+static constexpr size_t MAX_AI_THEME_SECTIONS = 50;
+static constexpr size_t MAX_AI_THEME_CONDITIONS = 200;
+
+static std::optional<std::string> why_ai_theme_sites_are_refused(Sc::UrlPattern const& pattern)
 {
-    if (pattern.kind == Sc::PatternKind::All)
-        return true;
-    return Sc::matches(pattern, "https://superbird-check-one.example/a") && Sc::matches(pattern, "http://another-check.test/b?c");
+    switch (pattern.kind) {
+    case Sc::PatternKind::Domain:
+        return why_ai_theme_site_is_refused(AiThemeSite::Domain, pattern.value);
+    case Sc::PatternKind::Url:
+        return why_ai_theme_site_is_refused(AiThemeSite::Url, pattern.value);
+    case Sc::PatternKind::UrlPrefix:
+        return why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, pattern.value);
+    default:
+        return why_ai_theme_site_is_refused(AiThemeSite::Other, pattern.value);
+    }
 }
 
 // Why an AI may not keep or try this theme: one that applies everywhere, or that loads anything from the network.
 static std::optional<std::string> why_ai_theme_is_refused(Sc::Parsed const& parsed)
 {
+    // NB: Every condition is checked on every page load, so an AI's theme keeps to a reasonable number of them.
+    size_t conditions = 0;
+    for (auto const& section : parsed.sections)
+        conditions += section.patterns.size();
+    if (parsed.sections.size() > MAX_AI_THEME_SECTIONS || conditions > MAX_AI_THEME_CONDITIONS)
+        return "A theme an AI makes can have at most " + std::to_string(MAX_AI_THEME_SECTIONS) + " @-moz-document blocks and " + std::to_string(MAX_AI_THEME_CONDITIONS) + " site conditions.";
     for (auto const& section : parsed.sections) {
         if (section.patterns.empty())
             return std::string("A theme an AI makes must name its sites: put its rules in @-moz-document domain(\"…\") blocks.");
         for (auto const& pattern : section.patterns) {
-            if (is_every_site(pattern))
-                return std::string("A theme an AI makes must name its sites, not apply to every site. Use @-moz-document domain(\"…\").");
+            if (auto problem = why_ai_theme_sites_are_refused(pattern))
+                return problem;
         }
         if (auto problem = why_ai_theme_css_is_refused(section.css))
             return problem;
@@ -169,8 +185,15 @@ void AiService::with_page_inspector(Json const& arguments, std::string const& ap
         *answered = true;
         done(std::move(result));
     };
+    QPointer<Ladybird::Tab> tab = target->tab;
+    auto asked_address = to_std(target->tab->url().serialize());
     auto promise = target->tab->view().request_reader_document();
-    promise->when_resolved([use, finish_once](String& html) {
+    promise->when_resolved([this, tab, asked_address, use, finish_once](String& html) {
+        // NB: The page may have gone somewhere else, or out of reach, while it was read.
+        if (!tab || !is_tab_usable(*tab) || to_std(tab->url().serialize()) != asked_address) {
+            finish_once(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
         PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
         use(inspector, finish_once);
     });
@@ -347,7 +370,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
     }
     for (auto const& library : parsed.requires_) {
         if (!is_public_web_address(library)) {
-            done(ToolResult::error("The library " + library + " is not an https address on the internet. Libraries are read only from there."));
+            done(ToolResult::error("The library " + library + " is not an https address on the public internet (not this computer or its local network). Libraries are read only from there."));
             return;
         }
     }
@@ -501,6 +524,15 @@ void AiService::ask_about_script(std::string const& app_name, std::string const&
         else
             done(ToolResult::error("The person did not allow it, so nothing was saved. Do not ask again unless they ask you to."));
     });
+    // NB: A window that closes takes its question with it, without an answer, so the AI is told here.
+    QObject::connect(dialog, &QObject::destroyed, this, [settled, alive, done] {
+        if (*settled)
+            return;
+        *settled = true;
+        if (!alive())
+            return;
+        done(ToolResult::error("The window the question was in closed before the person answered, so nothing was saved."));
+    });
     QPointer<QDialog> question_dialog = dialog;
     QTimer::singleShot(SAVE_QUESTION_TIMEOUT_MS, this, [question_dialog] {
         // NB: Closed, so a Save pressed later cannot look as though it did something.
@@ -561,7 +593,7 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
 
     auto alive = call_alive();
     auto save = [parsed, source, id, kind, author, held, done, alive]() mutable {
-        auto keep = [source, id, kind, author, name = parsed.name, done, alive](bool ok, Libraries libraries, std::string) {
+        auto keep = [source, id, kind, author, name = parsed.name, name_space = parsed.name_space, done, alive](bool ok, Libraries libraries, std::string) {
             // NB: Nothing is kept for a call that was stopped while the libraries were read.
             if (!alive())
                 return;
@@ -570,6 +602,14 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
                 return;
             }
             auto& store = Store::the();
+            // NB: Checked again, as another save with this name may have finished while the person was asked or the
+            //     libraries were read.
+            if (!id) {
+                if (auto const* existing = store.model().find_by_identity(kind, name, name_space)) {
+                    done(ToolResult::error(std::string("There is already a ") + (kind == Sc::Kind::Script ? "script" : "theme") + " named “" + name + "” with id " + std::to_string(existing->id) + ". Pass its id to change it, or give the new one another @name."));
+                    return;
+                }
+            }
             auto outcome = id ? store.update(*id, source, author) : store.install(kind, source, author);
             if (!outcome.ok()) {
                 done(ToolResult::error(outcome.error));
@@ -582,8 +622,10 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
         gather_libraries(parsed.requires_, held, std::move(keep));
     };
     for (auto const& library : parsed.requires_) {
-        if (!is_public_web_address(library)) {
-            done(ToolResult::error("The library " + library + " is not an https address on the internet. Libraries are read only from there."));
+        // NB: A library the kept script already has is not read again, so it may stay wherever the person got it.
+        auto is_held = std::any_of(held.begin(), held.end(), [&](auto const& entry) { return entry.first == library; });
+        if (!is_held && !is_public_web_address(library)) {
+            done(ToolResult::error("The library " + library + " is not an https address on the public internet (not this computer or its local network). New libraries are read only from there."));
             return;
         }
     }
@@ -618,6 +660,16 @@ void AiService::set_customization_enabled(Json const& arguments, std::string con
         Store::the().set_enabled(id, enabled);
         done(ToolResult::text(enabled ? "Switched on." : "Switched off."));
     };
+    // NB: A theme an AI switches on keeps to the rules of one it saves, so a theme the person switched off that loads
+    //     from the network, or applies everywhere, stays off unless they switch it on themselves.
+    if (enabled && item->kind == Sc::Kind::Theme && !item->enabled) {
+        auto parsed = Sc::parse(Sc::Kind::Theme, item->source);
+        auto problem = parsed.error.empty() ? why_ai_theme_is_refused(parsed) : std::optional<std::string>(parsed.error);
+        if (problem) {
+            done(ToolResult::error("This theme can be switched on only by the person, in Themes and Scripts: " + *problem));
+            return;
+        }
+    }
     // Switching a script on starts code running on every visit, so it asks like saving one does.
     if (enabled && item->kind == Sc::Kind::Script && !item->enabled) {
         auto parsed = Sc::parse(Sc::Kind::Script, item->source);

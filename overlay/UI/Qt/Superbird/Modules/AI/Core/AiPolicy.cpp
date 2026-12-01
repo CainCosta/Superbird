@@ -131,16 +131,23 @@ static std::string lowercase_ascii(std::string_view text)
     return out;
 }
 
+static bool is_css_whitespace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
 std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
 {
-    // What is outside comments and strings, where a function or an at-rule can be.
+    // What is outside comments and strings, where a function or an at-rule can be. NB: This reads comments, strings
+    // and unquoted url()s the way CSS does (a "/*" or a quote inside url(data:…) is part of the address, and a string
+    // ends at a line break), and refuses what CSS would read differently, so nothing can hide from the checks below.
     std::string code;
     for (size_t i = 0; i < css.size(); ++i) {
         char c = css[i];
         if (c == '/' && i + 1 < css.size() && css[i + 1] == '*') {
             auto end = css.find("*/", i + 2);
             if (end == std::string_view::npos)
-                break;
+                return std::string("A theme an AI makes cannot end inside a comment.");
             i = end + 1;
             code += ' ';
             continue;
@@ -150,10 +157,14 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
             auto quote = c;
             auto start = i + 1;
             for (++i; i < css.size() && css[i] != quote; ++i) {
+                if (css[i] == '\n' || css[i] == '\r' || css[i] == '\f')
+                    return std::string("A theme an AI makes cannot break a line inside a string.");
                 if (css[i] == '\\')
                     ++i;
             }
-            auto content = lowercase_ascii(css.substr(start, std::min(i, css.size()) - start));
+            if (i >= css.size())
+                return std::string("A theme an AI makes cannot end inside a string.");
+            auto content = lowercase_ascii(css.substr(start, i - start));
             auto first = content.find_first_not_of(" \t\n\r\f");
             auto is_data = first != std::string::npos && std::string_view(content).substr(first).starts_with("data:") && content.find('\\') == std::string::npos;
             code += is_data ? "\"d\"" : "\"x\"";
@@ -161,6 +172,38 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
         }
         if (c == '\\')
             return std::string("A theme an AI makes cannot use CSS escapes outside strings.");
+        if ((c == 'u' || c == 'U') && starts_with_ignoring_case(css.substr(i), "url(")) {
+            auto j = i + 4;
+            while (j < css.size() && is_css_whitespace(css[j]))
+                ++j;
+            if (j < css.size() && (css[j] == '"' || css[j] == '\'')) {
+                // A string follows, read as any other.
+                code += "url(";
+                i = j - 1;
+                continue;
+            }
+            // An unquoted address runs to its ")", and may hold nothing CSS would read another way.
+            auto start = j;
+            for (; j < css.size() && css[j] != ')'; ++j) {
+                auto byte = static_cast<unsigned char>(css[j]);
+                if (is_css_whitespace(css[j])) {
+                    while (j < css.size() && is_css_whitespace(css[j]))
+                        ++j;
+                    if (j < css.size() && css[j] != ')')
+                        return std::string("A theme an AI makes can use url() only with a data: address, as it may load nothing from the network.");
+                    break;
+                }
+                if (css[j] == '"' || css[j] == '\'' || css[j] == '(' || css[j] == '\\' || byte < 0x20 || byte == 0x7f)
+                    return std::string("A theme an AI makes can use url() only with a data: address, as it may load nothing from the network.");
+            }
+            if (j >= css.size())
+                return std::string("A theme an AI makes cannot end inside a url().");
+            if (!starts_with_ignoring_case(css.substr(start), "data:"))
+                return std::string("A theme an AI makes can use url() only with a data: address, as it may load nothing from the network.");
+            code += "url(\"d\")";
+            i = j;
+            continue;
+        }
         code += c;
     }
     code = lowercase_ascii(code);
@@ -187,29 +230,73 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
     return std::nullopt;
 }
 
-static bool is_private_ipv4(std::string_view host)
+std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite kind, std::string_view value)
+{
+    static std::string const every_site = "A theme an AI makes must name its sites, not apply to every site. Use @-moz-document domain(\"example.com\").";
+    auto names_a_site = [](std::string_view host) {
+        while (host.ends_with("."))
+            host.remove_suffix(1);
+        if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
+            return false;
+        for (char c : host) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || static_cast<unsigned char>(c) >= 0x80))
+                return false;
+        }
+        return true;
+    };
+    switch (kind) {
+    case AiThemeSite::Domain:
+        if (!names_a_site(value))
+            return every_site;
+        return std::nullopt;
+    case AiThemeSite::Url:
+    case AiThemeSite::UrlPrefix: {
+        auto scheme_end = value.find("://");
+        if (scheme_end == std::string_view::npos)
+            return every_site;
+        auto rest = value.substr(scheme_end + 3);
+        auto host_end = rest.find_first_of("/:?#");
+        // NB: A prefix that stops inside its host ("https://www.") would take every site that starts that way.
+        if (host_end == std::string_view::npos && kind == AiThemeSite::UrlPrefix)
+            return every_site;
+        if (!names_a_site(rest.substr(0, host_end)))
+            return every_site;
+        return std::nullopt;
+    }
+    case AiThemeSite::Other:
+        break;
+    }
+    return std::string("A theme an AI makes names its sites with domain(), url() or url-prefix(), not regexp().");
+}
+
+// Whether a host is four decimal numbers from 0 to 255, written the one plain way (no leading zeros), that are a
+// public address: not this computer, a local network, link-local, shared, multicast or reserved.
+static bool is_plain_public_ipv4(std::string_view host)
 {
     unsigned parts[4] {};
     size_t index = 0;
-    size_t digits = 0;
-    unsigned value = 0;
-    for (char c : host) {
-        if (c >= '0' && c <= '9') {
-            value = value * 10 + static_cast<unsigned>(c - '0');
-            if (++digits > 3 || value > 255)
+    size_t start = 0;
+    for (size_t i = 0; i <= host.size(); ++i) {
+        if (i < host.size() && host[i] != '.') {
+            if (host[i] < '0' || host[i] > '9')
                 return false;
-        } else if (c == '.' && digits > 0 && index < 3) {
-            parts[index++] = value;
-            value = 0;
-            digits = 0;
-        } else {
-            return false;
+            continue;
         }
+        auto part = host.substr(start, i - start);
+        if (index >= 4 || part.empty() || part.size() > 3 || (part.size() > 1 && part[0] == '0'))
+            return false;
+        unsigned value = 0;
+        for (char c : part)
+            value = value * 10 + static_cast<unsigned>(c - '0');
+        if (value > 255)
+            return false;
+        parts[index++] = value;
+        start = i + 1;
     }
-    if (index != 3 || digits == 0)
+    if (index != 4)
         return false;
-    parts[3] = value;
-    return parts[0] == 0 || parts[0] == 10 || parts[0] == 127 || (parts[0] == 169 && parts[1] == 254) || (parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 100 && parts[1] >= 64 && parts[1] <= 127);
+    auto is_local = parts[0] == 0 || parts[0] == 10 || parts[0] == 127 || (parts[0] == 169 && parts[1] == 254) || (parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 100 && parts[1] >= 64 && parts[1] <= 127) || (parts[0] == 198 && (parts[1] == 18 || parts[1] == 19)) || (parts[0] == 192 && parts[1] == 0 && parts[2] == 0);
+    return !is_local && parts[0] < 224;
 }
 
 bool is_public_web_address(std::string_view address)
@@ -217,6 +304,11 @@ bool is_public_web_address(std::string_view address)
     auto text = lowercase_ascii(address);
     if (!text.starts_with("https://"))
         return false;
+    // NB: A backslash, a space or a control character is read differently by different URL parsers.
+    for (char c : text) {
+        if (c == '\\' || static_cast<unsigned char>(c) <= ' ' || c == 0x7f)
+            return false;
+    }
     auto rest = std::string_view(text).substr(8);
     auto end = rest.find_first_of("/?#");
     auto authority = rest.substr(0, end);
@@ -233,16 +325,18 @@ bool is_public_web_address(std::string_view address)
         host.remove_suffix(1);
     if (host.empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".internal") || host.find('.') == std::string_view::npos)
         return false;
-    if (is_private_ipv4(host))
-        return false;
-    // NB: A host of digits alone, or in hexadecimal or octal parts, is an address in disguise.
-    bool numeric = true;
+    // NB: Only letters, digits, dots and hyphens, so a host cannot be percent-encoded or spelled some other way that a
+    //     URL parser would read as a different one.
     for (char c : host) {
-        if (!((c >= '0' && c <= '9') || c == '.' || c == 'x' || (c >= 'a' && c <= 'f')))
-            numeric = false;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'))
+            return false;
     }
-    if (numeric && host.find_first_of("0123456789") != std::string_view::npos && (host.starts_with("0") || host.find("0x") != std::string_view::npos || host.find('.') == std::string_view::npos))
-        return false;
+    // A host whose last part is a number is an IP address however it is written ("127.1", "0x7f.1", "010.0.0.1"), and
+    // only the plain four-number form of a public one is taken.
+    auto last = host.substr(host.rfind('.') + 1);
+    auto last_is_number = !last.empty() && (last.find_first_not_of("0123456789") == std::string_view::npos || last.starts_with("0x"));
+    if (last_is_number)
+        return is_plain_public_ipv4(host);
     return true;
 }
 

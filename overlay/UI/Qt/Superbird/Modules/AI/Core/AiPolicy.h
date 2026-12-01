@@ -45,6 +45,20 @@ std::optional<std::string_view> why_tab_is_not_available(TabFacts const&);
 // as they could spell those out of sight.
 std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css);
 
+// How a theme names a site it applies to: @-moz-document domain(), url(), url-prefix(), or anything else (regexp()).
+enum class AiThemeSite {
+    Domain,
+    Url,
+    UrlPrefix,
+    Other,
+};
+
+// Nothing when a theme an AI made may apply to the sites one of its conditions names, otherwise why not. Only a named
+// site (domain("example.com")), or an address or address prefix that names its site, is taken: a regexp(), a
+// domain("com") or a url-prefix("https://") could apply to every site, and a regular expression an AI wrote could also
+// take the browser a long time to match.
+std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite, std::string_view value);
+
 // Whether an address is a web address on the public internet, by its scheme and host: https, and not the computer
 // itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.
 bool is_public_web_address(std::string_view address);

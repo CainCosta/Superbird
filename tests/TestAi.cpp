@@ -633,6 +633,34 @@ static void test_ai_theme_css()
     EXPECT(why_ai_theme_css_is_refused("@font-face { font-family: x; src: url(data:font/woff2;base64,AA) }").has_value());
     EXPECT(why_ai_theme_css_is_refused("body { background: \\75rl(http://evil.example) }").has_value());
     EXPECT(why_ai_theme_css_is_refused("body { background: u/**/rl(http://evil.example) }").has_value());
+    // CSS reads "/*" and quotes inside an unquoted url() as part of the address, and ends a string at a line break, so
+    // none of them can hide a later url() from the check.
+    EXPECT(why_ai_theme_css_is_refused("a{b:url(data:,/*)} c{background:url(https://evil.example/x)} d{e:*/}").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{b:url(data:/*)} c{d:url(//evil.example/x)} /* */").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{b:url(data:x\")} c{background:url(https://evil.example/x)} d{e:\"}").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{b:\"x\n} c{background:url(https://evil.example/x)} d{e:\"}").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{b:url(data:x y)}").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{b:url(data:x").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{color:red} /* never closed").has_value());
+    EXPECT(why_ai_theme_css_is_refused("a{content:\"never closed}").has_value());
+    EXPECT(!why_ai_theme_css_is_refused("a{b:url( data:image/png;base64,AA== )} /* fine */ c{content:'/*'}").has_value());
+}
+
+// SUPE-4: a theme an AI keeps names the sites it is for, so it cannot follow the person everywhere.
+static void test_ai_theme_sites()
+{
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::Domain, "example.com").has_value());
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::Url, "https://example.com/").has_value());
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://news.example.com/item").has_value());
+    EXPECT(!why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://example.com:8443/").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, "com").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, "").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Domain, ".com").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "http").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://www.").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, "https://example.com").has_value());
+    EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Other, "https://.*").has_value());
 }
 
 // SUPE-4: libraries an AI's script asks for are read only from the public internet, so a try cannot probe the
@@ -655,6 +683,19 @@ static void test_public_web_addresses()
     EXPECT(!is_public_web_address("https://2130706433/x"));
     EXPECT(!is_public_web_address("https://user@localhost/x"));
     EXPECT(is_public_web_address("https://8.8.8.8/x"));
+    // IP addresses written some other way are taken as local, since a URL parser reads them as one.
+    EXPECT(!is_public_web_address("https://127.1/x"));
+    EXPECT(!is_public_web_address("https://10.1/x"));
+    EXPECT(!is_public_web_address("https://127.0.0.0001/x"));
+    EXPECT(!is_public_web_address("https://010.0.0.1/x"));
+    EXPECT(!is_public_web_address("https://172.037.0.1/x"));
+    EXPECT(!is_public_web_address("https://0x7f.0.0.1/x"));
+    EXPECT(!is_public_web_address("https://8.8.8.010/x"));
+    EXPECT(!is_public_web_address("https://%31%32%37.0.0.1/x"));
+    EXPECT(!is_public_web_address("https://foo.loc%61l/x"));
+    EXPECT(!is_public_web_address("https://224.0.0.1/x"));
+    EXPECT(!is_public_web_address("https://example.com\\@127.0.0.1/x"));
+    EXPECT(is_public_web_address("https://cdn-1.example.co.uk/a.js"));
 }
 
 int main()
@@ -681,6 +722,7 @@ int main()
     test_parse_key_press();
     test_page_inspector_refuses_bad_and_probing_selectors();
     test_ai_theme_css();
+    test_ai_theme_sites();
     test_public_web_addresses();
     std::puts("TestAi: all passed");
     return 0;
