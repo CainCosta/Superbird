@@ -13,6 +13,7 @@
 
 class QAction;
 class QToolButton;
+class QWidget;
 
 namespace Ladybird {
 class BrowserWindow;
