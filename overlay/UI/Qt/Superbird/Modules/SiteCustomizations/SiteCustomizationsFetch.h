@@ -21,6 +21,9 @@ void fetch_text(std::string url, std::function<void(bool ok, std::string text_or
 // A script's libraries: address and text.
 using Libraries = std::vector<std::pair<std::string, std::string>>;
 
+// The libraries' texts, in order, as compose_script takes them.
+std::vector<std::string> library_sources(Libraries const&);
+
 // Reads every library a script asks for that is not already held, one after another, since a library may itself be
 // large and the list is short. The answer is the libraries in the header's order, or why one was not read.
 void gather_libraries(std::vector<std::string> wanted, Libraries held, std::function<void(bool ok, Libraries, std::string error)> done);

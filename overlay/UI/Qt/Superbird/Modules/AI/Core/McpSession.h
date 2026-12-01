@@ -35,6 +35,9 @@ struct ToolResult {
     static ToolResult image(std::string base64, std::string mime_type);
 };
 
+// A result's content as MCP lists it: {"type":"text","text":…} or {"type":"image","data":…,"mimeType":…}.
+Json tool_content_json(ToolResult const&);
+
 // What a session asks of the browser. The call finishes when it calls done, which may be later, on another turn of the
 // event loop, but exactly once.
 class McpBackend {

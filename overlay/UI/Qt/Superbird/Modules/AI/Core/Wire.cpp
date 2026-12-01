@@ -35,18 +35,9 @@ std::optional<WireRequest> parse_wire_request(std::string_view line)
 
 std::string serialize_wire_response(WireResponse const& response)
 {
-    auto content = Json::array();
-    for (auto const& item : response.result.content) {
-        auto entry = Json::object();
-        entry.set("type", Json::string(item.kind == ToolContent::Kind::Text ? "text" : "image"));
-        entry.set(item.kind == ToolContent::Kind::Text ? "text" : "data", Json::string(item.data));
-        if (item.kind == ToolContent::Kind::Image)
-            entry.set("mimeType", Json::string(item.mime_type));
-        content.append(std::move(entry));
-    }
     auto json = Json::object();
     json.set("id", Json::integer(response.id));
-    json.set("content", std::move(content));
+    json.set("content", tool_content_json(response.result));
     json.set("isError", Json::boolean(response.result.is_error));
     return json.serialize();
 }

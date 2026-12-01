@@ -81,6 +81,8 @@ private:
     void drop_client(uint64_t client_id);
 
     void handle_request(Client&, Ai::WireRequest);
+    // Answers a request at once, without running it.
+    void answer_now(uint64_t client_id, int64_t request_id, Ai::ToolResult);
     void ask_to_allow(Client&);
     void resolve_approval(uint64_t client_id, bool allowed);
     void run_request(uint64_t client_id, Ai::WireRequest);
@@ -91,6 +93,8 @@ private:
     // Whether an AI may still use the tab: it is in a normal window and shows a page an AI may see.
     bool is_tab_usable(Ladybird::Tab&);
     void remove_driven_entries();
+    // Takes the marker and Stop bar off the tabs of the entries it picks.
+    void remove_driven_if(std::function<bool(Driven const&)> const&);
 
     void load_approvals();
     void save_approvals();
@@ -134,6 +138,8 @@ private:
     // The tab the arguments name, or the one showing in the front window; nothing, with the words to tell the AI, when
     // an AI may not use it.
     Optional<Target> resolve_tab(Json const&, std::string& problem);
+    // The same, telling the AI through done when there is none.
+    Optional<Target> resolve_tab(Json const&, Done const&);
     std::string tab_id_for(Ladybird::Tab&);
     Ladybird::BrowserWindow* front_window() const;
     // Reads the page's tree and calls back with it, or with nothing when the page did not answer.

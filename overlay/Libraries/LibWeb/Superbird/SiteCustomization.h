@@ -91,6 +91,11 @@ struct Parsed {
 Parsed parse_user_css(std::string_view source);
 Parsed parse_user_script(std::string_view source);
 inline Parsed parse(Kind kind, std::string_view source) { return kind == Kind::Theme ? parse_user_css(source) : parse_user_script(source); }
+// The sites a file names: every condition of a theme's sections, or a script's includes.
+std::vector<UrlPattern> site_patterns(Parsed const&);
+// Whether a theme or script runs on an address: a theme when any of its sections applies, a script by its includes and
+// excludes.
+bool applies(Parsed const&, std::string_view url);
 // Whether the text looks like a UserCSS or a user script file, for telling what a page the person opened is.
 std::optional<Kind> kind_of_source(std::string_view source);
 

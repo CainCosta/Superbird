@@ -420,6 +420,37 @@ void test_agents_and_folders()
     EXPECT(!AgentFolders::from_json(R"({"folders":{"codex":""}})").folder_for("codex").has_value());
 }
 
+// Characterization: the exact lines sent, so the shared JSON-RPC builders stay the same.
+void test_exact_lines()
+{
+    Recorder events;
+    std::vector<std::string> lines;
+    AcpClient client { events, [&](std::string line) { lines.push_back(std::move(line)); } };
+    client.start("/p", Json::array());
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"_meta":{"terminal-auth":true}},"clientInfo":{"name":"superbird","title":"Superbird"}}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","modes":{"currentModeId":"auto","availableModes":[{"id":"auto"},{"id":"default"}]}}})");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{"sessionId":"s","modeId":"default"}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":3,"result":{}})");
+    client.send_prompt("hi");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"hi"}]}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":"q1","method":"session/request_permission","params":{"sessionId":"s","options":[{"optionId":"y","kind":"allow_once"},{"optionId":"n","kind":"reject_once"}]}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":"q2","method":"session/request_permission","params":{"sessionId":"s","options":[{"optionId":"y","kind":"allow_once"}]}})");
+    client.answer_permission("y");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":"q1","result":{"outcome":{"outcome":"selected","optionId":"y"}}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":"q3","method":"session/request_permission","params":{"sessionId":"s","options":[]}})");
+    client.answer_permission("");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":"q2","result":{"outcome":{"outcome":"cancelled"}}})");
+    client.stop();
+    EXPECT(lines[lines.size() - 2] == R"({"jsonrpc":"2.0","id":"q3","result":{"outcome":{"outcome":"cancelled"}}})");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}})");
+    client.receive_line(R"({"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}})");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":7,"error":{"code":-32601,"message":"Superbird gives agents no files or terminals of its own."}})");
+    client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypass"}}})");
+    EXPECT(lines[lines.size() - 2] == R"({"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{"sessionId":"s","modeId":"default"}})");
+    EXPECT(lines.back() == R"({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}})");
+}
+
 int main()
 {
     test_start_hands_over_folder_and_browser_server();
@@ -438,5 +469,6 @@ int main()
     test_terminal_sign_in_and_retry();
     test_stays_in_the_mode_that_asks();
     test_agents_and_folders();
+    test_exact_lines();
     std::puts("TestAcpClient: all passed");
 }

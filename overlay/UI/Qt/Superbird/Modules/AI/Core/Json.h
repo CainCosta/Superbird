@@ -80,4 +80,10 @@ private:
     std::vector<Member> m_members;
 };
 
+// JSON-RPC 2.0 messages, as both the MCP connection and the agent pane speak it.
+Json jsonrpc_request(Json id, std::string method, Json params);
+Json jsonrpc_notification(std::string method, Json params);
+Json jsonrpc_result(Json id, Json result);
+Json jsonrpc_error(Json id, int64_t code, std::string message);
+
 }

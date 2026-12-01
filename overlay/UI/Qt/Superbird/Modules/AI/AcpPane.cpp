@@ -6,6 +6,7 @@
 
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
+#include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
 #include <QApplication>
@@ -220,7 +221,7 @@ public:
         auto* input_row = new QHBoxLayout;
         m_input = new InputBox([this] { send(); });
         m_input->setFixedHeight(64);
-        m_input->setPlaceholderText(QString("Ask %1…").arg(QString::fromUtf8(agent.name.data(), static_cast<qsizetype>(agent.name.length()))));
+        m_input->setPlaceholderText(QString("Ask %1…").arg(agent_name()));
         input_row->addWidget(m_input, 1);
         m_send = new QPushButton("Send");
         QObject::connect(m_send, &QPushButton::clicked, this, [this] {
@@ -262,7 +263,7 @@ public:
     void focus_input() { m_input->setFocus(); }
 
 private:
-    QString agent_name() const { return QString::fromUtf8(m_agent.name.data(), static_cast<qsizetype>(m_agent.name.length())); }
+    QString agent_name() const { return to_qt(m_agent.name); }
 
     void choose_folder()
     {
@@ -593,15 +594,13 @@ private:
 
     void on_tool(std::string const& id, std::string const& title, std::string const& status) override
     {
-        auto known = m_titles.find(id);
-        if (known == m_titles.end()) {
-            m_titles[id] = title.empty() ? id : title;
-            note("• " + QString::fromStdString(m_titles[id]));
-        } else if (!title.empty() && known->second != title) {
+        auto [known, is_new] = m_titles.try_emplace(id, title.empty() ? id : title);
+        if (is_new)
+            note("• " + QString::fromStdString(known->second));
+        else if (!title.empty())
             known->second = title;
-        }
         if (status == "failed")
-            note("  failed: " + QString::fromStdString(m_titles[id]));
+            note("  failed: " + QString::fromStdString(known->second));
     }
 
     void on_permission_request(AcpPermissionRequest const& request) override
@@ -680,7 +679,7 @@ AcpPane::AcpPane(QWidget* parent)
     m_agents = new QComboBox;
     m_pages = new QStackedWidget;
     for (auto const& agent : acp_agents()) {
-        m_agents->addItem(QString::fromUtf8(agent.name.data(), static_cast<qsizetype>(agent.name.length())));
+        m_agents->addItem(to_qt(agent.name));
         m_pages->addWidget(new AgentPage(agent, m_pages));
     }
     QObject::connect(m_agents, &QComboBox::currentIndexChanged, m_pages, &QStackedWidget::setCurrentIndex);

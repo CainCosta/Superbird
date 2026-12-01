@@ -134,6 +134,7 @@ private:
     void notify(std::string method, Json params);
     void respond(Json const& id, Json result);
     void respond_error(Json const& id, int64_t code, std::string message);
+    void request_mode(std::string mode_id, Pending);
     void send(Json const& message);
     void set_state(State);
     void fail(std::string);

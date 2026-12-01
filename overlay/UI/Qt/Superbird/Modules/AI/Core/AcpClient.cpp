@@ -6,6 +6,8 @@
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
+#include <algorithm>
+
 namespace Superbird::Ai {
 
 static constexpr int64_t ACP_PROTOCOL_VERSION = 1;
@@ -106,43 +108,41 @@ int64_t AcpClient::request(std::string method, Json params, Pending kind)
 {
     auto id = m_next_id++;
     m_pending[id] = kind;
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("id", Json::integer(id));
-    message.set("method", Json::string(std::move(method)));
-    message.set("params", std::move(params));
-    send(message);
+    send(jsonrpc_request(Json::integer(id), std::move(method), std::move(params)));
     return id;
 }
 
 void AcpClient::notify(std::string method, Json params)
 {
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("method", Json::string(std::move(method)));
-    message.set("params", std::move(params));
-    send(message);
+    send(jsonrpc_notification(std::move(method), std::move(params)));
 }
 
 void AcpClient::respond(Json const& id, Json result)
 {
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("id", id);
-    message.set("result", std::move(result));
-    send(message);
+    send(jsonrpc_result(id, std::move(result)));
 }
 
 void AcpClient::respond_error(Json const& id, int64_t code, std::string text)
 {
-    auto error = Json::object();
-    error.set("code", Json::integer(code));
-    error.set("message", Json::string(std::move(text)));
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("id", id);
-    message.set("error", std::move(error));
-    send(message);
+    send(jsonrpc_error(id, code, std::move(text)));
+}
+
+void AcpClient::request_mode(std::string mode_id, Pending kind)
+{
+    auto params = Json::object();
+    params.set("sessionId", Json::string(m_session_id));
+    params.set("modeId", Json::string(std::move(mode_id)));
+    request("session/set_mode", std::move(params), kind);
+}
+
+// The answer to a permission request: the option picked, or a cancellation for no option.
+static Json permission_outcome(std::string const& option_id)
+{
+    auto outcome = Json::object();
+    outcome.set("outcome", Json::string(option_id.empty() ? "cancelled" : "selected"));
+    if (!option_id.empty())
+        outcome.set("optionId", Json::string(option_id));
+    return Json::object({ { "outcome", std::move(outcome) } });
 }
 
 void AcpClient::start(std::string folder, Json mcp_servers)
@@ -239,13 +239,8 @@ void AcpClient::answer_all_permissions_with_no()
 {
     if (m_permissions.empty())
         return;
-    for (auto const& permission : m_permissions) {
-        auto outcome = Json::object();
-        outcome.set("outcome", Json::string("cancelled"));
-        auto result = Json::object();
-        result.set("outcome", std::move(outcome));
-        respond(permission.id, std::move(result));
-    }
+    for (auto const& permission : m_permissions)
+        respond(permission.id, permission_outcome({}));
     m_permissions.clear();
     m_events.on_permission_withdrawn();
 }
@@ -273,19 +268,11 @@ void AcpClient::answer_permission(std::string const& option_id)
     if (m_permissions.empty())
         return;
     auto& permission = m_permissions.front();
-    bool offered = false;
-    for (auto const& option : permission.shown.options)
-        offered = offered || option.id == option_id;
-    if (!offered)
+    auto const& options = permission.shown.options;
+    if (std::none_of(options.begin(), options.end(), [&](auto const& option) { return option.id == option_id; }))
         return;
-    auto outcome = Json::object();
     // NB: The Deny that Superbird adds for an agent that offers none has no option of the agent's; it is a cancellation.
-    outcome.set("outcome", Json::string(option_id.empty() ? "cancelled" : "selected"));
-    if (!option_id.empty())
-        outcome.set("optionId", Json::string(option_id));
-    auto result = Json::object();
-    result.set("outcome", std::move(outcome));
-    respond(permission.id, std::move(result));
+    respond(permission.id, permission_outcome(option_id));
     m_permissions.pop_front();
     if (m_permissions.empty())
         m_events.on_permission_withdrawn();
@@ -426,10 +413,7 @@ void AcpClient::handle_response(Pending kind, Json const& message)
             }
             m_safe_mode = chosen;
             if (chosen != modes->string_at("currentModeId").value_or("")) {
-                auto params = Json::object();
-                params.set("sessionId", Json::string(m_session_id));
-                params.set("modeId", Json::string(chosen));
-                request("session/set_mode", std::move(params), Pending::SetMode);
+                request_mode(chosen, Pending::SetMode);
                 return;
             }
         }
@@ -497,10 +481,7 @@ void AcpClient::handle_update(Json const& params)
         auto mode = update->string_at("currentModeId").value_or("");
         if (!m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
             m_events.on_problem("The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
-            auto params = Json::object();
-            params.set("sessionId", Json::string(m_session_id));
-            params.set("modeId", Json::string(m_safe_mode));
-            request("session/set_mode", std::move(params), Pending::ModeBack);
+            request_mode(m_safe_mode, Pending::ModeBack);
             stop();
         }
     } else if (kind == "tool_call" || kind == "tool_call_update") {
@@ -541,7 +522,10 @@ void AcpClient::handle_agent_request(Json const& message)
         }
     }
     shown.title = "A command";
-    if (auto const* call = params->find("toolCall"); call && call->is_object()) {
+    auto const* call = params->find("toolCall");
+    if (call && !call->is_object())
+        call = nullptr;
+    if (call) {
         shown.title = call->string_at("title").value_or("A command");
         // NB: The title is the agent's own words; what it will run is in its input, which is shown in full so a
         //     title cannot hide it.
@@ -556,17 +540,15 @@ void AcpClient::handle_agent_request(Json const& message)
         }
     }
     // An edit names its files in locations rather than in an input.
-    if (shown.detail.empty()) {
-        if (auto const* call = params->find("toolCall"); call && call->is_object()) {
-            if (auto const* locations = call->find("locations"); locations && locations->is_array()) {
-                for (auto const& location : locations->items()) {
-                    if (auto path = location.string_at("path"))
-                        shown.detail += *path + "\n";
-                }
+    if (shown.detail.empty() && call) {
+        if (auto const* locations = call->find("locations"); locations && locations->is_array()) {
+            for (auto const& location : locations->items()) {
+                if (auto path = location.string_at("path"))
+                    shown.detail += *path + "\n";
             }
-            if (auto const* content = call->find("content"); content && !content->is_null())
-                shown.detail += content->serialize();
         }
+        if (auto const* content = call->find("content"); content && !content->is_null())
+            shown.detail += content->serialize();
     }
     if (shown.detail.size() > MAX_DETAIL) {
         auto end = MAX_DETAIL;
@@ -575,10 +557,7 @@ void AcpClient::handle_agent_request(Json const& message)
         shown.detail = shown.detail.substr(0, end) + "\n[" + std::to_string(shown.detail.size() - end) + " more bytes not shown. Deny unless you know what this is.]";
     }
     // An agent that offers no one-time yes can still be told no.
-    bool can_deny = false;
-    for (auto const& option : shown.options)
-        can_deny = can_deny || option.kind == "reject_once";
-    if (!can_deny)
+    if (std::none_of(shown.options.begin(), shown.options.end(), [](auto const& option) { return option.kind == "reject_once"; }))
         shown.options.push_back({ "", "Deny", "reject_once" });
     m_permissions.push_back(std::move(permission));
     if (m_permissions.size() == 1)
