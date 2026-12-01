@@ -414,7 +414,8 @@ private:
             cursor.insertText("\n" + agent_name() + "\n", bold);
             m_in_agent_text = true;
         }
-        cursor.insertText(QString::fromStdString(text));
+        // NB: A tool line before it was muted, and the cursor keeps the format of the text it follows.
+        cursor.insertText(QString::fromStdString(text), QTextCharFormat());
         scroll_to_end();
     }
 
