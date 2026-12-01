@@ -9,6 +9,8 @@
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Core/Module.h>
 
+class QDockWidget;
+
 namespace Ladybird {
 class BrowserWindow;
 }
@@ -17,7 +19,7 @@ namespace Superbird {
 
 class ModuleRegistry;
 
-// AI: lets apps such as Claude Desktop read the tabs of normal windows and click, type and open tabs in them through
+// AI: lets apps such as Claude Desktop, and the agents in its own pane, read the tabs of normal windows and click, type and open tabs in them through
 // one Model Context Protocol connection. It is off until the person turns it on, and each app asks first.
 class AiModule final : public SuperbirdModule {
 public:
@@ -37,9 +39,13 @@ public:
     Ladybird::BrowserWindow& window() { return m_window; }
     // Shows which apps may use the tabs, takes an approval back, and tells how to connect an app.
     void show_connections();
+    // Shows the AI pane on the right of the window, or hides it. Normal windows only, and only while AI is on.
+    bool can_show_pane() const;
+    void toggle_pane();
 
 private:
     Ladybird::BrowserWindow& m_window;
+    QDockWidget* m_pane_dock { nullptr };
 };
 
 }

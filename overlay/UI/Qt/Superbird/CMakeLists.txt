@@ -315,6 +315,8 @@ if (SUPERBIRD_MODULE_AI)
     # PUBLIC: main.cpp starts the superbird-mcp bridge when this is set.
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_AI=1)
     target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/AI/AcpPane.cpp
+        Superbird/Modules/AI/AcpPane.h
         Superbird/Modules/AI/AiModule.cpp
         Superbird/Modules/AI/AiModule.h
         Superbird/Modules/AI/AiService.cpp
@@ -323,6 +325,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/McpBridge.h
         Superbird/Modules/AI/ProcessIdentity.cpp
         Superbird/Modules/AI/ProcessIdentity.h
+        Superbird/Modules/AI/Core/AcpClient.cpp
+        Superbird/Modules/AI/Core/AcpClient.h
         Superbird/Modules/AI/Core/AiApprovals.cpp
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp

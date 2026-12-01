@@ -196,6 +196,13 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
     -o "$TMP_DIR/test_ai"
 "$TMP_DIR/test_ai"
 
+"$CXX" "${COMMON_FLAGS[@]}" \
+    "$ROOT_DIR/tests/TestAcpClient.cpp" \
+    "$AI_DIR/AcpClient.cpp" \
+    "$AI_DIR/Json.cpp" \
+    -o "$TMP_DIR/test_acp_client"
+"$TMP_DIR/test_acp_client"
+
 CB_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ContentBlocking"
 "$CXX" "${COMMON_FLAGS[@]}" \
     "$ROOT_DIR/tests/TestContentBlocking.cpp" \

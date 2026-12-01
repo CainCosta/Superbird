@@ -53,6 +53,9 @@ Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's defaul
 ### AI connection (off until you turn it on)
 Apps such as Claude Desktop can read your tabs and click, type and open tabs through one Model Context Protocol connection. Turn **AI** on in `about:settings` → Superbird, then add `Superbird --mcp` to the app's MCP servers (the **AI connections…** command in the Command Palette shows the exact setting). Each app asks for your approval once, and then reaches the tabs of normal windows. Private windows, Superbird's own pages, local files and password fields stay hidden, and a **Stop** button on the tab takes an app's approval back.
 
+### AI pane (part of the AI module)
+With **AI** on, **Show or hide the AI pane** (Cmd/Ctrl+Alt+I, or the Command Palette) opens a pane on the right of each normal window. Pick **Claude Code** or **Codex**, choose the folder it works in, and talk to it. Each runs through its Agent Client Protocol adapter (needs Node.js; the first start downloads the adapter with `npx`), keeps its own sign-in (Sign in with ChatGPT, an API key, a Claude account; the pane lists the choices the agent offers), and reaches your tabs through the same AI connection above, so the app approval and the hidden-page rules apply to it too. An agent works only in its folder, and every command it wants to run asks first, with Allow or Deny each time.
+
 ### Modular by Design
 Every feature lives behind its own toggle in `about:settings#superbird`. Turn a module off and it leaves zero UI clutter behind — or strip modules out at compile time with `-DSUPERBIRD_MODULE_<NAME>=OFF`. You can also configure per-module options and custom keyboard shortcuts from the same page.
 

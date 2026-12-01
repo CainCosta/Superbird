@@ -1,0 +1,520 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QTextBrowser>
+#include <QTextCursor>
+#include <QVBoxLayout>
+
+#include <csignal>
+#include <map>
+#include <memory>
+#include <unistd.h>
+
+namespace Superbird {
+
+using namespace Ai;
+
+namespace {
+
+Optional<ByteString> folders_path()
+{
+    auto const& directory = WindowHost::persistent_data_directory();
+    if (!directory.has_value())
+        return {};
+    return ByteString::formatted("{}/ai-agent-folders.json", *directory);
+}
+
+AgentFolders load_folders()
+{
+    auto path = folders_path();
+    if (!path.has_value())
+        return {};
+    QFile file(QString::fromUtf8(path->characters()));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return AgentFolders::from_json(file.readAll().toStdString());
+}
+
+void save_folders(AgentFolders const& folders)
+{
+    auto path = folders_path();
+    if (!path.has_value())
+        return;
+    QFile file(QString::fromUtf8(path->characters()));
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QByteArray::fromStdString(folders.to_json()));
+}
+
+// The setting that lets an agent reach the browser: the same superbird-mcp that apps such as Claude Desktop use.
+Json browser_connection()
+{
+    auto server = Json::object();
+    server.set("name", Json::string("superbird"));
+    server.set("command", Json::string(QCoreApplication::applicationFilePath().toStdString()));
+    server.set("args", Json::array({ Json::string("--mcp") }));
+    server.set("env", Json::array());
+    return Json::array({ std::move(server) });
+}
+
+class InputBox final : public QPlainTextEdit {
+public:
+    explicit InputBox(std::function<void()> send)
+        : m_send(std::move(send))
+    {
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && !(event->modifiers() & Qt::ShiftModifier)) {
+            m_send();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+
+private:
+    std::function<void()> m_send;
+};
+
+}
+
+// One agent's page: its folder, its conversation and the program it runs in.
+class AgentPage final
+    : public QWidget
+    , private AcpEvents {
+public:
+    explicit AgentPage(AcpAgent const& agent, QWidget* parent)
+        : QWidget(parent)
+        , m_agent(agent)
+    {
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(8, 8, 8, 8);
+
+        auto* folder_row = new QHBoxLayout;
+        m_folder_label = new QLabel;
+        m_folder_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        folder_row->addWidget(m_folder_label, 1);
+        m_choose_folder = new QPushButton("Choose folder…");
+        QObject::connect(m_choose_folder, &QPushButton::clicked, this, [this] { choose_folder(); });
+        folder_row->addWidget(m_choose_folder);
+        layout->addLayout(folder_row);
+
+        m_status = new QLabel;
+        m_status->setWordWrap(true);
+        layout->addWidget(m_status);
+
+        m_transcript = new QTextBrowser;
+        m_transcript->setOpenLinks(false);
+        layout->addWidget(m_transcript, 1);
+
+        m_sign_in_box = new QWidget;
+        m_sign_in_layout = new QVBoxLayout(m_sign_in_box);
+        m_sign_in_layout->setContentsMargins(0, 0, 0, 0);
+        m_sign_in_box->hide();
+        layout->addWidget(m_sign_in_box);
+
+        m_permission_box = new QWidget;
+        auto* permission_layout = new QVBoxLayout(m_permission_box);
+        permission_layout->setContentsMargins(0, 0, 0, 0);
+        m_permission_title = new QLabel;
+        m_permission_title->setWordWrap(true);
+        m_permission_detail = new QLabel;
+        m_permission_detail->setWordWrap(true);
+        m_permission_detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_permission_buttons = new QHBoxLayout;
+        permission_layout->addWidget(m_permission_title);
+        permission_layout->addWidget(m_permission_detail);
+        permission_layout->addLayout(m_permission_buttons);
+        m_permission_box->hide();
+        layout->addWidget(m_permission_box);
+
+        auto* input_row = new QHBoxLayout;
+        m_input = new InputBox([this] { send(); });
+        m_input->setFixedHeight(64);
+        m_input->setPlaceholderText(QString("Ask %1…").arg(QString::fromUtf8(agent.name.data(), static_cast<qsizetype>(agent.name.length()))));
+        input_row->addWidget(m_input, 1);
+        m_send = new QPushButton("Send");
+        QObject::connect(m_send, &QPushButton::clicked, this, [this] {
+            if (m_client && m_client->state() == AcpClient::State::Working)
+                m_client->stop();
+            else
+                send();
+        });
+        input_row->addWidget(m_send);
+        layout->addLayout(input_row);
+
+        m_folders = load_folders();
+        refresh();
+    }
+
+    ~AgentPage() override { end_process(); }
+
+    void focus_input() { m_input->setFocus(); }
+
+private:
+    QString agent_name() const { return QString::fromUtf8(m_agent.name.data(), static_cast<qsizetype>(m_agent.name.length())); }
+
+    void choose_folder()
+    {
+        auto start = m_folders.folder_for(m_agent.id);
+        auto chosen = QFileDialog::getExistingDirectory(this, QString("Folder for %1").arg(agent_name()),
+            start ? QString::fromStdString(*start) : QDir::homePath());
+        if (chosen.isEmpty())
+            return;
+        m_folders.set_folder(std::string(m_agent.id), chosen.toStdString());
+        save_folders(m_folders);
+        // The agent works in one folder for its whole session, so a new folder starts a new session.
+        if (m_client)
+            end_process();
+        refresh();
+    }
+
+    void send()
+    {
+        auto text = m_input->toPlainText().trimmed();
+        if (text.isEmpty())
+            return;
+        if (!m_folders.folder_for(m_agent.id)) {
+            choose_folder();
+            if (!m_folders.folder_for(m_agent.id))
+                return;
+        }
+        m_input->clear();
+        say("You", text);
+        m_in_agent_text = false;
+        if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
+            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it.
+            start_process();
+            m_queued = text;
+            return;
+        }
+        if (m_client->state() == AcpClient::State::Ready)
+            m_client->send_prompt(text.toStdString());
+        else
+            m_queued = text;
+    }
+
+    void say(QString const& who, QString const& text)
+    {
+        m_transcript->moveCursor(QTextCursor::End);
+        QTextCursor cursor = m_transcript->textCursor();
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        if (!m_transcript->document()->isEmpty())
+            cursor.insertText("\n");
+        cursor.insertText(who + "\n", bold);
+        cursor.insertText(text + "\n");
+        scroll_to_end();
+    }
+
+    void note(QString const& text)
+    {
+        QTextCursor cursor = m_transcript->textCursor();
+        cursor.movePosition(QTextCursor::End);
+        QTextCharFormat muted;
+        muted.setForeground(palette().color(QPalette::PlaceholderText));
+        if (m_in_agent_text)
+            cursor.insertText("\n");
+        cursor.insertText(text + "\n", muted);
+        scroll_to_end();
+    }
+
+    void scroll_to_end()
+    {
+        m_transcript->moveCursor(QTextCursor::End);
+        m_transcript->ensureCursorVisible();
+    }
+
+    void refresh()
+    {
+        auto folder = m_folders.folder_for(m_agent.id);
+        if (folder) {
+            QFontMetrics metrics(m_folder_label->font());
+            m_folder_label->setText(metrics.elidedText(QString::fromStdString(*folder), Qt::ElideMiddle, 220));
+            m_folder_label->setToolTip(QString::fromStdString(*folder));
+        } else {
+            m_folder_label->setText("No folder chosen");
+            m_folder_label->setToolTip({});
+        }
+        auto state = m_client ? m_client->state() : AcpClient::State::NotStarted;
+        QString status;
+        switch (state) {
+        case AcpClient::State::NotStarted:
+            status = folder ? QString("%1 starts when you send a message. It works in this folder and asks before each command.").arg(agent_name())
+                            : QString("Choose the folder %1 works in. It reads and changes files only there, and asks before each command.").arg(agent_name());
+            break;
+        case AcpClient::State::Starting:
+            status = QString("Starting %1…").arg(agent_name());
+            break;
+        case AcpClient::State::NeedsSignIn:
+            status = QString("%1 needs you to sign in. It keeps the sign-in itself; Superbird keeps nothing.").arg(agent_name());
+            break;
+        case AcpClient::State::Ready:
+            status = QString("%1 is ready. It reaches your tabs through Superbird's AI connection.").arg(agent_name());
+            break;
+        case AcpClient::State::Working:
+            status = QString("%1 is working…").arg(agent_name());
+            break;
+        case AcpClient::State::Failed:
+            status = QString("%1 stopped. Send a message to start it again.").arg(agent_name());
+            break;
+        }
+        m_status->setText(status);
+        m_send->setText(state == AcpClient::State::Working ? "Stop" : "Send");
+        m_sign_in_box->setVisible(state == AcpClient::State::NeedsSignIn);
+    }
+
+    void start_process()
+    {
+        end_process();
+        auto folder = m_folders.folder_for(m_agent.id);
+        if (!folder)
+            return;
+        m_client.reset(new AcpClient(*this, [this](std::string line) {
+            if (m_process) {
+                line += '\n';
+                m_process->write(line.data(), static_cast<qint64>(line.size()));
+            }
+        }));
+        m_process = new QProcess(this);
+        auto arguments = acp_launch_arguments(m_agent);
+        // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,
+        //     nvm), and the usual Homebrew folders are added in case their shell setup lives somewhere it does not read.
+        QStringList command;
+        for (auto const& argument : arguments)
+            command << QString::fromStdString(argument);
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
+        m_process->setProcessEnvironment(environment);
+        m_process->setWorkingDirectory(QString::fromStdString(*folder));
+        auto shell = qEnvironmentVariable("SHELL", "/bin/sh");
+        m_process->setProgram(shell);
+        m_process->setArguments({ "-l", "-c", "exec " + command.join(' ') });
+        // NB: The adapter starts the agent as its own child; its own process group lets every one of them be ended.
+        m_process->setChildProcessModifier([] { ::setsid(); });
+        QObject::connect(m_process, &QProcess::readyReadStandardOutput, this, [this] { read_output(); });
+        QObject::connect(m_process, &QProcess::readyReadStandardError, this, [this] {
+            m_errors += m_process->readAllStandardError();
+            if (m_errors.size() > 4096)
+                m_errors = m_errors.right(4096);
+        });
+        QObject::connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart && m_client)
+                m_client->process_ended("Could not start the agent.");
+        });
+        QObject::connect(m_process, &QProcess::finished, this, [this](int exit_code, QProcess::ExitStatus) {
+            if (!m_client)
+                return;
+            QString why = QString("%1 stopped.").arg(agent_name());
+            if (exit_code == 127)
+                why = "Node.js was not found. Install it from nodejs.org, then try again.";
+            else if (!m_errors.trimmed().isEmpty())
+                why += " " + QString::fromUtf8(m_errors.trimmed().right(300));
+            m_client->process_ended(why.toStdString());
+        });
+        m_process->start();
+        m_client->start(*folder, browser_connection());
+        refresh();
+    }
+
+    void end_process()
+    {
+        if (m_process) {
+            m_process->disconnect(this);
+            auto pid = m_process->processId();
+            if (pid > 0)
+                ::kill(-static_cast<pid_t>(pid), SIGTERM);
+            m_process->closeWriteChannel();
+            m_process->deleteLater();
+            m_process = nullptr;
+        }
+        m_client.reset();
+        m_buffer.clear();
+        m_errors.clear();
+        m_queued.clear();
+        m_titles.clear();
+        m_permission_box->hide();
+        m_in_agent_text = false;
+    }
+
+    void read_output()
+    {
+        m_buffer += m_process->readAllStandardOutput();
+        qsizetype newline;
+        while (m_client && (newline = m_buffer.indexOf('\n')) >= 0) {
+            auto line = m_buffer.left(newline);
+            m_buffer.remove(0, newline + 1);
+            m_client->receive_line(std::string_view(line.constData(), static_cast<size_t>(line.size())));
+        }
+    }
+
+    // MARK: AcpEvents
+
+    void on_state_changed() override
+    {
+        refresh();
+        if (m_client && m_client->state() == AcpClient::State::Ready && !m_queued.isEmpty()) {
+            auto text = m_queued;
+            m_queued.clear();
+            m_client->send_prompt(text.toStdString());
+        }
+    }
+
+    void on_sign_in_needed(std::vector<AcpAuthMethod> const& methods) override
+    {
+        while (auto* item = m_sign_in_layout->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        for (auto const& method : methods) {
+            auto* button = new QPushButton(QString::fromStdString(method.name));
+            button->setToolTip(QString::fromStdString(method.description));
+            auto id = method.id;
+            QObject::connect(button, &QPushButton::clicked, this, [this, id] {
+                if (m_client)
+                    m_client->sign_in(id);
+            });
+            m_sign_in_layout->addWidget(button);
+        }
+        refresh();
+    }
+
+    void on_agent_text(std::string const& text) override
+    {
+        QTextCursor cursor = m_transcript->textCursor();
+        cursor.movePosition(QTextCursor::End);
+        if (!m_in_agent_text) {
+            QTextCharFormat bold;
+            bold.setFontWeight(QFont::Bold);
+            cursor.insertText("\n" + agent_name() + "\n", bold);
+            m_in_agent_text = true;
+        }
+        // NB: A tool line before it was muted, and the cursor keeps the format of the text it follows.
+        cursor.insertText(QString::fromStdString(text), QTextCharFormat());
+        scroll_to_end();
+    }
+
+    void on_agent_thought(std::string const&) override { }
+
+    void on_tool(std::string const& id, std::string const& title, std::string const& status) override
+    {
+        auto known = m_titles.find(id);
+        if (known == m_titles.end()) {
+            m_titles[id] = title.empty() ? id : title;
+            note("• " + QString::fromStdString(m_titles[id]));
+        } else if (!title.empty() && known->second != title) {
+            known->second = title;
+        }
+        if (status == "failed")
+            note("  failed: " + QString::fromStdString(m_titles[id]));
+    }
+
+    void on_permission_request(AcpPermissionRequest const& request) override
+    {
+        m_permission_title->setText(QString("<b>%1 asks to:</b> %2").arg(agent_name(), QString::fromStdString(request.title).toHtmlEscaped()));
+        m_permission_detail->setText(QString::fromStdString(request.detail));
+        m_permission_detail->setVisible(!request.detail.empty());
+        while (auto* item = m_permission_buttons->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        for (auto const& option : request.options) {
+            auto* button = new QPushButton(QString::fromStdString(option.kind == "allow_once" ? "Allow" : "Deny"));
+            auto id = option.id;
+            QObject::connect(button, &QPushButton::clicked, this, [this, id] {
+                m_permission_box->hide();
+                if (m_client)
+                    m_client->answer_permission(id);
+            });
+            m_permission_buttons->addWidget(button);
+        }
+        m_permission_box->show();
+    }
+
+    void on_permission_withdrawn() override { m_permission_box->hide(); }
+
+    void on_turn_ended(std::string const&) override { m_in_agent_text = false; }
+
+    void on_problem(std::string const& problem) override
+    {
+        note(QString::fromStdString(problem));
+    }
+
+    AcpAgent const& m_agent;
+    AgentFolders m_folders;
+    std::unique_ptr<AcpClient> m_client;
+    QProcess* m_process { nullptr };
+    QByteArray m_buffer;
+    QByteArray m_errors;
+    QString m_queued;
+    std::map<std::string, std::string> m_titles;
+    bool m_in_agent_text { false };
+
+    QLabel* m_folder_label { nullptr };
+    QPushButton* m_choose_folder { nullptr };
+    QLabel* m_status { nullptr };
+    QTextBrowser* m_transcript { nullptr };
+    QWidget* m_sign_in_box { nullptr };
+    QVBoxLayout* m_sign_in_layout { nullptr };
+    QWidget* m_permission_box { nullptr };
+    QLabel* m_permission_title { nullptr };
+    QLabel* m_permission_detail { nullptr };
+    QHBoxLayout* m_permission_buttons { nullptr };
+    InputBox* m_input { nullptr };
+    QPushButton* m_send { nullptr };
+};
+
+AcpPane::AcpPane(QWidget* parent)
+    : QWidget(parent)
+{
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    m_agents = new QComboBox;
+    m_pages = new QStackedWidget;
+    for (auto const& agent : acp_agents()) {
+        m_agents->addItem(QString::fromUtf8(agent.name.data(), static_cast<qsizetype>(agent.name.length())));
+        m_pages->addWidget(new AgentPage(agent, m_pages));
+    }
+    QObject::connect(m_agents, &QComboBox::currentIndexChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    auto* header = new QHBoxLayout;
+    header->setContentsMargins(8, 8, 8, 0);
+    header->addWidget(m_agents, 1);
+    layout->addLayout(header);
+    layout->addWidget(m_pages, 1);
+}
+
+AcpPane::~AcpPane() = default;
+
+void AcpPane::focus_input()
+{
+    if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
+        page->focus_input();
+}
+
+}

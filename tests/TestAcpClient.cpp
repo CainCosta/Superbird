@@ -1,0 +1,306 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+
+#include <cstdio>
+#include <cstdlib>
+
+using namespace Superbird::Ai;
+
+#define EXPECT(cond)                                                               \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            std::exit(1);                                                          \
+        }                                                                          \
+    } while (0)
+
+namespace {
+
+struct Recorder final : AcpEvents {
+    int state_changes { 0 };
+    std::vector<AcpAuthMethod> sign_in_methods;
+    std::string text;
+    std::string thought;
+    std::vector<std::string> tools;
+    std::vector<AcpPermissionRequest> permissions;
+    int withdrawn { 0 };
+    std::vector<std::string> stop_reasons;
+    std::vector<std::string> problems;
+
+    void on_state_changed() override { ++state_changes; }
+    void on_sign_in_needed(std::vector<AcpAuthMethod> const& methods) override { sign_in_methods = methods; }
+    void on_agent_text(std::string const& chunk) override { text += chunk; }
+    void on_agent_thought(std::string const& chunk) override { thought += chunk; }
+    void on_tool(std::string const& id, std::string const& title, std::string const& status) override { tools.push_back(id + "|" + title + "|" + status); }
+    void on_permission_request(AcpPermissionRequest const& request) override { permissions.push_back(request); }
+    void on_permission_withdrawn() override { ++withdrawn; }
+    void on_turn_ended(std::string const& reason) override { stop_reasons.push_back(reason); }
+    void on_problem(std::string const& problem) override { problems.push_back(problem); }
+};
+
+struct Harness {
+    Recorder events;
+    std::vector<Json> sent;
+    AcpClient client { events, [this](std::string line) { sent.push_back(*Json::parse(line)); } };
+
+    Json const& last() const { return sent.back(); }
+    int64_t last_id() const { return last().integer_at("id").value(); }
+    void reply(int64_t id, std::string const& result) { client.receive_line("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"result\":" + result + "}"); }
+    void reply_error(int64_t id, int64_t code, std::string const& message) { client.receive_line("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"error\":{\"code\":" + std::to_string(code) + ",\"message\":\"" + message + "\"}}"); }
+};
+
+Json browser_server()
+{
+    auto server = Json::object();
+    server.set("name", Json::string("superbird"));
+    server.set("command", Json::string("/Applications/Superbird.app/Contents/MacOS/Superbird"));
+    server.set("args", Json::array({ Json::string("--mcp") }));
+    server.set("env", Json::array());
+    return Json::array({ std::move(server) });
+}
+
+// Brings a client to a ready session, as an agent already signed in does.
+void make_ready(Harness& h)
+{
+    h.client.start("/Users/someone/project", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1,"authMethods":[]})");
+    h.reply(h.last_id(), R"({"sessionId":"s1"})");
+}
+
+}
+
+// SUPE-3 plan, goal 2: every AI reaches the browser through the one MCP server; goal "folder per agent": the agent works
+// in the folder the person chose.
+void test_start_hands_over_folder_and_browser_server()
+{
+    Harness h;
+    h.client.start("/Users/someone/project", browser_server());
+    EXPECT(h.client.state() == AcpClient::State::Starting);
+    EXPECT(h.last().string_at("method") == "initialize");
+    auto const* capabilities = h.last().find("params")->find("clientCapabilities");
+    EXPECT(capabilities->find("fs")->boolean_at("readTextFile") == false);
+    EXPECT(capabilities->find("fs")->boolean_at("writeTextFile") == false);
+    EXPECT(capabilities->boolean_at("terminal") == false);
+
+    h.reply(h.last_id(), R"({"protocolVersion":1,"authMethods":[{"id":"chatgpt","name":"Sign in with ChatGPT"}]})");
+    EXPECT(h.last().string_at("method") == "session/new");
+    auto const* params = h.last().find("params");
+    EXPECT(params->string_at("cwd") == "/Users/someone/project");
+    auto const& server = params->find("mcpServers")->items().at(0);
+    EXPECT(server.string_at("name") == "superbird");
+    EXPECT(server.find("args")->items().at(0).as_string() == "--mcp");
+
+    h.reply(h.last_id(), R"({"sessionId":"s1"})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+}
+
+// Plan: Sign in with ChatGPT and API keys stay inside the agents, so the pane only offers what the agent lists.
+void test_sign_in_uses_the_agents_own_methods()
+{
+    Harness h;
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1,"authMethods":[{"id":"chatgpt","name":"Sign in with ChatGPT","description":"Use your plan"},{"id":"openai-api-key","name":"OpenAI API key"}]})");
+    h.reply_error(h.last_id(), -32000, "Authentication required");
+    EXPECT(h.client.state() == AcpClient::State::NeedsSignIn);
+    EXPECT(h.events.sign_in_methods.size() == 2);
+    EXPECT(h.events.sign_in_methods[0].name == "Sign in with ChatGPT");
+    EXPECT(h.events.sign_in_methods[0].description == "Use your plan");
+    EXPECT(h.events.sign_in_methods[1].id == "openai-api-key");
+
+    h.client.sign_in("chatgpt");
+    EXPECT(h.last().string_at("method") == "authenticate");
+    EXPECT(h.last().find("params")->string_at("methodId") == "chatgpt");
+    h.reply(h.last_id(), "{}");
+    EXPECT(h.last().string_at("method") == "session/new");
+    h.reply(h.last_id(), R"({"sessionId":"s2"})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+}
+
+void test_failed_sign_in_offers_the_methods_again()
+{
+    Harness h;
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1,"authMethods":[{"id":"openai-api-key","name":"OpenAI API key"}]})");
+    h.reply_error(h.last_id(), -32000, "Authentication required");
+    h.client.sign_in("openai-api-key");
+    h.reply_error(h.last_id(), -32603, "OPENAI_API_KEY is not set");
+    EXPECT(h.client.state() == AcpClient::State::NeedsSignIn);
+    EXPECT(h.events.problems.size() == 1);
+    EXPECT(h.events.problems[0] == "Sign-in did not work: OPENAI_API_KEY is not set");
+}
+
+void test_a_turn_streams_text_tools_and_ends()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Open example.com");
+    EXPECT(h.client.state() == AcpClient::State::Working);
+    EXPECT(h.last().string_at("method") == "session/prompt");
+    auto const& block = h.last().find("params")->find("prompt")->items().at(0);
+    EXPECT(block.string_at("type") == "text");
+    EXPECT(block.string_at("text") == "Open example.com");
+    auto prompt_id = h.last_id();
+
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking. "}}}})");
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Opening "}}}})");
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"it."}}}})");
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"open_tab","status":"in_progress"}}})");
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}})");
+    // Another session's updates and shell noise are ignored.
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WRONG"}}}})");
+    h.client.receive_line("Welcome to zsh");
+    EXPECT(h.events.thought == "Thinking. ");
+    EXPECT(h.events.text == "Opening it.");
+    EXPECT(h.events.tools.size() == 2);
+    EXPECT(h.events.tools[0] == "t1|open_tab|in_progress");
+    EXPECT(h.events.tools[1] == "t1||completed");
+
+    h.reply(prompt_id, R"({"stopReason":"end_turn"})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+    EXPECT(h.events.stop_reasons.size() == 1);
+    EXPECT(h.events.stop_reasons[0] == "end_turn");
+}
+
+// The captain's choice: each command asking first. Only one-time answers reach the person.
+void test_every_command_asks_and_never_offers_always()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Run the tests");
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t2","title":"npm test","rawInput":{"command":"npm test"}},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}})");
+    EXPECT(h.client.is_asking());
+    EXPECT(h.events.permissions.size() == 1);
+    auto const& request = h.events.permissions[0];
+    EXPECT(request.title == "npm test");
+    EXPECT(request.detail == R"({"command":"npm test"})");
+    EXPECT(request.options.size() == 2);
+    EXPECT(request.options[0].id == "once");
+    EXPECT(request.options[1].id == "no");
+
+    // An option the person was not shown cannot be chosen.
+    auto sent_before = h.sent.size();
+    h.client.answer_permission("always");
+    EXPECT(h.sent.size() == sent_before);
+    EXPECT(h.client.is_asking());
+
+    h.client.answer_permission("once");
+    EXPECT(!h.client.is_asking());
+    EXPECT(h.last().integer_at("id") == 7);
+    auto const* outcome = h.last().find("result")->find("outcome");
+    EXPECT(outcome->string_at("outcome") == "selected");
+    EXPECT(outcome->string_at("optionId") == "once");
+}
+
+void test_a_request_with_no_no_gets_a_deny_that_cancels()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Delete everything");
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":"abc","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"rm"},"options":[{"optionId":"go","name":"Go","kind":"allow_once"}]}})");
+    auto const& request = h.events.permissions.at(0);
+    EXPECT(request.options.size() == 2);
+    EXPECT(request.options[1].kind == "reject_once");
+    h.client.answer_permission(request.options[1].id);
+    EXPECT(h.last().string_at("id") == "abc");
+    EXPECT(h.last().find("result")->find("outcome")->string_at("outcome") == "cancelled");
+}
+
+void test_stop_cancels_the_turn_and_answers_no()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Do it");
+    auto prompt_id = h.last_id();
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"rm"},"options":[{"optionId":"y","name":"Allow","kind":"allow_once"}]}})");
+    h.client.stop();
+    EXPECT(h.events.withdrawn == 1);
+    EXPECT(h.sent[h.sent.size() - 2].find("result")->find("outcome")->string_at("outcome") == "cancelled");
+    EXPECT(h.last().string_at("method") == "session/cancel");
+    EXPECT(h.last().find("params")->string_at("sessionId") == "s1");
+    h.reply(prompt_id, R"({"stopReason":"cancelled"})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+    EXPECT(h.events.stop_reasons.at(0) == "cancelled");
+}
+
+// The agent runs its own commands; Superbird gives it no files or terminal of its own.
+void test_file_and_terminal_requests_are_refused()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Hi");
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":3,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"/etc/hosts"}})");
+    EXPECT(h.last().integer_at("id") == 3);
+    EXPECT(h.last().find("error")->integer_at("code") == -32601);
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":4,"method":"terminal/create","params":{"sessionId":"s1","command":"ls"}})");
+    EXPECT(h.last().integer_at("id") == 4);
+    EXPECT(h.last().find("error") != nullptr);
+}
+
+void test_prefers_the_mode_that_asks()
+{
+    Harness h;
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    h.reply(h.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"auto","availableModes":[{"id":"default"},{"id":"acceptEdits"},{"id":"plan"},{"id":"auto"},{"id":"bypassPermissions"}]}})");
+    EXPECT(h.last().string_at("method") == "session/set_mode");
+    EXPECT(h.last().find("params")->string_at("modeId") == "default");
+
+    Harness codex;
+    codex.client.start("/p", browser_server());
+    codex.reply(codex.last_id(), R"({"protocolVersion":1})");
+    codex.reply(codex.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"agent","availableModes":[{"id":"read-only"},{"id":"workspace-write"},{"id":"agent"},{"id":"agent-full-access"}]}})");
+    EXPECT(codex.last().find("params")->string_at("modeId") == "read-only");
+}
+
+void test_the_adapter_ending_fails_the_conversation()
+{
+    Harness h;
+    make_ready(h);
+    h.client.send_prompt("Hi");
+    h.client.process_ended("Claude Code stopped.");
+    EXPECT(h.client.state() == AcpClient::State::Failed);
+    EXPECT(h.events.problems.at(0) == "Claude Code stopped.");
+    h.client.start("/p", browser_server());
+    EXPECT(h.client.state() == AcpClient::State::Starting);
+}
+
+void test_agents_and_folders()
+{
+    EXPECT(find_acp_agent("claude-code") != nullptr);
+    EXPECT(find_acp_agent("codex") != nullptr);
+    EXPECT(find_acp_agent("assistant") == nullptr);
+    auto launch = acp_launch_arguments(*find_acp_agent("codex"));
+    EXPECT(launch.size() == 3 && launch[0] == "npx" && launch[2] == "@agentclientprotocol/codex-acp@2.12.1");
+
+    AgentFolders folders;
+    EXPECT(!folders.folder_for("codex").has_value());
+    folders.set_folder("codex", "/Users/someone/work");
+    folders.set_folder("claude-code", "/Users/someone/notes");
+    auto restored = AgentFolders::from_json(folders.to_json());
+    EXPECT(restored.folder_for("codex") == "/Users/someone/work");
+    EXPECT(restored.folder_for("claude-code") == "/Users/someone/notes");
+    EXPECT(!AgentFolders::from_json("not json").folder_for("codex").has_value());
+    EXPECT(!AgentFolders::from_json(R"({"folders":{"stranger":"/x","codex":""}})").folder_for("stranger").has_value());
+    EXPECT(!AgentFolders::from_json(R"({"folders":{"codex":""}})").folder_for("codex").has_value());
+}
+
+int main()
+{
+    test_start_hands_over_folder_and_browser_server();
+    test_sign_in_uses_the_agents_own_methods();
+    test_failed_sign_in_offers_the_methods_again();
+    test_a_turn_streams_text_tools_and_ends();
+    test_every_command_asks_and_never_offers_always();
+    test_a_request_with_no_no_gets_a_deny_that_cancels();
+    test_stop_cancels_the_turn_and_answers_no();
+    test_file_and_terminal_requests_are_refused();
+    test_prefers_the_mode_that_asks();
+    test_the_adapter_ending_fails_the_conversation();
+    test_agents_and_folders();
+    std::puts("TestAcpClient: all passed");
+}
