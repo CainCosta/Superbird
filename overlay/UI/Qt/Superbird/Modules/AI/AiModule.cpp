@@ -114,6 +114,17 @@ static std::string connection_snippet()
     return root.serialize();
 }
 
+// A heading in the dialog. NB: Bold by its font, not by markup, which a label may show as written.
+static QLabel* heading(QString const& text)
+{
+    auto* label = new QLabel(text);
+    label->setTextFormat(Qt::PlainText);
+    auto font = label->font();
+    font.setBold(true);
+    label->setFont(font);
+    return label;
+}
+
 void AiModule::show_connections()
 {
     auto& service = AiService::the();
@@ -123,8 +134,7 @@ void AiModule::show_connections()
     dialog->setMinimumWidth(520);
     auto* layout = new QVBoxLayout(dialog);
 
-    auto* connect_title = new QLabel("<b>Connect an app</b>");
-    layout->addWidget(connect_title);
+    layout->addWidget(heading("Connect an app"));
     auto* connect_help = new QLabel("Add this to the app's list of MCP servers (in Claude Desktop, the claude_desktop_config.json file), then restart the app. The first time it uses your tabs, Superbird asks you to allow it.");
     connect_help->setWordWrap(true);
     layout->addWidget(connect_help);
@@ -137,16 +147,26 @@ void AiModule::show_connections()
     QObject::connect(copy, &QPushButton::clicked, dialog, [snippet] { QApplication::clipboard()->setText(snippet); });
     layout->addWidget(copy, 0, Qt::AlignLeft);
 
-    layout->addWidget(new QLabel("<b>Apps that may use your tabs</b>"));
+    layout->addWidget(heading("Apps that may use your tabs"));
     auto apps = service.approved_apps();
     if (apps.empty()) {
         layout->addWidget(new QLabel("No app yet."));
     } else {
         for (auto const& app : apps) {
+            // The program's path under its name, so two programs with the same name can be told apart.
             auto* name = new QLabel(QString::fromStdString(app.name));
-            name->setToolTip(QString::fromStdString(app.id));
+            name->setTextFormat(Qt::PlainText);
+            auto* path = new QLabel(QString::fromStdString(app.id));
+            path->setTextFormat(Qt::PlainText);
+            path->setWordWrap(true);
+            path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            path->setForegroundRole(QPalette::PlaceholderText);
+            auto* text_layout = new QVBoxLayout;
+            text_layout->setSpacing(0);
+            text_layout->addWidget(name);
+            text_layout->addWidget(path);
             auto* row_layout = new QHBoxLayout;
-            row_layout->addWidget(name, 1);
+            row_layout->addLayout(text_layout, 1);
             auto* remove = new QPushButton("Remove");
             auto id = app.id;
             QObject::connect(remove, &QPushButton::clicked, dialog, [this, dialog, id] {

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/TemporaryChange.h>
 #include <AK/Time.h>
 #include <LibURL/Parser.h>
 #include <UI/Qt/BrowserWindow.h>
@@ -59,6 +60,10 @@ static constexpr int DRIVEN_LINGER_MS = 6000;
 static constexpr u32 DRIVEN_MARKER_RGB = 0x8B5CF6;
 // How long the person has to answer the question about a new app.
 static constexpr int APPROVAL_TIMEOUT_MS = 60'000;
+// What one app may have the browser hold for it: requests waiting for the person's answer, and answers it has not read.
+static constexpr size_t MAX_WAITING_REQUESTS = 64;
+static constexpr size_t MAX_INCOMING_BYTES = 4 * 1024 * 1024;
+static constexpr size_t MAX_OUTGOING_BYTES = 64 * 1024 * 1024;
 
 static std::string to_std(QString const& text)
 {
@@ -97,6 +102,8 @@ struct AiService::Driven {
     QPointer<Ladybird::Tab> tab;
     QPointer<Ladybird::NotificationBar> bar;
     std::string app_name;
+    // The apps that used the tab, whose approval its Stop takes back.
+    std::vector<std::string> app_ids;
     QElapsedTimer since_last_use;
 };
 
@@ -174,6 +181,21 @@ void AiService::save_approvals()
     }
 }
 
+std::vector<Ai::ApprovedApp> const& AiService::approved_apps()
+{
+    // NB: Read the file here too, so the list shows the apps approved before a restart before any of them connects.
+    load_approvals();
+    return m_approvals.apps();
+}
+
+std::function<bool()> AiService::call_alive() const
+{
+    if (m_current_call == 0)
+        return [] { return true; };
+    // A call is over once it is answered, which Stop, the app going away and turning AI off all do.
+    return [this, call_id = m_current_call] { return m_in_flight.contains(call_id); };
+}
+
 void AiService::forget_app(std::string const& id)
 {
     load_approvals();
@@ -185,25 +207,13 @@ void AiService::forget_app(std::string const& id)
     }
 }
 
-void AiService::stop()
+void AiService::remove_driven_entries()
 {
-    ++m_stop_generation;
-    end_trial();
-    std::vector<std::string> apps;
-    for (auto const& [call_id, flight] : m_in_flight) {
-        if (auto it = m_clients.find(flight.client_id); it != m_clients.end())
-            apps.push_back(it->second->app.id);
-    }
-    std::vector<uint64_t> calls;
-    for (auto const& [call_id, flight] : m_in_flight)
-        calls.push_back(call_id);
-    for (auto call_id : calls)
-        finish(call_id, ToolResult::error(std::string(STOPPED_BY_USER)));
-    for (auto const& app : apps)
-        forget_app(app);
     std::vector<QPointer<Ladybird::Tab>> tabs;
     for (auto& entry : m_driven) {
-        delete entry->bar.data();
+        // NB: Later, as Stop on the bar is what may have called this.
+        if (entry->bar)
+            entry->bar->deleteLater();
         tabs.push_back(entry->tab);
     }
     m_driven.clear();
@@ -211,6 +221,29 @@ void AiService::stop()
         if (tab)
             tab_markers_changed(*tab);
     }
+}
+
+void AiService::stop()
+{
+    ++m_stop_generation;
+    end_trial();
+    // The apps that are doing something now and those that did something in a tab still marked, whether or not a call
+    // is running at this moment.
+    std::vector<std::string> apps;
+    for (auto const& [call_id, flight] : m_in_flight) {
+        if (auto it = m_clients.find(flight.client_id); it != m_clients.end())
+            apps.push_back(it->second->app.id);
+    }
+    for (auto const& entry : m_driven)
+        apps.insert(apps.end(), entry->app_ids.begin(), entry->app_ids.end());
+    std::vector<uint64_t> calls;
+    for (auto const& [call_id, flight] : m_in_flight)
+        calls.push_back(call_id);
+    for (auto call_id : calls)
+        finish(call_id, ToolResult::error(std::string(STOPPED_BY_USER)));
+    for (auto const& app : apps)
+        forget_app(app);
+    remove_driven_entries();
 }
 
 void AiService::ask_to_allow(Client& client)
@@ -223,10 +256,19 @@ void AiService::ask_to_allow(Client& client)
     }
     auto client_id = client.id;
     auto name = to_qt(client.app.name);
-    ask_to_confirm(*window, QString("Let %1 use your tabs?").arg(name),
-        QString("%1 wants to read pages, open and close tabs, click and type in your normal windows. Passwords and private windows stay hidden. You can take this back under AI connections.").arg(name),
-        "Allow", [this, client_id] { resolve_approval(client_id, true); });
-    QTimer::singleShot(APPROVAL_TIMEOUT_MS, this, [this, client_id] {
+    // NB: The program's path is shown as well as its name, so a program that only calls itself "Claude" can be told
+    //     from the real one.
+    auto* popover = ask_to_confirm(*window, QString("Let %1 use your tabs?").arg(name),
+        QString("%1 wants to read pages, open and close tabs, click and type in your normal windows. Passwords and private windows stay hidden. You can take this back under AI connections.\n\nProgram: %2").arg(name, to_qt(client.app.id)),
+        "Allow", [this, client_id] { resolve_approval(client_id, true); },
+        [this, client_id] {
+            if (auto it = m_clients.find(client_id); it != m_clients.end() && it->second->state == Client::State::Asking)
+                resolve_approval(client_id, false);
+        });
+    QPointer<QWidget> question = popover;
+    QTimer::singleShot(APPROVAL_TIMEOUT_MS, this, [this, client_id, question] {
+        if (question)
+            question->close();
         if (auto it = m_clients.find(client_id); it != m_clients.end() && it->second->state == Client::State::Asking)
             resolve_approval(client_id, false);
     });
@@ -276,9 +318,13 @@ void AiService::start_listening()
         return;
     std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
 
+    // NB: Only a folder made here is closed to others: an existing one, such as /tmp or wherever SUPERBIRD_AI_SOCKET
+    //     points, is the person's to set. The socket itself is made for its owner alone.
     auto directory = QFileInfo(to_qt(path)).absolutePath();
-    QDir().mkpath(directory);
-    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    if (!QFileInfo::exists(directory)) {
+        QDir().mkpath(directory);
+        QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
 
     int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
@@ -329,7 +375,12 @@ void AiService::stop_listening()
         ids.push_back(id);
     for (auto id : ids)
         drop_client(id);
-    m_driven.clear();
+    remove_driven_entries();
+    if (m_sweep_timer) {
+        m_sweep_timer->stop();
+        m_sweep_timer->deleteLater();
+        m_sweep_timer = nullptr;
+    }
 }
 
 void AiService::accept_connections()
@@ -346,9 +397,11 @@ void AiService::accept_connections()
         auto client = std::make_unique<Client>();
         client->id = m_next_client_id++;
         client->fd = fd;
-        if (auto identity = identify_app(launching_executables(fd))) {
-            client->app = *identity;
-            client->identified = true;
+        if (auto processes = launching_processes(fd)) {
+            if (auto identity = identify_app(*processes)) {
+                client->app = *identity;
+                client->identified = true;
+            }
         }
         auto id = client->id;
         client->read_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
@@ -392,6 +445,9 @@ void AiService::read_from(uint64_t client_id)
         auto count = ::read(client.fd, buffer, sizeof(buffer));
         if (count > 0) {
             client.incoming.append(buffer, static_cast<size_t>(count));
+            // NB: Read no more than this before the lines are handled; the socket is read again for the rest.
+            if (client.incoming.size() > MAX_INCOMING_BYTES)
+                break;
             continue;
         }
         if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
@@ -401,17 +457,20 @@ void AiService::read_from(uint64_t client_id)
         drop_client(client_id);
         return;
     }
-    // A request is a line, and no honest one comes close to this size.
-    if (client.incoming.size() > 4 * 1024 * 1024) {
-        drop_client(client_id);
-        return;
-    }
     size_t newline;
     while ((newline = client.incoming.find('\n')) != std::string::npos) {
         auto line = client.incoming.substr(0, newline);
         client.incoming.erase(0, newline + 1);
         if (auto request = parse_wire_request(line))
             handle_request(client, std::move(*request));
+        // NB: A request can end in the app being dropped, which frees the client.
+        if (!m_clients.contains(client_id))
+            return;
+    }
+    // What is left is a line not finished yet, and no honest one comes close to this size.
+    if (client.incoming.size() > MAX_INCOMING_BYTES) {
+        drop_client(client_id);
+        return;
     }
 }
 
@@ -446,8 +505,14 @@ void AiService::finish(uint64_t call_id, ToolResult result)
     auto it = m_clients.find(info.client_id);
     if (it == m_clients.end())
         return;
-    it->second->outgoing += serialize_wire_response({ info.request_id, std::move(result) }) + "\n";
-    flush(*it->second);
+    auto& client = *it->second;
+    client.outgoing += serialize_wire_response({ info.request_id, std::move(result) }) + "\n";
+    flush(client);
+    // An app that does not read its answers is not held on to.
+    if (client.outgoing.size() > MAX_OUTGOING_BYTES) {
+        auto client_id = client.id;
+        QTimer::singleShot(0, this, [this, client_id] { drop_client(client_id); });
+    }
 }
 
 void AiService::handle_request(Client& client, WireRequest request)
@@ -462,6 +527,11 @@ void AiService::handle_request(Client& client, WireRequest request)
         client.state = Client::State::Allowed;
     if (client.state == Client::State::Allowed) {
         run_request(client.id, std::move(request));
+        return;
+    }
+    if (client.waiting.size() >= MAX_WAITING_REQUESTS) {
+        m_in_flight.emplace(m_next_call_id, InFlight { client.id, request.id });
+        finish(m_next_call_id++, ToolResult::error("Too many calls are waiting for the person to allow this app."));
         return;
     }
     client.waiting.push_back(std::move(request));
@@ -488,6 +558,9 @@ void AiService::run_request(uint64_t client_id, WireRequest request)
         finish(call_id, ToolResult::error(*problem));
         return;
     }
+    // NB: The call the tools are working for, so what they do later can tell whether it is still wanted.
+    TemporaryChange current_call { m_current_call, call_id };
+    TemporaryChange current_app { m_current_app_id, it->second->app.id };
     run_tool(request.tool, request.arguments, it->second->app.name, [this, call_id](ToolResult result) { finish(call_id, std::move(result)); });
 }
 
@@ -648,10 +721,19 @@ void AiService::navigate(Json const& arguments, std::string const& app_name, Don
     mark_driven(*target->tab, app_name);
     auto action = arguments.string_at("action").value_or("url");
     target->tab->ensure_loaded();
-    if (action == "back") {
-        target->tab->view().traverse_the_history_by_delta(-1);
-    } else if (action == "forward") {
-        target->tab->view().traverse_the_history_by_delta(1);
+    if (action == "back" || action == "forward") {
+        auto delta = action == "back" ? -1 : 1;
+        // Going back can reach any page the tab showed, built-in ones included, so where it lands is checked first.
+        auto items = target->tab->view().session_history_traversal_items(delta);
+        if (items.is_empty()) {
+            done(ToolResult::error(action == "back" ? "There is no page to go back to." : "There is no page to go forward to."));
+            return;
+        }
+        if (!is_address_available(to_std(items.first().url.serialize()))) {
+            done(ToolResult::error(std::string(ADDRESS_NOT_AVAILABLE)));
+            return;
+        }
+        target->tab->view().traverse_the_history_by_delta(delta);
     } else if (action == "reload") {
         target->tab->view().reload();
     } else {
@@ -729,19 +811,40 @@ void AiService::fetch_tree(Ladybird::Tab& tab, std::function<void(std::optional<
     }
     // Several waiters share one answer; a late one is told the page did not answer.
     auto answered = std::make_shared<bool>(false);
-    state->waiters.push_back([answered, callback](std::optional<PageTree> page) {
+    auto alive = call_alive();
+    QPointer<Ladybird::Tab> asked_tab = &tab;
+    auto asked_address = to_std(tab.url().serialize());
+    state->waiters.push_back([this, answered, callback, alive, asked_tab, asked_address](std::optional<PageTree> page) {
         if (*answered)
             return;
         *answered = true;
+        // Nothing more happens for a call that was stopped, or whose app went away, while the page was answering.
+        if (!alive())
+            return;
+        // NB: The tree may be of a page the tab left while it was asked, which may be one an AI may not see.
+        if (!asked_tab || to_std(asked_tab->url().serialize()) != asked_address || !is_tab_usable(*asked_tab))
+            page.reset();
         callback(std::move(page));
     });
-    QTimer::singleShot(PAGE_ANSWER_TIMEOUT_MS, this, [answered, callback] {
+    QTimer::singleShot(PAGE_ANSWER_TIMEOUT_MS, this, [answered, callback, alive] {
         if (*answered)
             return;
         *answered = true;
+        if (!alive())
+            return;
         callback(std::nullopt);
     });
     view->request_accessibility_tree();
+}
+
+bool AiService::is_tab_usable(Ladybird::Tab& tab)
+{
+    for (auto* module : m_windows) {
+        auto& window = module->window();
+        if (window.tab_index(&tab) >= 0)
+            return !why_tab_is_not_available(facts_of(window, tab));
+    }
+    return false;
 }
 
 static std::string page_did_not_answer()
@@ -814,8 +917,12 @@ void AiService::wait_for(Json const& arguments, std::string const& app_name, Don
     auto seconds = std::min<double>(arguments.number_at("seconds").value_or(0), WAIT_FOR_LIMIT_SECONDS);
     auto text = arguments.string_at("text");
     auto gone = arguments.string_at("text_gone");
+    auto alive = call_alive();
     if (!text && !gone) {
-        QTimer::singleShot(static_cast<int>(seconds * 1000), this, [done] { done(ToolResult::text("Done waiting.")); });
+        QTimer::singleShot(static_cast<int>(seconds * 1000), this, [done, alive] {
+            if (alive())
+                done(ToolResult::text("Done waiting."));
+        });
         return;
     }
     struct Waiting {
@@ -829,9 +936,15 @@ void AiService::wait_for(Json const& arguments, std::string const& app_name, Don
     waiting->started.start();
     waiting->limit_ms = (seconds > 0 ? seconds : WAIT_FOR_LIMIT_SECONDS) * 1000;
     auto poll = std::make_shared<std::function<void()>>();
-    *poll = [this, waiting, text, gone, done, poll] {
-        if (waiting->finished)
+    // NB: The poll holds itself only weakly; the timer and the page's answer it waits on hold it.
+    *poll = [this, waiting, text, gone, done, alive, weak_poll = std::weak_ptr(poll)] {
+        auto poll = weak_poll.lock();
+        if (waiting->finished || !poll)
             return;
+        if (!alive()) {
+            waiting->finished = true;
+            return;
+        }
         auto give_up = [&] {
             waiting->finished = true;
             done(ToolResult::error("Timed out waiting."));
@@ -896,6 +1009,11 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
                 return;
             }
             auto text = arguments.string_at("text").value_or("");
+            auto typed = String::from_utf8(StringView { text.data(), text.size() });
+            if (typed.is_error()) {
+                done(ToolResult::error("The text is not valid UTF-8."));
+                return;
+            }
             auto characters = [](std::string const& value) {
                 i32 count = 0;
                 for (unsigned char byte : value)
@@ -908,7 +1026,7 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
                 view.perform_accessibility_text_action(id, "delete_text"_string, 0, length, {});
                 length = 0;
             }
-            view.perform_accessibility_text_action(id, "insert_text"_string, length, length, MUST(String::from_byte_string(ByteString(text.data(), text.size()))));
+            view.perform_accessibility_text_action(id, "insert_text"_string, length, length, typed.release_value());
             if (arguments.boolean_at("submit").value_or(false))
                 send_key(*tab, { "Enter", false });
             done(ToolResult::text("Typed into " + ref + "."));
@@ -921,7 +1039,8 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
             };
             std::vector<std::string> available;
             std::vector<int64_t> pending(node->child_ids.begin(), node->child_ids.end());
-            while (!pending.empty()) {
+            // NB: Bounded, as a tree whose ids point back up would never end.
+            for (size_t visits = 0; !pending.empty() && visits < 100'000; ++visits) {
                 auto child_id = pending.back();
                 pending.pop_back();
                 auto const* child = page->find(child_id);
@@ -1073,7 +1192,12 @@ void AiService::handle_dialog(Json const& arguments, std::string const& app_name
     auto text = arguments.string_at("text");
     // A page opens its dialog a moment after the click that asked for it, so look for a little while.
     auto attempt = std::make_shared<std::function<void(int)>>();
-    *attempt = [this, tab, accept, text, done, attempt](int tries_left) {
+    auto alive = call_alive();
+    // NB: Held weakly by itself, strongly by the timer that runs it next.
+    *attempt = [this, tab, accept, text, done, alive, weak_attempt = std::weak_ptr(attempt)](int tries_left) {
+        auto attempt = weak_attempt.lock();
+        if (!attempt || !alive())
+            return;
         if (!tab) {
             done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
             return;
@@ -1094,6 +1218,10 @@ void AiService::handle_dialog(Json const& arguments, std::string const& app_name
             return;
         }
         if (accept) {
+            if (!is_tab_usable(*tab)) {
+                done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                return;
+            }
             if (text && dialog->type() == Ladybird::JavaScriptDialog::Type::Prompt)
                 dialog->set_prompt_text(to_qt(*text));
             dialog->accept();
@@ -1157,19 +1285,26 @@ void AiService::tab_markers_changed(Ladybird::Tab& tab)
 
 void AiService::mark_driven(Ladybird::Tab& tab, std::string const& app_name)
 {
+    auto note_app = [&](Driven& entry) {
+        if (!m_current_app_id.empty() && std::find(entry.app_ids.begin(), entry.app_ids.end(), m_current_app_id) == entry.app_ids.end())
+            entry.app_ids.push_back(m_current_app_id);
+    };
     for (auto& entry : m_driven) {
         if (entry->tab == &tab) {
             entry->since_last_use.restart();
+            note_app(*entry);
             return;
         }
     }
     auto entry = std::make_unique<Driven>();
     entry->tab = &tab;
     entry->app_name = app_name;
+    note_app(*entry);
     entry->since_last_use.start();
     if (auto* layout = qobject_cast<QBoxLayout*>(tab.layout())) {
         Vector<Ladybird::NotificationBar::Button> buttons;
-        buttons.append({ "Stop", [this] { stop(); } });
+        // NB: Stop deletes the bar, so it runs once the bar's own click is over.
+        buttons.append({ "Stop", [this] { QTimer::singleShot(0, this, [this] { stop(); }); } });
         entry->bar = new Ladybird::NotificationBar(tab, QString("%1 is using this tab.").arg(to_qt(app_name)), std::move(buttons), {});
         entry->bar->set_icon(Ladybird::ChromeIcon::Warning);
         layout->insertWidget(0, entry->bar);
@@ -1187,7 +1322,8 @@ void AiService::sweep_driven()
         bool idle = entry.since_last_use.elapsed() > DRIVEN_LINGER_MS && m_in_flight.empty();
         if (!entry.tab || idle) {
             auto tab = entry.tab;
-            delete entry.bar.data();
+            if (entry.bar)
+                entry.bar->deleteLater();
             it = m_driven.erase(it);
             if (tab)
                 tab_markers_changed(*tab);

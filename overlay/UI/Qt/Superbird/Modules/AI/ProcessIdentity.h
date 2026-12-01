@@ -6,14 +6,18 @@
 
 #pragma once
 
+#include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
+
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace Superbird::Ai {
 
-// The executables of the processes that started whatever is on the other end of a connected local socket, nearest first:
-// the one that connected is superbird-mcp itself, so the list begins with the process that started it. Read from the
-// operating system, which the program on the other end cannot change. Empty when it cannot be told.
-std::vector<std::string> launching_executables(int connected_socket);
+// The processes that started whatever is on the other end of a connected local socket, nearest first: the one that
+// connected must be superbird-mcp, this same program, so the list begins with the process that started it. Read from
+// the operating system, which the program on the other end cannot change. Nothing when the other end is not this
+// program or cannot be told.
+std::optional<std::vector<LaunchingProcess>> launching_processes(int connected_socket);
 
 }

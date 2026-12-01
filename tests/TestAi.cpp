@@ -485,18 +485,83 @@ static void test_wire_round_trip()
     EXPECT(!parse_wire_response("{\"id\":1}").has_value());
 }
 
+static LaunchingProcess process(std::string executable, std::vector<std::string> arguments = {}, std::string cwd = {})
+{
+    if (arguments.empty())
+        arguments.push_back(executable);
+    return { std::move(executable), std::move(arguments), std::move(cwd) };
+}
+
 // SUPE-3: one approval per app. A helper process inside an app's bundle approves as the app, and a program with the same
-// name somewhere else is another app.
+// name somewhere else is another app. A program an app starts that is not part of it (a node script, a terminal's
+// shell) is its own app, so it cannot use the app's approval.
 static void test_identify_app()
 {
-    auto claude = identify_app({ "/usr/local/bin/node", "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper", "/Applications/Claude.app/Contents/MacOS/Claude" });
+    auto claude = identify_app({ process("/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"), process("/Applications/Claude.app/Contents/MacOS/Claude") });
     EXPECT(claude.has_value());
     EXPECT(claude->id == "/Applications/Claude.app" && claude->name == "Claude");
-    auto other = identify_app({ "/Users/someone/Downloads/Claude.app/Contents/MacOS/Claude" });
+    auto other = identify_app({ process("/Users/someone/Downloads/Claude.app/Contents/MacOS/Claude") });
     EXPECT(other->id != claude->id && other->name == "Claude");
-    auto plain = identify_app({ "/home/someone/.local/bin/codex", "/bin/zsh" });
+    auto plain = identify_app({ process("/home/someone/.local/bin/codex"), process("/bin/zsh") });
     EXPECT(plain->id == "/home/someone/.local/bin/codex" && plain->name == "codex");
     EXPECT(!identify_app({}).has_value());
+
+    // A shell in between is passed over.
+    auto through_shell = identify_app({ process("/bin/zsh", { "zsh", "-c", "superbird --mcp" }), process("/Applications/Claude.app/Contents/MacOS/Claude") });
+    EXPECT(through_shell->id == "/Applications/Claude.app");
+
+    // A node script an app started is the script, named after its package, with the app it runs under.
+    auto script = identify_app({ process("/usr/local/bin/node", { "node", "--no-warnings", "/opt/tools/node_modules/@acme/mcp-client/dist/cli.js" }),
+        process("/Applications/Claude.app/Contents/MacOS/Claude") });
+    EXPECT(script->id == "/usr/local/bin/node /opt/tools/node_modules/@acme/mcp-client/dist/cli.js");
+    EXPECT(script->name == "@acme/mcp-client (from Claude)");
+    EXPECT(script->id != claude->id);
+
+    // Two scripts run by the same node are two apps; a relative script is made absolute.
+    auto first = identify_app({ process("/usr/local/bin/node", { "node", "a.js" }, "/Users/someone/one"), process("/bin/zsh"), process("/usr/bin/login"), process("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") });
+    auto second = identify_app({ process("/usr/local/bin/node", { "node", "/Users/someone/two/a.js" }) });
+    EXPECT(first->id == "/usr/local/bin/node /Users/someone/one/a.js" && first->name == "a.js (from Terminal)");
+    EXPECT(second->id != first->id && second->name == "a.js");
+
+    // Run from a terminal itself, it is the terminal.
+    auto terminal = identify_app({ process("/bin/zsh"), process("/usr/bin/login"), process("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") });
+    EXPECT(terminal->id == "/System/Applications/Utilities/Terminal.app" && terminal->name == "Terminal");
+}
+
+// SUPE-3: a page nested deeper than the stack has room for, or a tree whose ids point back up, ends the outline early
+// instead of the browser.
+static void test_snapshot_survives_deep_and_looping_trees()
+{
+    std::vector<PageNode> deep;
+    for (int64_t id = 1; id <= 200'000; ++id) {
+        PageNode node;
+        node.id = id;
+        node.parent_id = id - 1 > 0 ? id - 1 : -1;
+        node.role = "group";
+        node.name = "level";
+        if (id < 200'000)
+            node.child_ids.push_back(id + 1);
+        deep.push_back(std::move(node));
+    }
+    PageTree deep_tree(std::move(deep));
+    EXPECT(!deep_tree.outline().empty());
+    (void)deep_tree.text();
+    (void)deep_tree.find_text("nothing here");
+
+    std::vector<PageNode> loop(2);
+    loop[0].id = 1;
+    loop[0].parent_id = 2;
+    loop[0].role = "group";
+    loop[0].child_ids = { 2 };
+    loop[1].id = 2;
+    loop[1].parent_id = 1;
+    loop[1].role = "text leaf";
+    loop[1].name = "x";
+    loop[1].child_ids = { 1 };
+    PageTree loop_tree(std::move(loop));
+    (void)loop_tree.outline();
+    (void)loop_tree.text();
+    (void)loop_tree.find_text("x");
 }
 
 // SUPE-3: keys an AI presses carry Shift at most, so no key press runs one of the browser's shortcuts.
@@ -534,6 +599,7 @@ int main()
     test_find_text_names_the_nearest_element();
     test_wire_round_trip();
     test_identify_app();
+    test_snapshot_survives_deep_and_looping_trees();
     test_parse_key_press();
     std::puts("TestAi: all passed");
     return 0;
