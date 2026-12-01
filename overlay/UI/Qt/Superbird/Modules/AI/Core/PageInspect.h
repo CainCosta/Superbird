@@ -9,6 +9,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Superbird::Reader {
 struct Node;
@@ -38,7 +40,9 @@ public:
     // match it and its style attribute, in the order they appear, limited to the comma separated properties when given.
     // This is what the page writes, not the final values: style sheets in other files, the browser's defaults and
     // inheritance are not in it, and nor are rules that need a state such as :hover.
-    Answer declared_style(std::string_view selector, std::string_view properties) const;
+    // `extra_sheets` are style sheets the browser adds to the page (the person's themes), each with the name to show for
+    // it; their rules are listed after the page's own.
+    Answer declared_style(std::string_view selector, std::string_view properties, std::vector<std::pair<std::string, std::string>> const& extra_sheets = {}) const;
 
 private:
     std::unique_ptr<Reader::Node> m_document;

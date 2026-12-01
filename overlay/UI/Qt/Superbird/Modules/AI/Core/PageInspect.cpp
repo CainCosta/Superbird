@@ -21,6 +21,8 @@ namespace {
 constexpr size_t OUTLINE_LINE_LIMIT = 160;
 constexpr size_t TEXT_PREVIEW_LENGTH = 60;
 constexpr size_t ATTRIBUTE_PREVIEW_LENGTH = 80;
+// How long an answer about declared style may be.
+constexpr size_t DECLARED_STYLE_LIMIT = 40'000;
 
 std::string lower(std::string_view text)
 {
@@ -69,9 +71,11 @@ std::string read_name(std::string_view text, size_t& at)
 {
     std::string name;
     while (at < text.size()) {
-        if (text[at] == '\\' && at + 1 < text.size()) {
-            name += text[at + 1];
-            at += 2;
+        if (text[at] == '\\') {
+            // NB: A backslash at the very end escapes nothing; it is passed over so the reading always moves on.
+            if (at + 1 < text.size())
+                name += text[at + 1];
+            at = std::min(at + 2, text.size());
         } else if (is_name_character(text[at])) {
             name += text[at++];
         } else {
@@ -156,6 +160,12 @@ std::optional<Complex> parse_complex(std::string_view text, std::string& error)
                     error = "The selector is not valid.";
                     return std::nullopt;
                 }
+                // NB: Matching on what a field or a meta tag holds would let an AI learn it a character at a time from
+                //     whether anything matches (a prefilled password, a hidden token), so only their presence can be asked.
+                if (!simple.op.empty() && (simple.name == "value" || simple.name == "content")) {
+                    error = "Selectors cannot test what a value or content attribute holds; use [value] or [content] alone, or another attribute.";
+                    return std::nullopt;
+                }
                 compound.parts.push_back(std::move(simple));
                 any = true;
             } else if (c == ':') {
@@ -163,6 +173,10 @@ std::optional<Complex> parse_complex(std::string_view text, std::string& error)
                 return std::nullopt;
             } else if (is_name_character(c) || c == '\\') {
                 auto name = read_name(text, at);
+                if (name.empty()) {
+                    error = "The selector is not valid.";
+                    return std::nullopt;
+                }
                 compound.parts.insert(compound.parts.begin(), { Simple::Kind::Tag, lower(name), {}, {}, false });
                 any = true;
             } else {
@@ -619,7 +633,7 @@ PageInspector::Answer PageInspector::outline(std::string_view selector, int dept
     return { text, {} };
 }
 
-PageInspector::Answer PageInspector::declared_style(std::string_view selector, std::string_view properties) const
+PageInspector::Answer PageInspector::declared_style(std::string_view selector, std::string_view properties, std::vector<std::pair<std::string, std::string>> const& extra_sheets) const
 {
     std::string error;
     auto list = parse_selector_list(selector, error);
@@ -647,6 +661,8 @@ PageInspector::Answer PageInspector::declared_style(std::string_view selector, s
     collect_rules(without_comments(css), {}, *element, rules);
     if (auto inline_style = element->attribute("style"); inline_style && !inline_style->empty())
         rules.push_back({ {}, "style attribute", trim(*inline_style) });
+    for (auto const& [name, sheet] : extra_sheets)
+        collect_rules(without_comments(sheet), name, *element, rules);
 
     std::string text = describe(*element) + "\n";
     size_t shown = 0;
@@ -660,10 +676,14 @@ PageInspector::Answer PageInspector::declared_style(std::string_view selector, s
             continue;
         ++shown;
         text += (rule.context.empty() ? "" : rule.context + ": ") + rule.selector + " {\n" + lines + "}\n";
+        if (text.size() > DECLARED_STYLE_LIMIT) {
+            text = shorten(std::move(text), DECLARED_STYLE_LIMIT) + "\n(cut off; name the properties you need)\n";
+            break;
+        }
     }
     if (!shown)
         text += "No rule in the page's own style elements or style attribute sets this" + std::string(wanted.empty() ? "" : " property") + ".\n";
-    text += "These are the rules the page itself declares, in order, with the later and more specific ones winning. Style sheets in other files, the browser's defaults, inherited values and :hover-style rules are not shown; use screenshot to see the result.\n";
+    text += "These are the rules the page itself declares, in order, then those of the person's themes (which win), with the later and more specific ones winning. Style sheets in other files, the browser's defaults, inherited values and :hover-style rules are not shown; use screenshot to see the result.\n";
     return { text, {} };
 }
 
