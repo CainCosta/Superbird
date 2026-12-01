@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 05:04:36 +0000
+Subject: [PATCH] LibWeb: Let Superbird's file viewers keep their style sheet
+ under a strict CSP
+
+The Markdown, JSON and XML viewers keep the response's policy container,
+so a style-src without 'unsafe-inline' dropped their own style sheet and
+the tabs stopped working. The viewer's own style element is now exempt;
+content in the page can't be.
+
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index ae16f6fb2..d58064862 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -574,6 +574,7 @@ set(SOURCES
+     Superbird/Markdown.cpp
+     Superbird/MarkdownDocument.cpp
+     Superbird/PasswordAutofill.cpp
++    Superbird/ViewerPage.cpp
+     Superbird/XmlTreeView.cpp
+     Loader/FileRequest.cpp
+     Loader/GeneratedPagesLoader.cpp
+diff --git a/Libraries/LibWeb/DOM/StyleElementBase.cpp b/Libraries/LibWeb/DOM/StyleElementBase.cpp
+index fce95c2e5..a8f280191 100644
+--- a/Libraries/LibWeb/DOM/StyleElementBase.cpp
++++ b/Libraries/LibWeb/DOM/StyleElementBase.cpp
+@@ -73,6 +73,14 @@ bool StyleElementBase::style_element_was_created_by_parser() const
+     return m_parser_document == &as_element().document();
+ }
+ 
++void StyleElementBase::exempt_from_content_security_policy_for_superbird_viewer()
++{
++    if (m_is_exempt_from_content_security_policy_for_superbird_viewer)
++        return;
++    m_is_exempt_from_content_security_policy_for_superbird_viewer = true;
++    update_a_style_block();
++}
++
+ // The user agent must run the "update a style block" algorithm whenever one of the following conditions occur:
+ // The element is popped off the stack of open elements of an HTML parser or XML parser.
+ //
+@@ -145,7 +153,7 @@ void StyleElementBase::update_a_style_block(UpdateSource update_source)
+ 
+     // 5. If the Should element's inline behavior be blocked by Content Security Policy? algorithm returns "Blocked" when executed upon the style element, "style", and the style element's child text content, then return. [CSP]
+     auto child_text = style_element.child_text_content();
+-    if (ContentSecurityPolicy::should_elements_inline_type_behavior_be_blocked_by_content_security_policy(style_element, ContentSecurityPolicy::Directives::Directive::InlineType::Style, child_text.utf16_view()) == ContentSecurityPolicy::Directives::Directive::Result::Blocked) {
++    if (!m_is_exempt_from_content_security_policy_for_superbird_viewer && ContentSecurityPolicy::should_elements_inline_type_behavior_be_blocked_by_content_security_policy(style_element, ContentSecurityPolicy::Directives::Directive::InlineType::Style, child_text.utf16_view()) == ContentSecurityPolicy::Directives::Directive::Result::Blocked) {
+         record_deferred_detachment();
+         return;
+     }
+diff --git a/Libraries/LibWeb/DOM/StyleElementBase.h b/Libraries/LibWeb/DOM/StyleElementBase.h
+index 91ce799a7..5b50bf5d0 100644
+--- a/Libraries/LibWeb/DOM/StyleElementBase.h
++++ b/Libraries/LibWeb/DOM/StyleElementBase.h
+@@ -25,6 +25,11 @@ public:
+         ParserPop,
+     };
+     void update_a_style_block(UpdateSource = UpdateSource::Dynamic);
++
++    // Superbird: The style sheet of a page that Superbird writes around a file it shows (Markdown, JSON, XML) applies
++    // whatever the response's Content Security Policy says about inline styles. Only Superbird's own code sets this,
++    // on the style element it wrote; nothing a page or file holds can.
++    void exempt_from_content_security_policy_for_superbird_viewer();
+     void update_a_style_block_for_dynamic_change();
+     void associated_style_sheet_media_attribute_changed();
+     void set_parser_document(Badge<HTML::HTMLParser>, GC::Ref<Document>);
+@@ -82,6 +87,7 @@ private:
+     bool m_associated_css_style_sheet_load_is_pending_for_script_blocking : 1 { false };
+     bool m_associated_css_style_sheet_is_blocking_scripts : 1 { false };
+     bool m_is_on_parser_stack_of_open_elements : 1 { false };
++    bool m_is_exempt_from_content_security_policy_for_superbird_viewer : 1 { false };
+ };
+ 
+ template<>

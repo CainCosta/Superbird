@@ -23,6 +23,7 @@
 #include <LibWeb/HTML/NavigationParams.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
 #include <LibWeb/Namespace.h>
+#include <LibWeb/Superbird/ViewerPage.h>
 #include <LibWeb/Superbird/XmlTreeView.h>
 
 namespace Web::Superbird {
@@ -43,7 +44,7 @@ constexpr size_t max_link_length = 2048;
 constexpr auto page_shell = u""
                             "<head>"
                             "<meta name=\"color-scheme\" content=\"light dark\">"
-                            "<style>"
+                            "<style id=\"superbird-xml-style\">"
                             ":root { --sbx-fg: #1f2328; --sbx-muted: #59636e; --sbx-bg: #ffffff; --sbx-subtle: #f6f8fa; --sbx-border: #d1d9e0;"
                             "  --sbx-link: #0969da; --sbx-tag: #116329; --sbx-attr: #8250df; --sbx-value: #0a3069; }"
                             "@media (prefers-color-scheme: dark) {"
@@ -366,6 +367,8 @@ void show_xml_tree_if_unstyled(DOM::Document& document, String const& source, UR
     if (shell.is_error())
         return;
     MUST(html->append_child(*shell.value()));
+
+    keep_viewer_style(document, u"superbird-xml-style"sv);
 
     auto tree = document.get_element_by_id(u"superbird-xml-tree"sv);
     auto raw_section = document.get_element_by_id(u"superbird-xml-raw"sv);

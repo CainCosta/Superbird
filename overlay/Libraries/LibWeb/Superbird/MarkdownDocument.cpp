@@ -15,6 +15,7 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/DocumentFragment.h>
 #include <LibWeb/DOM/Element.h>
+#include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
@@ -27,6 +28,7 @@
 #include <LibWeb/Namespace.h>
 #include <LibWeb/Superbird/Markdown.h>
 #include <LibWeb/Superbird/MarkdownDocument.h>
+#include <LibWeb/Superbird/ViewerPage.h>
 
 #include <string_view>
 
@@ -74,7 +76,7 @@ constexpr auto page_shell = u""
                             "<!DOCTYPE html>"
                             "<html><head>"
                             "<meta name=\"color-scheme\" content=\"light dark\">"
-                            "<style>"
+                            "<style id=\"superbird-md-style\">"
                             ":root { --sbmd-fg: #1f2328; --sbmd-muted: #59636e; --sbmd-bg: #ffffff; --sbmd-subtle: #f6f8fa;"
                             "  --sbmd-border: #d1d9e0; --sbmd-link: #0969da; --sbmd-code: rgba(129, 139, 152, 0.12); --sbmd-accent: #0969da; }"
                             "@media (prefers-color-scheme: dark) {"
@@ -137,6 +139,10 @@ constexpr auto page_shell = u""
                             ".markdown-body .front-matter { color: var(--sbmd-muted); }"
                             ".markdown-body summary { cursor: pointer; }"
                             ".markdown-body mark { background: #fff8c5; color: #1f2328; }"
+                            ".markdown-body .sbmd-remote-image { display: inline-block; padding: 0 6px; border: 1px dashed var(--sbmd-border);"
+                            "  border-radius: 4px; color: var(--sbmd-muted); font-size: 85%; line-height: 1.6; }"
+                            ".sbmd-note { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--sbmd-border); border-radius: 6px;"
+                            "  background: var(--sbmd-subtle); color: var(--sbmd-muted); font-size: 14px; }"
                             "</style>"
                             "</head><body>"
                             "<input type=\"radio\" class=\"sbmd-switch\" name=\"superbird-md-view\" id=\"superbird-md-show-preview\" checked>"
@@ -223,6 +229,53 @@ bool is_allowed_url(StringView value, bool allow_file_urls)
     return true;
 }
 
+// Whether a URL in a local file reaches beyond the disk: anything with a scheme other than file:, and network-path
+// references like //host/image.png.
+bool is_remote_url(StringView value)
+{
+    StringBuilder cleaned;
+    for (auto c : value) {
+        // As in is_allowed_url: URL parsing ignores tabs and newlines inside a URL, so "/<TAB>/host" is "//host".
+        if (c == '\t' || c == '\n' || c == '\r')
+            continue;
+        cleaned.append(c);
+    }
+    auto url = cleaned.string_view().trim_whitespace();
+    while (!url.is_empty() && static_cast<u8>(url[0]) <= 0x20)
+        url = url.substring_view(1);
+    if (url.length() >= 2 && (url[0] == '/' || url[0] == '\\') && (url[1] == '/' || url[1] == '\\'))
+        return true;
+    for (size_t i = 0; i < url.length(); ++i) {
+        auto c = url[i];
+        if (c == '/' || c == '\\' || c == '?' || c == '#')
+            return false;
+        if (c == ':')
+            return !url.substring_view(0, i).equals_ignoring_ascii_case("file"sv);
+    }
+    return false;
+}
+
+bool has_remote_srcset(StringView value)
+{
+    for (auto candidate : value.split_view(',')) {
+        auto url = candidate.trim_whitespace();
+        if (auto space = url.find_any_of(" \t\n"sv); space.has_value())
+            url = url.substring_view(0, *space);
+        if (is_remote_url(url))
+            return true;
+    }
+    return false;
+}
+
+bool is_remote_source_attribute(DOM::Element const& element, Utf16FlyString const& name)
+{
+    auto value = element.get_attribute_value(name);
+    if (value.is_empty())
+        return false;
+    auto utf8 = value.to_utf8();
+    return name == "srcset"sv ? has_remote_srcset(utf8) : is_remote_url(utf8);
+}
+
 bool is_allowed_srcset(StringView value, bool allow_file_urls)
 {
     for (auto candidate : value.split_view(',')) {
@@ -289,10 +342,43 @@ GC::Ptr<DOM::Node> next_node(DOM::Node& node, DOM::Node const& root)
     return next_node_skipping_children(node, root);
 }
 
-// Walks the parsed Markdown and keeps only allowlisted elements and attributes. It loops rather than recursing, so
-// deeply nested raw HTML can't run it out of stack.
-void sanitize(DOM::Node& root, bool allow_file_urls)
+// An image from the web in a local file is shown as a label instead, so opening the file doesn't tell other sites that
+// it was opened (or from where). Outside a link, the label links to the image.
+GC::Ref<DOM::Element> remote_image_placeholder(DOM::Element& image)
 {
+    bool inside_link = false;
+    for (auto ancestor = image.parent_element(); ancestor; ancestor = ancestor->parent_element()) {
+        if (ancestor->local_name() == "a"sv) {
+            inside_link = true;
+            break;
+        }
+    }
+    auto& document = image.document();
+    auto src = image.get_attribute_value("src"_utf16_fly_string);
+    auto src_utf8 = src.to_utf8();
+    auto trimmed_src = src_utf8.bytes_as_string_view().trim_whitespace();
+    bool is_web_address = trimmed_src.starts_with("http://"sv, CaseSensitivity::CaseInsensitive) || trimmed_src.starts_with("https://"sv, CaseSensitivity::CaseInsensitive);
+    // Only a plain web address is linked: a network-path reference like //host/x.png would resolve to a local path.
+    bool links_to_image = !inside_link && is_web_address && is_allowed_url(src_utf8, false);
+    auto placeholder = MUST(DOM::create_element(document, links_to_image ? "a"_utf16_fly_string : "span"_utf16_fly_string, Namespace::HTML));
+    placeholder->set_attribute_value("class"_utf16_fly_string, u"sbmd-remote-image"_utf16);
+    if (links_to_image)
+        placeholder->set_attribute_value("href"_utf16_fly_string, src);
+    if (!src.is_empty())
+        placeholder->set_attribute_value("title"_utf16_fly_string, Utf16String::formatted("Image not loaded: {}", src));
+    auto alt = image.get_attribute_value("alt"_utf16_fly_string);
+    auto label = alt.utf16_view().trim_ascii_whitespace();
+    MUST(placeholder->set_text_content(label.is_empty() ? u"Image"_utf16 : Utf16String::formatted("Image: {}", label)));
+    return placeholder;
+}
+
+// Walks the parsed Markdown and keeps only allowlisted elements and attributes. It loops rather than recursing, so
+// deeply nested raw HTML can't run it out of stack. For a local file, it returns how many images and media sources
+// from the web it left out.
+size_t sanitize(DOM::Node& root, bool allow_file_urls)
+{
+    bool is_local_file = allow_file_urls;
+    size_t remote_media_left_out = 0;
     GC::Ptr<DOM::Node> node = root.first_child();
     while (node) {
         if (is<DOM::Text>(*node)) {
@@ -314,6 +400,35 @@ void sanitize(DOM::Node& root, bool allow_file_urls)
 
         if (contains(allowed_elements, element->local_name())) {
             sanitize_attributes(*element, allow_file_urls);
+            if (is_local_file) {
+                auto const& local_name = element->local_name();
+                // An image whose own src is on the disk keeps it and only loses web candidates in its srcset.
+                if (local_name == "img"sv && is_remote_source_attribute(*element, "srcset"_utf16_fly_string)
+                    && !element->get_attribute_value("src"_utf16_fly_string).is_empty() && !is_remote_source_attribute(*element, "src"_utf16_fly_string)) {
+                    element->remove_attribute("srcset"_utf16_fly_string);
+                    ++remote_media_left_out;
+                } else if (local_name == "img"sv
+                    && (is_remote_source_attribute(*element, "src"_utf16_fly_string) || is_remote_source_attribute(*element, "srcset"_utf16_fly_string))) {
+                    auto placeholder = remote_image_placeholder(*element);
+                    auto next = next_node_skipping_children(*element, root);
+                    element->parent()->insert_before(placeholder, element);
+                    element->remove();
+                    ++remote_media_left_out;
+                    node = next;
+                    continue;
+                }
+                if (local_name == "video"sv || local_name == "audio"sv || local_name == "source"sv) {
+                    bool left_out = false;
+                    for (auto name : { "src"_utf16_fly_string, "srcset"_utf16_fly_string, "poster"_utf16_fly_string }) {
+                        if (is_remote_source_attribute(*element, name)) {
+                            element->remove_attribute(name);
+                            left_out = true;
+                        }
+                    }
+                    if (left_out)
+                        ++remote_media_left_out;
+                }
+            }
             node = next_node(*node, root);
             continue;
         }
@@ -327,12 +442,15 @@ void sanitize(DOM::Node& root, bool allow_file_urls)
         element->remove();
         node = next;
     }
+    return remote_media_left_out;
 }
 
 void build_page(DOM::Document& document, String const& markdown, URL::URL const& url)
 {
     auto parser = HTML::HTMLParser::create_for_decoded_string(document, Utf16View { page_shell }, HTML::ParserScriptingMode::Disabled, u"UTF-8"sv);
     parser->run(url);
+
+    keep_viewer_style(document, u"superbird-md-style"sv);
 
     auto preview = document.get_element_by_id(u"superbird-md-preview"sv);
     auto source = document.get_element_by_id(u"superbird-md-source"sv);
@@ -359,11 +477,26 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     auto markdown_view = markdown.bytes_as_string_view();
     auto html = ::Superbird::Markdown::to_html(std::string_view { markdown_view.characters_without_null_termination(), markdown_view.length() });
     auto html_utf16 = Utf16String::from_utf8_with_replacement_character(StringView { html.data(), html.size() }, Utf16String::WithBOMHandling::No);
-    auto fragment = HTML::HTMLParser::parse_html_fragment(GC::Ref { *preview }, html_utf16, HTML::HTMLParser::AllowDeclarativeShadowRoots::No, HTML::ParserScriptingMode::Inert);
+    // The Markdown's HTML is parsed into a document of its own that isn't shown, so nothing in it loads or acts (an
+    // image starts fetching as soon as it is created in a shown document) until the sanitizer has kept or dropped it.
+    // Only what the sanitizer keeps moves into the page.
+    auto inert_document = DOM::Document::create_for_fragment_parsing(document.page(), document.relevant_global_event_target());
+    inert_document->set_document_type(DOM::Document::Type::HTML);
+    inert_document->set_quirks_mode(DOM::QuirksMode::No);
+    auto inert_context = MUST(DOM::create_element(inert_document, preview->local_name(), Namespace::HTML));
+    auto fragment = HTML::HTMLParser::parse_html_fragment(GC::Ref { *inert_context }, html_utf16, HTML::HTMLParser::AllowDeclarativeShadowRoots::No, HTML::ParserScriptingMode::Inert);
     if (fragment.is_error())
         return;
-    sanitize(*fragment.value(), url.scheme() == "file"sv);
+    auto remote_media_left_out = sanitize(*fragment.value(), url.scheme() == "file"sv);
     MUST(preview->append_child(*fragment.value()));
+    if (remote_media_left_out > 0) {
+        auto note = MUST(DOM::create_element(document, "p"_utf16_fly_string, Namespace::HTML));
+        note->set_attribute_value("class"_utf16_fly_string, u"sbmd-note"_utf16);
+        MUST(note->set_text_content(remote_media_left_out == 1
+                ? u"1 image or media file from the web wasn't loaded, so opening this file doesn't contact other sites."_utf16
+                : Utf16String::formatted("{} images or media files from the web weren't loaded, so opening this file doesn't contact other sites.", remote_media_left_out)));
+        preview->insert_before(note, preview->first_child());
+    }
 
     // Name the tab after the first heading, like a README on GitHub, or else after the file.
     Utf16String title = filename_utf16;
@@ -383,7 +516,7 @@ WebIDL::ExceptionOr<GC::Ref<DOM::Document>> load_markdown_document(HTML::Navigat
     document->set_quirks_mode(DOM::QuirksMode::No);
 
     // The page keeps the response's policy container, so the server's CSP and referrer policy still govern what the
-    // Markdown loads (a strict style-src only costs the page its style sheet). It runs no scripts, whatever the
+    // Markdown loads (the page's own style sheet applies whatever the style-src). It runs no scripts, whatever the
     // Markdown holds.
     document->set_active_sandboxing_flag_set(navigation_params.final_sandboxing_flag_set | HTML::SandboxingFlagSet::SandboxedScripts);
 
