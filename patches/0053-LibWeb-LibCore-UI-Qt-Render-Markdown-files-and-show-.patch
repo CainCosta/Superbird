@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:23:17 +0000
+Subject: [PATCH] LibWeb+LibCore+UI/Qt: Render Markdown files and show text
+ files as text
+
+Markdown responses (and local .md files) load through Superbird's
+Markdown page instead of downloading. Text types that upstream would
+download, and local files whose name gives no type, are shown as plain
+text when they are text. The page context menu can save a web page as a
+file.
+
+diff --git a/Libraries/LibCore/MimeData.cpp b/Libraries/LibCore/MimeData.cpp
+index ef2d206b5..6451db232 100644
+--- a/Libraries/LibCore/MimeData.cpp
++++ b/Libraries/LibCore/MimeData.cpp
+@@ -80,8 +80,15 @@ static auto make_registered_mime_types()
+         { .name = "text/css"sv, .common_extensions = { ".css"sv } },
+         { .name = "text/csv"sv, .common_extensions = { ".csv"sv } },
+         { .name = "text/html"sv, .common_extensions = { ".html"sv, ".htm"sv, "/"sv } },
+-        { .name = "text/markdown"sv, .common_extensions = { ".md"sv } },
+-        { .name = "text/plain"sv, .common_extensions = { ".c"sv, ".cpp"sv, ".gml"sv, ".h"sv, ".hpp"sv, ".ini"sv, ".ipc"sv, ".txt"sv, ".history"sv, ".shellrc"sv } },
++        { .name = "text/markdown"sv, .common_extensions = { ".md"sv, ".markdown"sv, ".mdown"sv, ".mkd"sv, ".mkdn"sv } },
++        { .name = "text/plain"sv, .common_extensions = { ".c"sv, ".cpp"sv, ".gml"sv, ".h"sv, ".hpp"sv, ".ini"sv, ".ipc"sv, ".txt"sv, ".history"sv, ".shellrc"sv,
++                                      // Superbird: Source code and config files, which other browsers show as text.
++                                      ".bash"sv, ".cc"sv, ".cfg"sv, ".clj"sv, ".cmake"sv, ".conf"sv, ".cs"sv, ".cxx"sv, ".dart"sv, ".diff"sv,
++                                      ".env"sv, ".erl"sv, ".ex"sv, ".exs"sv, ".fish"sv, ".go"sv, ".gradle"sv, ".hs"sv, ".java"sv, ".jsx"sv,
++                                      ".kt"sv, ".kts"sv, ".log"sv, ".lua"sv, ".m"sv, ".mm"sv, ".patch"sv, ".php"sv, ".pl"sv, ".properties"sv,
++                                      ".proto"sv, ".ps1"sv, ".py"sv, ".r"sv, ".rb"sv, ".rs"sv, ".rst"sv, ".scala"sv, ".scss"sv, ".sql"sv,
++                                      ".svelte"sv, ".swift"sv, ".tex"sv, ".toml"sv, ".ts"sv, ".tsv"sv, ".tsx"sv, ".vue"sv, ".yaml"sv, ".yml"sv,
++                                      ".zig"sv, ".zsh"sv } },
+         { .name = "text/x-shellscript"sv, .common_extensions = { ".sh"sv } },
+         { .name = "text/xml"sv, .common_extensions = { ".xml"sv } },
+ 
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index 23dd6cb35..a97f23ea0 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -569,6 +569,8 @@ set(SOURCES
+     Layout/UpdateLayout.cpp
+     Layout/Viewport.cpp
+     Loader/ContentBlocker.cpp
++    Superbird/Markdown.cpp
++    Superbird/MarkdownDocument.cpp
+     Superbird/PasswordAutofill.cpp
+     Loader/FileRequest.cpp
+     Loader/GeneratedPagesLoader.cpp
+diff --git a/Libraries/LibWeb/DOM/DocumentLoading.cpp b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+index c85bf8246..7ca9f2bfa 100644
+--- a/Libraries/LibWeb/DOM/DocumentLoading.cpp
++++ b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+@@ -45,6 +45,7 @@
+ #include <LibWeb/Loader/GeneratedPagesLoader.h>
+ #include <LibWeb/Namespace.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
++#include <LibWeb/Superbird/MarkdownDocument.h>
+ #include <LibWeb/WebIDL/CallbackType.h>
+ #include <LibWeb/XML/XMLDocumentBuilder.h>
+ #include <LibWebCommon/HTML/PolicyContainers.h>
+@@ -525,9 +526,12 @@ bool can_load_document_with_type(MimeSniff::MimeType const& type)
+         || type.is_json()
+         || type.essence() == "text/css"_string
+         || type.essence() == "text/plain"_string
+-        || type.essence() == "text/vtt"_string) {
++        || type.essence() == "text/vtt"_string
++        || Superbird::is_extra_plain_text_mime_type(type)) {
+         return true;
+     }
++    if (Superbird::is_markdown_mime_type(type))
++        return true;
+     if (type.essence() == "multipart/x-mixed-replace"_string)
+         return true;
+     if (type.is_image() || type.is_audio_or_video())
+@@ -549,6 +553,11 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+ 
+     // 1. Let type be the computed type of navigationParams's response.
+     auto supplied_type = Fetch::Infrastructure::extract_mime_type(navigation_params->response->header_list());
++    // Superbird: A local file's type is only a guess from its name, and application/octet-stream means there was
++    //            no guess. Sniff those, so a text file without a known extension opens as text instead of downloading.
++    if (supplied_type.has_value() && supplied_type->essence() == "application/octet-stream"sv
++        && navigation_params->response->url().has_value() && navigation_params->response->url()->scheme() == "file"sv)
++        supplied_type = {};
+     auto type = MimeSniff::Resource::sniff(
+         sniff_bytes,
+         MimeSniff::SniffingConfiguration {
+@@ -587,13 +596,21 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+         || type.is_json()
+         || type.essence() == "text/css"_string
+         || type.essence() == "text/plain"_string
+-        || type.essence() == "text/vtt"_string) {
++        || type.essence() == "text/vtt"_string
++        || Superbird::is_extra_plain_text_mime_type(type)) {
+         // Return the result of loading a text document given navigationParams and type.
+         return HTML::DocumentToCreate::create(navigation_params, GC::create_function(GC::Heap::the(), GC::captures(type), [](auto& type, HTML::NavigationParams const& navigation_params) -> GC::Ref<DOM::Document> {
+             return load_text_document(navigation_params, type).release_value_but_fixme_should_propagate_errors();
+         }));
+     }
+ 
++    // Superbird: Markdown is shown rendered, with a switch to its source.
++    if (Superbird::is_markdown_mime_type(type)) {
++        return HTML::DocumentToCreate::create(navigation_params, GC::create_function(GC::Heap::the(), GC::captures(type), [](auto& type, HTML::NavigationParams const& navigation_params) -> GC::Ref<DOM::Document> {
++            return Superbird::load_markdown_document(navigation_params, type).release_value_but_fixme_should_propagate_errors();
++        }));
++    }
++
+     // -> "multipart/x-mixed-replace"
+     if (type.essence() == "multipart/x-mixed-replace"_string) {
+         // FIXME: Return the result of loading a multipart/x-mixed-replace document, given navigationParams,
+diff --git a/UI/Qt/ContextMenus.cpp b/UI/Qt/ContextMenus.cpp
+index 26a060c44..1ed4784c8 100644
+--- a/UI/Qt/ContextMenus.cpp
++++ b/UI/Qt/ContextMenus.cpp
+@@ -234,6 +234,13 @@ static NonnullRefPtr<Menu> create_page_context_menu(RemoteView& view, ContextMen
+         });
+         view_source_action->set_enabled(view.can_view_source());
+         menu->add_action(move(view_source_action));
++
++        // Superbird: Save what the tab shows, such as a text file or a rendered Markdown file, as a file.
++        if (auto url = view.url(); url.scheme() == "http"sv || url.scheme() == "https"sv) {
++            menu->add_action(Action::create("Save Page As…"sv, ActionID::DownloadLinkedFileAs, on_view(view_id, [url](RemoteView& view) {
++                view.download_url(url, RemoteView::PromptForPath::Yes);
++            })));
++        }
+     }
+     auto report_website_issue_action = Action::create("Report Website Issue…"sv, ActionID::ReportWebsiteIssue, on_view(view_id, [](RemoteView& view) {
+         view.report_website_issue();

@@ -225,6 +225,12 @@ fi
     -o "$TMP_DIR/test_passwords"
 "$TMP_DIR/test_passwords"
 
+"$CXX" "${COMMON_FLAGS[@]}" -I"$ROOT_DIR/overlay/Libraries" \
+    "$ROOT_DIR/tests/TestMarkdown.cpp" \
+    "$ROOT_DIR/overlay/Libraries/LibWeb/Superbird/Markdown.cpp" \
+    -o "$TMP_DIR/test_markdown"
+"$TMP_DIR/test_markdown"
+
 if [ -f "$ROOT_DIR/upstream/Libraries/LibWeb/ContentBlocker/Rust/src/superbird.rs" ] && command -v cargo >/dev/null 2>&1; then
     cargo test --manifest-path "$ROOT_DIR/upstream/Libraries/LibWeb/ContentBlocker/Rust/Cargo.toml"
 fi
