@@ -174,6 +174,13 @@ static void test_math_errors()
     EXPECT(!evaluate_math_expression("1,5").ok());
     EXPECT(!evaluate_math_expression("1 2").ok());
     EXPECT(evaluate_math_expression("1 / 0").error == "Division by zero");
+    // Characterization: every division form reports the same error, and the first error wins.
+    EXPECT(evaluate_math_expression("5 % 0").error == "Division by zero");
+    EXPECT(evaluate_math_expression("1 \xC3\xB7 (2 - 2)").error == "Division by zero");
+    EXPECT(evaluate_math_expression("1 / 0 + foo").error == "Division by zero");
+    EXPECT(evaluate_math_expression("2 * 3 / 0 * 4").error == "Division by zero");
+    EXPECT(evaluate_math_expression("1e3x").error == "Unexpected input");
+    EXPECT(evaluate_math_expression("x2").error == "Unknown name");
 
     // Deep nesting is refused rather than overflowing the stack.
     std::string deep(500, '(');
