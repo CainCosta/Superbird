@@ -145,20 +145,35 @@ function compactName(engine) {
     return engine.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-// A built-in engine has its own keyword. Any other gets the shortest start of its name that no engine before it has.
-function keywordFor(engine) {
-    if (ENGINE_KEYWORDS[engine.name]) return ENGINE_KEYWORDS[engine.name];
-    const taken = new Set(Object.values(ENGINE_KEYWORDS));
-    for (const other of engines()) {
-        if (other.name === engine.name) break;
-        if (!ENGINE_KEYWORDS[other.name]) taken.add(keywordFor(other));
-    }
+function shortestFreeKeyword(engine, taken) {
     const name = compactName(engine) || engine.name.toLowerCase();
     for (let length = 1; length <= name.length; ++length) {
         const candidate = name.slice(0, length);
         if (!taken.has(candidate)) return candidate;
     }
     return name;
+}
+
+// The keywords of the engine list, worked out once per list: list order decides who gets a shorter one.
+let keywordCache = { engines: null, byName: new Map(), taken: new Set() };
+
+// A built-in engine has its own keyword. Any other gets the shortest start of its name that no engine before it has.
+function keywordFor(engine) {
+    if (ENGINE_KEYWORDS[engine.name]) return ENGINE_KEYWORDS[engine.name];
+    const list = engines();
+    if (keywordCache.engines !== list) {
+        const byName = new Map();
+        const taken = new Set(Object.values(ENGINE_KEYWORDS));
+        for (const other of list) {
+            // NB: An engine that shares a name with one before it gets that one's keyword.
+            if (ENGINE_KEYWORDS[other.name] || byName.has(other.name)) continue;
+            const keyword = shortestFreeKeyword(other, taken);
+            byName.set(other.name, keyword);
+            taken.add(keyword);
+        }
+        keywordCache = { engines: list, byName, taken };
+    }
+    return keywordCache.byName.get(engine.name) ?? shortestFreeKeyword(engine, keywordCache.taken);
 }
 
 function engineForKeyword(word) {
