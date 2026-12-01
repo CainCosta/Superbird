@@ -625,6 +625,16 @@ void test_csv_transfer()
     assert(res_op.detected_format == CsvFormat::OnePassword);
     assert(res_op.logins.size() == 1 && res_op.logins[0].name == "Stripe");
 
+    // Row splitting: CRLF and CR endings, rows of only empty fields dropped, a last row without a newline kept, and
+    // a quote only opens a quoted field at its start.
+    auto rows = CsvTransfer::parse_csv_rows("a,b\r\n,\r\n\rc,\"d\"\"\",e\"f\"\nlast");
+    assert(rows == (std::vector<std::vector<std::string>> { { "a", "b" }, { "c", "d\"", "e\"f\"" }, { "last" } }));
+    assert(CsvTransfer::parse_csv_rows(",\n").empty());
+    assert(CsvTransfer::parse_csv_rows("x,").size() == 1 && CsvTransfer::parse_csv_rows("x,")[0].size() == 2);
+    assert(CsvTransfer::detect_format({ "Title", "Url", "Username", "Password", "OTPAuth" }) == CsvFormat::ApplePasswords);
+    assert(CsvTransfer::detect_format({ "title", "website" }) == CsvFormat::OnePassword);
+    assert(CsvTransfer::detect_format({ "x" }) == CsvFormat::Unknown);
+
     std::cout << "  [PASS] CsvTransfer (Apple Passwords, Chrome, Bitwarden, 1Password + round-trip)\n";
 }
 

@@ -58,6 +58,15 @@ std::string trim_copy(std::string_view s)
     return std::string(s);
 }
 
+// Normalized header name -> column. Of repeated names the last column wins.
+std::unordered_map<std::string, size_t> column_map(std::vector<std::string> const& header_row)
+{
+    std::unordered_map<std::string, size_t> cols;
+    for (size_t i = 0; i < header_row.size(); ++i)
+        cols[normalize_header(header_row[i])] = i;
+    return cols;
+}
+
 } // namespace
 
 std::vector<std::vector<std::string>> CsvTransfer::parse_csv_rows(std::string_view csv_text)
@@ -75,6 +84,16 @@ std::vector<std::vector<std::string>> CsvTransfer::parse_csv_rows(std::string_vi
     std::string current_field;
     bool in_quotes = false;
     bool field_started = false;
+    // Ends the field and the row; a row of only empty fields is dropped.
+    auto finish_row = [&] {
+        current_row.push_back(std::move(current_field));
+        current_field.clear();
+        field_started = false;
+        bool all_empty = std::all_of(current_row.begin(), current_row.end(), [](std::string const& s) { return s.empty(); });
+        if (!all_empty)
+            rows.push_back(std::move(current_row));
+        current_row.clear();
+    };
 
     for (size_t i = 0; i < csv_text.size(); ++i) {
         char c = csv_text[i];
@@ -102,34 +121,22 @@ std::vector<std::vector<std::string>> CsvTransfer::parse_csv_rows(std::string_vi
         } else if (c == '\r' || c == '\n') {
             if (c == '\r' && i + 1 < csv_text.size() && csv_text[i + 1] == '\n')
                 ++i;
-            current_row.push_back(std::move(current_field));
-            current_field.clear();
-            field_started = false;
-            bool all_empty = std::all_of(current_row.begin(), current_row.end(), [](std::string const& s) { return s.empty(); });
-            if (!all_empty)
-                rows.push_back(std::move(current_row));
-            current_row.clear();
+            finish_row();
         } else {
             current_field.push_back(c);
             field_started = true;
         }
     }
 
-    if (field_started || !current_row.empty()) {
-        current_row.push_back(std::move(current_field));
-        bool all_empty = std::all_of(current_row.begin(), current_row.end(), [](std::string const& s) { return s.empty(); });
-        if (!all_empty)
-            rows.push_back(std::move(current_row));
-    }
+    if (field_started || !current_row.empty())
+        finish_row();
 
     return rows;
 }
 
 CsvFormat CsvTransfer::detect_format(std::vector<std::string> const& header_row)
 {
-    std::unordered_map<std::string, size_t> cols;
-    for (size_t i = 0; i < header_row.size(); ++i)
-        cols[normalize_header(header_row[i])] = i;
+    auto cols = column_map(header_row);
 
     if (cols.contains("loginuri") && cols.contains("loginusername") && cols.contains("loginpassword"))
         return CsvFormat::Bitwarden;
@@ -137,7 +144,7 @@ CsvFormat CsvTransfer::detect_format(std::vector<std::string> const& header_row)
         // Distinguish Apple Passwords (`Title,URL,Username,Password,Notes,OTPAuth`) vs 1Password (`Title,Url,Username,Password,OTPAuth,Notes`).
         if (header_row.size() >= 6 && header_row[1] == "URL")
             return CsvFormat::ApplePasswords;
-        if (cols.contains("otpauth") && cols.contains("notes") && cols["otpauth"] < cols["notes"])
+        if (cols.contains("notes") && cols["otpauth"] < cols["notes"])
             return CsvFormat::OnePassword;
         return CsvFormat::ApplePasswords;
     }
@@ -161,9 +168,7 @@ CsvImportResult CsvTransfer::import_csv(std::string_view csv_text)
     if (result.detected_format == CsvFormat::Unknown)
         return result;
 
-    std::unordered_map<std::string, size_t> cols;
-    for (size_t i = 0; i < rows[0].size(); ++i)
-        cols[normalize_header(rows[0][i])] = i;
+    auto cols = column_map(rows[0]);
 
     auto get = [&](std::vector<std::string> const& row, std::initializer_list<char const*> keys) -> std::string {
         for (char const* k : keys) {
