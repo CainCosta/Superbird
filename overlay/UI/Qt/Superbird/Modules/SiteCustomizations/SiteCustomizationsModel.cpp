@@ -14,11 +14,8 @@ using namespace Web::Superbird::SiteCustomization;
 
 Item const* Model::find(int64_t id) const
 {
-    for (auto const& item : m_items) {
-        if (item.id == id)
-            return &item;
-    }
-    return nullptr;
+    auto it = std::find_if(m_items.begin(), m_items.end(), [&](auto const& item) { return item.id == id; });
+    return it == m_items.end() ? nullptr : &*it;
 }
 
 Item* Model::find_mutable(int64_t id)
@@ -48,14 +45,18 @@ void Model::load(std::vector<Item> items)
     }
 }
 
-static std::string check(Kind kind, std::string const& source)
+// Why a file cannot be kept as this kind, with what it says about itself when it was read. A file too large or of the
+// other kind is not read.
+static std::pair<std::string, Parsed> check(Kind kind, std::string const& source)
 {
     if (source.size() > MAXIMUM_SOURCE_BYTES)
-        return "It is larger than 2 MB.";
+        return { "It is larger than 2 MB.", {} };
     auto found = kind_of_source(source);
     if (found.has_value() && *found != kind)
-        return kind == Kind::Theme ? "This is a user script, not a theme." : "This is a theme, not a user script.";
-    return parse(kind, source).error;
+        return { kind == Kind::Theme ? "This is a user script, not a theme." : "This is a theme, not a user script.", {} };
+    auto parsed = parse(kind, source);
+    auto error = parsed.error;
+    return { std::move(error), std::move(parsed) };
 }
 
 void Model::push_version(Item& item, std::string made_by, int64_t now_ms)
@@ -67,9 +68,9 @@ void Model::push_version(Item& item, std::string made_by, int64_t now_ms)
 
 Outcome Model::add_or_replace(Kind kind, std::string source, std::string made_by, int64_t now_ms)
 {
-    if (auto error = check(kind, source); !error.empty())
+    auto [error, parsed] = check(kind, source);
+    if (!error.empty())
         return { 0, error };
-    auto parsed = parse(kind, source);
     if (auto const* existing = find_by_identity(kind, parsed.name, parsed.name_space))
         return update(existing->id, std::move(source), std::move(made_by), now_ms);
 
@@ -90,7 +91,7 @@ Outcome Model::update(int64_t id, std::string source, std::string made_by, int64
     auto* item = find_mutable(id);
     if (!item)
         return { 0, "That item is gone." };
-    if (auto error = check(item->kind, source); !error.empty())
+    if (auto error = check(item->kind, source).first; !error.empty())
         return { id, error };
     if (item->source == source)
         return { id, {} };
@@ -188,14 +189,7 @@ std::vector<Item const*> Model::active_for(std::string_view url, Audience audien
         auto parsed = parse(item.kind, item.source);
         if (!parsed.error.empty())
             continue;
-        bool applies_here = false;
-        if (item.kind == Kind::Theme) {
-            for (auto const& section : parsed.sections)
-                applies_here = applies_here || applies(section.patterns, {}, url);
-        } else {
-            applies_here = applies(parsed.includes, parsed.excludes, url);
-        }
-        if (applies_here)
+        if (applies(parsed, url))
             result.push_back(&item);
     }
     return result;

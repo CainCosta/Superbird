@@ -271,6 +271,77 @@ int main()
         CHECK(entries_from_json("[]").has_value());
     }
 
+    // Characterization: a '?' is a wildcard in an @include glob but a literal in a match pattern; stars match any run.
+    {
+        CHECK(matches({ PatternKind::Glob, "https://example.com/a?c" }, "https://example.com/abc"));
+        CHECK(!matches({ PatternKind::Glob, "https://example.com/a?c" }, "https://example.com/ac"));
+        CHECK(matches({ PatternKind::Glob, "HTTPS://EXAMPLE.com/*" }, "https://example.com/x"));
+        CHECK(matches({ PatternKind::Glob, "*" }, "https://example.com/"));
+        // Current behavior (flagged): a '*' in a glob that meets a '*' in the address is read as that character, so it
+        // matches nothing more. A match pattern's '*' always matches any run.
+        CHECK(!matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/*xb"));
+        CHECK(!matches({ PatternKind::Glob, "https://a.test/x*b" }, "https://a.test/x*xb"));
+        CHECK(matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/axb"));
+        CHECK(matches({ PatternKind::Match, "https://a.test/*b" }, "https://a.test/*xb"));
+        CHECK(!matches({ PatternKind::Match, "https://example.com/a?c" }, "https://example.com/abc"));
+        CHECK(matches({ PatternKind::Match, "https://example.com/a?c" }, "https://example.com/a?c"));
+        CHECK(matches({ PatternKind::Match, "https://example.com/*b*" }, "https://example.com/aabba"));
+        CHECK(!matches({ PatternKind::Match, "https://example.com/*b" }, "https://example.com/aabba"));
+        CHECK(matches({ PatternKind::Match, "https://*.example.com/**" }, "https://example.com/"));
+        CHECK(matches({ PatternKind::UrlPrefix, "https://example.com/a" }, "https://example.com/ab#x"));
+        CHECK(!matches({ PatternKind::UrlPrefix, "https://example.com/a" }, "https://example.org/a"));
+        CHECK(matches({ PatternKind::Domain, "Example.COM" }, "https://www.example.com/"));
+        CHECK(matches({ PatternKind::Regex, "/EXAMPLE/i" }, "https://example.com/"));
+        CHECK(!matches({ PatternKind::Regex, "/EXAMPLE/" }, "https://example.com/"));
+    }
+
+    // Characterization: the first unsupported @grant or @resource names the problem; later ones do not replace it.
+    {
+        auto header = [](std::string lines) { return "// ==UserScript==\n// @name N\n// @match https://a.test/*\n" + lines + "// ==/UserScript==\nx();\n"; };
+        CHECK(parse_user_script(header("// @grant GM_setValue\n// @grant GM_getValue\n")).error == "It needs GM_setValue, which Superbird scripts do not get. Scripts here run as part of the page and can use only GM_addStyle and GM_info.");
+        CHECK(parse_user_script(header("// @grant GM_setValue\n// @resource r https://a.test/r\n")).error.find("GM_setValue") != std::string::npos);
+        CHECK(parse_user_script(header("// @resource r https://a.test/r\n// @grant GM_setValue\n")).error == "It uses @resource, which Superbird scripts do not get.");
+        CHECK(parse_user_script(header("// @run-at later\n// @grant GM_setValue\n")).error.find("\"later\"") != std::string::npos);
+        CHECK(parse_user_script(header("// @grant none\n// @grant unsafeWindow\n// @grant GM_info\n")).error.empty());
+        CHECK(parse_user_script(header("// @name Second\n// @description One\n// @description Two\n")).name == "N");
+        CHECK(parse_user_script(header("// @description One\n// @description Two\n")).description == "One");
+    }
+
+    // Characterization: text and color variables take their default unquoted; a number with no list takes it as written.
+    {
+        auto style = [](std::string var) { return "/* ==UserStyle==\n@name S\n" + var + "\n==/UserStyle== */\na { x: /*[[v]]*/; }\n"; };
+        CHECK(has(parse_user_css(style("@var text v \"V\" 'quoted text'")).sections[0].css, "x: quoted text;"));
+        CHECK(has(parse_user_css(style("@var color v \"V\" \"#123\"")).sections[0].css, "x: #123;"));
+        CHECK(has(parse_user_css(style("@var checkbox v \"V\" 0")).sections[0].css, "x: 0;"));
+        CHECK(has(parse_user_css(style("@var checkbox v \"V\" yes")).sections[0].css, "x: 1;"));
+        CHECK(has(parse_user_css(style("@var number v \"V\" 12")).sections[0].css, "x: 12;"));
+        CHECK(has(parse_user_css(style("@var range v \"V\" [3, 0, 9]")).sections[0].css, "x: 3;"));
+        CHECK(parse_user_css(style("@var select v \"V\" {a:1}")).error == "It has a \"select\" option, which Superbird does not support yet.");
+        CHECK(parse_user_css(style("@var text v")).error == "A @var line in its header is missing a part.");
+    }
+
+    // A file's sites and whether it runs on an address: every section of a theme, a script's includes less its excludes.
+    {
+        auto theme = parse_user_css("/* ==UserStyle==\n@name T\n==/UserStyle== */\n@-moz-document domain(\"a.test\") { x{} }\n@-moz-document url-prefix(\"https://b.test/p\"), domain(\"c.test\") { y{} }\n");
+        auto sites = site_patterns(theme);
+        CHECK(sites.size() == 3 && sites[0].value == "a.test" && sites[1].kind == PatternKind::UrlPrefix && sites[2].value == "c.test");
+        CHECK(applies(theme, "https://a.test/"));
+        CHECK(applies(theme, "https://www.c.test/"));
+        CHECK(applies(theme, "https://b.test/pq"));
+        CHECK(!applies(theme, "https://b.test/q"));
+        CHECK(!applies(theme, "file:///a.test"));
+        auto global = parse_user_css("/* ==UserStyle==\n@name G\n==/UserStyle== */\nbody{}\n");
+        CHECK(site_patterns(global).size() == 1 && site_patterns(global)[0].kind == PatternKind::All);
+        CHECK(applies(global, "http://any.test/"));
+        auto script = parse_user_script("// ==UserScript==\n// @name S\n// @match https://a.test/*\n// @include https://b.test/*\n// @exclude https://a.test/no*\n// ==/UserScript==\n");
+        auto script_sites = site_patterns(script);
+        CHECK(script_sites.size() == 2 && script_sites[0].kind == PatternKind::Match && script_sites[1].kind == PatternKind::Glob);
+        CHECK(applies(script, "https://a.test/yes"));
+        CHECK(!applies(script, "https://a.test/no"));
+        CHECK(applies(script, "https://b.test/x"));
+        CHECK(!applies(Parsed {}, "https://a.test/"));
+    }
+
     if (failures) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

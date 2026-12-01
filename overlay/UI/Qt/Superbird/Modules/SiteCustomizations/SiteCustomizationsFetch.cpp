@@ -87,9 +87,15 @@ void fetch_text(std::string url, std::function<void(bool, std::string)> callback
     }).detach();
 }
 
+std::vector<std::string> library_sources(Libraries const& libraries)
+{
+    std::vector<std::string> sources;
+    sources.reserve(libraries.size());
+    for (auto const& library : libraries)
+        sources.push_back(library.second);
+    return sources;
+}
 
-// Reads every library a script asks for that the person does not already hold, one after another, since a library may
-// itself be large and the list is short. The answer is the libraries in the header's order, or why one was not read.
 namespace {
 
 // How many libraries a script may ask for, and how much they may come to together.

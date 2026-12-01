@@ -91,29 +91,10 @@ static std::string made_by(std::string const& app_name)
 
 static std::vector<std::string> sites_of(Sc::Parsed const& parsed)
 {
-    std::vector<Sc::UrlPattern> patterns;
-    if (parsed.kind == Sc::Kind::Theme) {
-        for (auto const& section : parsed.sections)
-            patterns.insert(patterns.end(), section.patterns.begin(), section.patterns.end());
-    } else {
-        patterns = parsed.includes;
-    }
     std::vector<std::string> sites;
-    for (auto const& pattern : patterns)
+    for (auto const& pattern : Sc::site_patterns(parsed))
         sites.push_back(pattern.kind == Sc::PatternKind::All ? std::string("All sites") : pattern.value);
     return sites;
-}
-
-// Whether a theme or script runs on an address.
-static bool applies_to(Sc::Parsed const& parsed, std::string const& address)
-{
-    if (parsed.kind == Sc::Kind::Script)
-        return Sc::applies(parsed.includes, parsed.excludes, address);
-    for (auto const& section : parsed.sections) {
-        if (Sc::applies(section.patterns, {}, address))
-            return true;
-    }
-    return false;
 }
 
 static Json string_list(std::vector<std::string> const& values)
@@ -260,7 +241,7 @@ void AiService::list_customizations(Json const& arguments, Done done)
         if (kind && (*kind == "theme") != (item.kind == Sc::Kind::Theme))
             continue;
         auto parsed = Sc::parse(item.kind, item.source);
-        if (address && (!parsed.error.empty() || !applies_to(parsed, *address)))
+        if (address && (!parsed.error.empty() || !Sc::applies(parsed, *address)))
             continue;
         auto entry = Json::object();
         entry.set("id", Json::integer(item.id));
@@ -361,7 +342,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
         done(ToolResult::error(parsed.error));
         return;
     }
-    if (!applies_to(parsed, address)) {
+    if (!Sc::applies(parsed, address)) {
         done(ToolResult::error("This " + std::string(kind_word(kind)) + " does not apply to the tab's address, " + address + ". Check its " + (is_script ? "@match and @include lines." : "@-moz-document rules.")));
         return;
     }
@@ -433,10 +414,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
                 done(ToolResult::error("A library the script asks for could not be read."));
                 return;
             }
-            std::vector<std::string> sources;
-            for (auto const& library : libraries)
-                sources.push_back(library.second);
-            start(Sc::compose_script(parsed, sources));
+            start(Sc::compose_script(parsed, library_sources(libraries)));
         });
     });
 }

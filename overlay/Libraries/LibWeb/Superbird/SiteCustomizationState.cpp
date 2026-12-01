@@ -45,6 +45,17 @@ bool SiteCustomizations::set_from_json(StringView json)
     return true;
 }
 
+static std::string url_of(DOM::Document const& document)
+{
+    auto url = document.url().serialize();
+    return std::string { url.bytes_as_string_view().characters_without_null_termination(), url.bytes_as_string_view().length() };
+}
+
+static Utf16String content_of(SiteCustomization::Entry const& entry)
+{
+    return Utf16String::from_utf8_with_replacement_character(StringView { entry.content.data(), entry.content.size() });
+}
+
 static bool entry_applies(SiteCustomization::Entry const& entry, DOM::Document const& document, std::string const& url)
 {
     if (entry.no_frames) {
@@ -59,8 +70,7 @@ Utf16String SiteCustomizations::theme_css_for(DOM::Document const& document) con
 {
     if (m_entries.empty())
         return {};
-    auto url_text = document.url().serialize();
-    std::string url { url_text.bytes_as_string_view().characters_without_null_termination(), url_text.bytes_as_string_view().length() };
+    auto url = url_of(document);
 
     Utf16StringBuilder css;
     for (auto const& entry : m_entries) {
@@ -68,8 +78,7 @@ Utf16String SiteCustomizations::theme_css_for(DOM::Document const& document) con
             continue;
         if (!css.is_empty())
             css.append_ascii('\n');
-        auto content = Utf16String::from_utf8_with_replacement_character(StringView { entry.content.data(), entry.content.size() });
-        css.append(content.utf16_view());
+        css.append(content_of(entry).utf16_view());
     }
     return css.to_string();
 }
@@ -79,12 +88,11 @@ Vector<Utf16String> SiteCustomizations::scripts_for(DOM::Document const& documen
     Vector<Utf16String> scripts;
     if (m_entries.empty())
         return scripts;
-    auto url_text = document.url().serialize();
-    std::string url { url_text.bytes_as_string_view().characters_without_null_termination(), url_text.bytes_as_string_view().length() };
+    auto url = url_of(document);
 
     for (auto const& entry : m_entries) {
         if (entry.kind == SiteCustomization::Kind::Script && entry_applies(entry, document, url))
-            scripts.append(Utf16String::from_utf8_with_replacement_character(StringView { entry.content.data(), entry.content.size() }));
+            scripts.append(content_of(entry));
     }
     return scripts;
 }

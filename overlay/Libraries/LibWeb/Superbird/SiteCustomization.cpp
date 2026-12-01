@@ -34,16 +34,6 @@ static std::string lower(std::string_view text)
     return result;
 }
 
-static bool starts_with(std::string_view text, std::string_view prefix)
-{
-    return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
-}
-
-static bool ends_with(std::string_view text, std::string_view suffix)
-{
-    return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
-}
-
 static std::string unquote(std::string_view text)
 {
     auto trimmed = trim(text);
@@ -95,41 +85,24 @@ static std::optional<SplitUrl> split_url(std::string_view url)
     return result;
 }
 
-// '*' matches any run of characters, '?' any one.
-static bool glob_match(std::string_view pattern, std::string_view text)
-{
-    size_t p = 0;
-    size_t t = 0;
-    size_t star = std::string_view::npos;
-    size_t star_text = 0;
-    while (t < text.size()) {
-        if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == text[t])) {
-            ++p;
-            ++t;
-        } else if (p < pattern.size() && pattern[p] == '*') {
-            star = p++;
-            star_text = t;
-        } else if (star != std::string_view::npos) {
-            p = star + 1;
-            t = ++star_text;
-        } else {
-            return false;
-        }
-    }
-    while (p < pattern.size() && pattern[p] == '*')
-        ++p;
-    return p == pattern.size();
-}
+enum class QuestionMark : uint8_t {
+    // A '?' matches any one character, as in a Greasemonkey @include.
+    Wildcard,
+    // A '?' is a literal question mark, as in a Chrome match pattern's host and path.
+    Literal,
+};
 
-// '*' only, as in a Chrome match pattern's host and path: a '?' there is a literal question mark.
-static bool star_match(std::string_view pattern, std::string_view text)
+// '*' matches any run of characters.
+static bool wildcard_match(std::string_view pattern, std::string_view text, QuestionMark question_mark)
 {
     size_t p = 0;
     size_t t = 0;
     size_t star = std::string_view::npos;
     size_t star_text = 0;
     while (t < text.size()) {
-        if (p < pattern.size() && pattern[p] != '*' && pattern[p] == text[t]) {
+        // NB: In an @include glob a '*' facing a '*' in the address is taken as that character, as it always was.
+        auto same = p < pattern.size() && (question_mark == QuestionMark::Wildcard ? (pattern[p] == '?' || pattern[p] == text[t]) : (pattern[p] != '*' && pattern[p] == text[t]));
+        if (same) {
             ++p;
             ++t;
         } else if (p < pattern.size() && pattern[p] == '*') {
@@ -165,10 +138,10 @@ static bool regex_matches(std::string_view source, std::string_view flags, std::
 {
     if (!s_regex_matcher)
         return false;
+    auto ignore_case = flags.find('i') != std::string_view::npos;
     if (anchoring == Anchoring::Anywhere)
-        return s_regex_matcher(source, flags.find('i') != std::string_view::npos, text);
-    auto anchored = "^(?:" + std::string { source } + ")$";
-    return s_regex_matcher(anchored, flags.find('i') != std::string_view::npos, text);
+        return s_regex_matcher(source, ignore_case, text);
+    return s_regex_matcher("^(?:" + std::string { source } + ")$", ignore_case, text);
 }
 
 static bool match_pattern_matches(std::string_view pattern, SplitUrl const& url)
@@ -213,15 +186,15 @@ static bool match_pattern_matches(std::string_view pattern, SplitUrl const& url)
     }
 
     if (host != "*") {
-        if (starts_with(host, "*.")) {
+        if (host.starts_with("*.")) {
             auto suffix = host.substr(2);
-            if (url.host != suffix && !ends_with(url.host, "." + suffix))
+            if (url.host != suffix && !url.host.ends_with("." + suffix))
                 return false;
         } else if (host != url.host) {
             return false;
         }
     }
-    return star_match(path, url.path);
+    return wildcard_match(path, url.path, QuestionMark::Literal);
 }
 
 bool matches(UrlPattern const& pattern, std::string_view url)
@@ -236,7 +209,7 @@ bool matches(UrlPattern const& pattern, std::string_view url)
     case PatternKind::Match:
         return match_pattern_matches(value, *parts);
     case PatternKind::Glob:
-        return glob_match(lower(value), lower(parts->without_fragment));
+        return wildcard_match(lower(value), lower(parts->without_fragment), QuestionMark::Wildcard);
     case PatternKind::Regex: {
         auto last_slash = value.rfind('/');
         if (value.size() < 2 || value[0] != '/' || last_slash == 0)
@@ -246,10 +219,10 @@ bool matches(UrlPattern const& pattern, std::string_view url)
     case PatternKind::Url:
         return parts->without_fragment == value || std::string { url } == value;
     case PatternKind::UrlPrefix:
-        return starts_with(parts->without_fragment, value);
+        return parts->without_fragment.starts_with(value);
     case PatternKind::Domain: {
         auto domain = lower(value);
-        return parts->host == domain || ends_with(parts->host, "." + domain);
+        return parts->host == domain || parts->host.ends_with("." + domain);
     }
     case PatternKind::RegexpAnchored:
         return regex_matches(value, "", parts->without_fragment, Anchoring::WholeAddress);
@@ -308,6 +281,23 @@ static std::vector<std::string_view> split_lines(std::string_view text)
     return lines;
 }
 
+std::vector<UrlPattern> site_patterns(Parsed const& parsed)
+{
+    if (parsed.kind == Kind::Script)
+        return parsed.includes;
+    std::vector<UrlPattern> patterns;
+    for (auto const& section : parsed.sections)
+        patterns.insert(patterns.end(), section.patterns.begin(), section.patterns.end());
+    return patterns;
+}
+
+bool applies(Parsed const& parsed, std::string_view url)
+{
+    if (parsed.kind == Kind::Script)
+        return applies(parsed.includes, parsed.excludes, url);
+    return std::any_of(parsed.sections.begin(), parsed.sections.end(), [&](auto const& section) { return applies(section.patterns, {}, url); });
+}
+
 std::optional<Kind> kind_of_source(std::string_view source)
 {
     if (source.find("==UserScript==") != std::string_view::npos)
@@ -332,7 +322,6 @@ Parsed parse_user_script(std::string_view source)
     }
 
     bool closed = false;
-    bool has_grant_error = false;
     for (++index; index < lines.size(); ++index) {
         auto line = trim(lines[index]);
         if (line.find("==/UserScript==") != std::string::npos) {
@@ -340,7 +329,7 @@ Parsed parse_user_script(std::string_view source)
             ++index;
             break;
         }
-        if (!starts_with(line, "//"))
+        if (!line.starts_with("//"))
             continue;
         line = trim(std::string_view { line }.substr(2));
         if (line.empty() || line[0] != '@')
@@ -385,12 +374,9 @@ Parsed parse_user_script(std::string_view source)
             else if (parsed.error.empty())
                 parsed.error = "It asks to run at \"" + value + "\", which Superbird does not support. It runs at document-start, document-end or document-idle.";
         } else if (key == "grant") {
-            auto grant = value;
-            bool allowed = grant == "none" || grant == "GM_addStyle" || grant == "GM_info" || grant == "unsafeWindow";
-            if (!allowed && !has_grant_error && parsed.error.empty()) {
-                has_grant_error = true;
-                parsed.error = "It needs " + grant + ", which Superbird scripts do not get. Scripts here run as part of the page and can use only GM_addStyle and GM_info.";
-            }
+            bool allowed = value == "none" || value == "GM_addStyle" || value == "GM_info" || value == "unsafeWindow";
+            if (!allowed && parsed.error.empty())
+                parsed.error = "It needs " + value + ", which Superbird scripts do not get. Scripts here run as part of the page and can use only GM_addStyle and GM_info.";
         } else if (key == "resource") {
             if (parsed.error.empty())
                 parsed.error = "It uses @resource, which Superbird scripts do not get.";
@@ -466,9 +452,7 @@ bool read_variable(std::string_view line, Variable& variable, std::string& error
     auto type = lower(tokens[0]);
     variable.name = tokens[1];
     auto const& fallback = tokens[3];
-    if (type == "text") {
-        variable.value = unquote(fallback);
-    } else if (type == "color") {
+    if (type == "text" || type == "color") {
         variable.value = unquote(fallback);
     } else if (type == "checkbox") {
         variable.value = unquote(fallback) == "0" ? "0" : "1";
@@ -829,7 +813,7 @@ private:
             return;
         }
         auto lowered = lower(text);
-        if (text.find(':') == std::string::npos || ends_with(lowered, "!important")) {
+        if (text.find(':') == std::string::npos || lowered.ends_with("!important")) {
             m_out += declaration;
             return;
         }
