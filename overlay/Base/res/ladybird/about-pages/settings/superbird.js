@@ -313,6 +313,21 @@ const ensureSuperbirdStyles = () => {
             font-size: 12px;
             color: var(--error);
         }
+        .superbird-slider {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+        .superbird-slider input[type="range"] {
+            width: 160px;
+            accent-color: var(--primary);
+        }
+        .superbird-slider output {
+            min-width: 3.5em;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
     `;
     document.head.appendChild(style);
 };
@@ -431,6 +446,44 @@ const renderOption = (moduleInfo, option, container) => {
         select.value = optionValue(moduleInfo, option);
         select.addEventListener("change", () => setOptionValue(moduleInfo, option, select.value));
         row.appendChild(select);
+    } else if (option.kind === "slider") {
+        const group = document.createElement("div");
+        group.className = "superbird-slider";
+        const slider = document.createElement("input");
+        slider.id = inputId;
+        slider.type = "range";
+        slider.min = String(option.minimum ?? 0);
+        slider.max = String(option.maximum ?? 100);
+        slider.step = String(option.step ?? 1);
+        const parsed = Number.parseInt(optionValue(moduleInfo, option), 10);
+        slider.value = String(Number.isNaN(parsed) ? Number.parseInt(option.default, 10) : parsed);
+        const readout = document.createElement("output");
+        readout.htmlFor = inputId;
+        const showValue = () => {
+            readout.textContent = `${slider.value}${option.unit || ""}`;
+        };
+        showValue();
+        // The browser follows the slider as it moves, a few times a second, and once more where it stops.
+        let pending = null;
+        slider.addEventListener("input", () => {
+            showValue();
+            if (pending === null) {
+                pending = setTimeout(() => {
+                    pending = null;
+                    setOptionValue(moduleInfo, option, slider.value);
+                }, 100);
+            }
+        });
+        slider.addEventListener("change", () => {
+            if (pending !== null) {
+                clearTimeout(pending);
+                pending = null;
+            }
+            setOptionValue(moduleInfo, option, slider.value);
+        });
+        group.appendChild(slider);
+        group.appendChild(readout);
+        row.appendChild(group);
     } else {
         const toggle = document.createElement("input");
         toggle.id = inputId;

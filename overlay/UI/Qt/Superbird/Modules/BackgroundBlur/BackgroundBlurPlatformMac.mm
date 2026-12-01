@@ -120,15 +120,17 @@ public:
         if (!NSEqualRects(m_effect_view.frame, content_view.frame))
             m_effect_view.frame = content_view.frame;
 
-        if (region == m_region)
+        auto size = content_view.bounds.size;
+        if (region == m_region && NSEqualSizes(size, m_mask_size))
             return;
         m_region = region;
+        m_mask_size = size;
 
         // NB: The region is in Qt's coordinates, which start at the top left, as a flipped image's do.
         auto rects = Vector<NSRect> {};
         for (auto const& rect : region)
             rects.append(NSMakeRect(rect.x(), rect.y(), rect.width(), rect.height()));
-        m_effect_view.maskImage = [NSImage imageWithSize:content_view.bounds.size
+        m_effect_view.maskImage = [NSImage imageWithSize:size
                                                  flipped:YES
                                           drawingHandler:^BOOL(NSRect) {
                                               [NSColor.blackColor setFill];
@@ -143,12 +145,14 @@ public:
         [m_effect_view removeFromSuperview];
         m_effect_view = nil;
         m_region = {};
+        m_mask_size = NSZeroSize;
     }
 
 private:
     QWidget& m_window;
     NSVisualEffectView* m_effect_view { nil };
     QRegion m_region;
+    NSSize m_mask_size { 0, 0 };
 };
 
 OwnPtr<WindowBlur> WindowBlur::create(QWidget& window)

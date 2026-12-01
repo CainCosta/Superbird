@@ -42,11 +42,12 @@ struct ModuleChoice {
 };
 
 // An option a module offers under its switch in about:settings -> Superbird. Its value is text: "true" or "false" for a
-// switch, one of the choices' values for a choice.
+// switch, one of the choices' values for a choice, a whole number from minimum to maximum for a slider.
 struct ModuleOption {
     enum class Kind : u8 {
         Switch,
         Choice,
+        Slider,
     };
     StringView id;
     StringView label;
@@ -54,6 +55,11 @@ struct ModuleOption {
     Kind kind { Kind::Switch };
     StringView default_value { "true"sv };
     ReadonlySpan<ModuleChoice> choices {};
+    // A slider's range, and what its numbers count ("%"), shown after its value.
+    int minimum { 0 };
+    int maximum { 100 };
+    int step { 1 };
+    StringView unit {};
 };
 
 // A command with a keyboard shortcut the user can change in about:settings. The command is the action on the

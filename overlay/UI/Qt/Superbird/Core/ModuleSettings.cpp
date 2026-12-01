@@ -65,8 +65,19 @@ std::string module_settings_schema_json(ModuleInfo const& info)
         append_member(builder, "id"sv, option.id, true);
         append_member(builder, "label"sv, option.label);
         append_member(builder, "description"sv, option.description);
-        append_member(builder, "kind"sv, option.kind == ModuleOption::Kind::Switch ? "switch"sv : "choice"sv);
+        auto kind = "switch"sv;
+        if (option.kind == ModuleOption::Kind::Choice)
+            kind = "choice"sv;
+        else if (option.kind == ModuleOption::Kind::Slider)
+            kind = "slider"sv;
+        append_member(builder, "kind"sv, kind);
         append_member(builder, "default"sv, option.default_value);
+        if (option.kind == ModuleOption::Kind::Slider) {
+            char range[96];
+            std::snprintf(range, sizeof(range), ",\"minimum\":%d,\"maximum\":%d,\"step\":%d", option.minimum, option.maximum, option.step);
+            builder += range;
+            append_member(builder, "unit"sv, option.unit);
+        }
         builder += ",\"choices\":[";
         for (size_t choice_index = 0; choice_index < option.choices.size(); ++choice_index) {
             if (choice_index > 0)

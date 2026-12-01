@@ -141,14 +141,8 @@ private:
     BackgroundBlurModule& m_module;
 };
 
-static constexpr Array<ModuleChoice, 3> STRENGTH_CHOICES { {
-    { .value = STRENGTH_SUBTLE, .label = "Subtle"sv },
-    { .value = STRENGTH_MEDIUM, .label = "Medium"sv },
-    { .value = STRENGTH_STRONG, .label = "Strong"sv },
-} };
-
 static constexpr Array<ModuleOption, 1> OPTIONS { {
-    { .id = STRENGTH_OPTION, .label = "See-through"sv, .description = "How much of the blurred desktop shows through the tab strip, toolbar and sidebar."sv, .kind = ModuleOption::Kind::Choice, .default_value = DEFAULT_STRENGTH, .choices = STRENGTH_CHOICES.span() },
+    { .id = SEE_THROUGH_OPTION, .label = "See-through"sv, .description = "How much of the blurred desktop shows through the tab strip, toolbar and sidebar. Text and icons fade a little with them."sv, .kind = ModuleOption::Kind::Slider, .default_value = DEFAULT_SEE_THROUGH_TEXT, .minimum = MINIMUM_SEE_THROUGH, .maximum = MAXIMUM_SEE_THROUGH, .step = 5, .unit = "%"sv },
 } };
 
 ModuleInfo BackgroundBlurModule::module_info()
@@ -243,7 +237,7 @@ void BackgroundBlurModule::update_state()
         m_event_filter = nullptr;
     }
 
-    m_chrome_opacity = chrome_opacity_for_strength(WindowHost::module_option(MODULE_ID, STRENGTH_OPTION));
+    m_chrome_opacity = chrome_opacity_for_see_through(WindowHost::module_option(MODULE_ID, SEE_THROUGH_OPTION));
 
     auto blurs = should_blur({
         .module_enabled = enabled,
