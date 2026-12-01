@@ -54,6 +54,9 @@
 #if defined(SUPERBIRD_MODULE_AI)
 #    include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #endif
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+#    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
+#endif
 
 #include <QApplication>
 #include <QHash>
@@ -135,6 +138,9 @@ void WindowHost::register_compiled_modules()
 #endif
 #if defined(SUPERBIRD_MODULE_AI)
     register_compiled_module(AiModule::module_info(), AiModule::register_actions);
+#endif
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    register_compiled_module(SiteCustomizationsModule::module_info(), SiteCustomizationsModule::register_actions);
 #endif
 }
 
@@ -412,6 +418,9 @@ WindowHost::WindowHost(Ladybird::BrowserWindow& window)
 #endif
 #if defined(SUPERBIRD_MODULE_NEW_TAB)
     m_modules.append(make<NewTabModule>(m_window));
+#endif
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    m_modules.append(make<SiteCustomizationsModule>(m_window));
 #endif
 #if defined(SUPERBIRD_MODULE_PASSWORDS)
     m_modules.append(make<PasswordsModule>(m_window));

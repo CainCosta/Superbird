@@ -1,0 +1,121 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/HashMap.h>
+#include <AK/NonnullOwnPtr.h>
+#include <AK/Optional.h>
+#include <AK/kmalloc.h>
+#include <UI/Qt/Superbird/Core/Module.h>
+
+#include <QMetaObject>
+#include <QPointer>
+#include <QString>
+
+#include <LibWeb/Superbird/SiteCustomization.h>
+
+#include <string>
+#include <vector>
+
+class QAction;
+
+namespace Ladybird {
+class BrowserWindow;
+class NotificationBar;
+class Tab;
+}
+
+namespace Superbird {
+
+class ModuleRegistry;
+
+// Themes and Scripts: the styles and user scripts a person keeps for a site, which run in every normal window, and
+// which they manage in about:customizations. A button in the address field shows where one runs.
+class SiteCustomizationsModule final : public SuperbirdModule {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    static constexpr StringView MODULE_ID = "site_customizations"sv;
+    static constexpr StringView PRIVATE_THEMES_OPTION = "themes_in_private_windows"sv;
+
+    static ModuleInfo module_info();
+    static void register_actions(ModuleRegistry&);
+
+    // Tells every web content process what to apply. Runs again whenever the list, the module switch or the private
+    // window setting changes.
+    static void publish();
+    static void wait_then_publish();
+
+    // A file waiting for the person's review in about:customizations, and the new file they asked to start there.
+    struct Pending {
+        std::string source;
+        std::string address;
+        // Why the file could not be read, when it could not.
+        std::string error;
+    };
+    static void set_pending(Optional<Pending>);
+    static Optional<Pending> const& pending();
+    struct Draft {
+        bool is_script { false };
+        std::string site;
+    };
+    static void set_draft(Optional<Draft>);
+    static Optional<Draft> take_draft();
+
+    // A file being tried: it applies to every normal window until it is cleared, and is never saved.
+    static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>);
+    static bool has_trial();
+
+    // The page the person was last looking at, which "Try on tab" runs on.
+    static Ladybird::Tab* last_web_tab();
+
+    explicit SiteCustomizationsModule(Ladybird::BrowserWindow&);
+    virtual ~SiteCustomizationsModule() override;
+
+    virtual StringView id() const override { return MODULE_ID; }
+
+    virtual void on_enabled_changed(bool enabled) override;
+    virtual void on_settings_changed() override;
+    virtual void on_chrome_style_changed() override;
+    virtual void on_tab_added(Ladybird::Tab&) override;
+    virtual void on_tab_removed(Ladybird::Tab&) override;
+    virtual void on_tab_replaced(Ladybird::Tab const& old_tab, Ladybird::Tab& new_tab) override;
+    virtual void on_active_tab_changed(Ladybird::Tab*) override;
+
+    // Opens about:customizations, with a new file for the current site if asked.
+    void open_page(Optional<Draft>);
+    void install_current_page();
+    Ladybird::Tab* current_web_tab() const;
+
+private:
+    struct TabState {
+        AK_ALLOC_WITH_KMALLOC;
+
+        QPointer<Ladybird::Tab> tab;
+        QPointer<QAction> action;
+        Optional<u64> navigation_listener_id;
+        QMetaObject::Connection loaded_connection;
+        QPointer<Ladybird::NotificationBar> bar;
+    };
+
+    bool is_enabled() const;
+    void install();
+    void uninstall();
+    void attach(Ladybird::Tab&);
+    void attach_view(TabState&);
+    void detach(Ladybird::Tab&);
+    TabState* state_for(Ladybird::Tab*);
+    void page_finished_loading(TabState&);
+    void update_action(TabState&);
+    void offer_install(TabState&, QString const& address);
+    void dismiss_bar(TabState&);
+
+    Ladybird::BrowserWindow& m_window;
+    HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
+};
+
+}

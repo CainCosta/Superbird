@@ -1,0 +1,193 @@
+/*
+ * Superbird's Themes and Scripts page. Colors come from ladybird.css, so the page follows the browser's light or dark look.
+ */
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    min-height: 100%;
+    background-color: var(--page);
+    color: var(--text);
+}
+
+body {
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+main {
+    width: min(860px, calc(100vw - 32px));
+    margin: 0 auto;
+    padding: 40px 0 56px;
+}
+
+h1 {
+    margin: 0 0 4px;
+    font-size: 24px;
+}
+
+h2 {
+    margin: 24px 0 8px;
+    font-size: 15px;
+}
+
+.lede,
+.muted {
+    color: var(--muted);
+}
+
+.toolbar {
+    display: flex;
+    gap: 8px;
+    margin: 16px 0;
+    flex-wrap: wrap;
+}
+
+button {
+    font: inherit;
+    color: var(--text);
+    background: var(--control);
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: var(--control-hover);
+}
+
+button.primary {
+    background: var(--accent, #4a77d4);
+    border-color: transparent;
+    color: white;
+}
+
+button.danger {
+    color: var(--error);
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 12px 14px;
+    background: var(--surface);
+    cursor: pointer;
+}
+
+.row + .row {
+    border-top: 1px solid var(--separator);
+}
+
+.row:hover {
+    background: var(--hover-faint);
+}
+
+.row.selected {
+    background: var(--control-hover);
+}
+
+.name {
+    font-weight: 600;
+}
+
+.sites {
+    color: var(--muted);
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    background: var(--badge-background);
+    color: var(--badge-text);
+    margin-left: 8px;
+}
+
+.empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--muted);
+}
+
+.editor,
+.review {
+    margin-top: 20px;
+    padding: 14px;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    background: var(--surface);
+}
+
+textarea {
+    width: 100%;
+    min-height: 320px;
+    font: 12.5px/1.45 ui-monospace, Menlo, monospace;
+    color: var(--text);
+    background: var(--page);
+    border: 1px solid var(--field-edge);
+    border-radius: 8px;
+    padding: 10px;
+    resize: vertical;
+    tab-size: 4;
+}
+
+.actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+}
+
+.note {
+    margin: 12px 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--control);
+}
+
+.note.error {
+    color: var(--error);
+}
+
+.versions {
+    margin-top: 12px;
+}
+
+.version {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-top: 1px solid var(--separator-soft);
+}
+
+.switch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}

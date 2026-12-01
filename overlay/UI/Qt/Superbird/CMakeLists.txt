@@ -344,6 +344,24 @@ if (SUPERBIRD_MODULE_AI)
     )
 endif()
 
+if (SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    find_package(CURL REQUIRED)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h
+    )
+    target_link_libraries(ladybird_impl PRIVATE CURL::libcurl LibWeb)
+endif()
+
 if (SUPERBIRD_QA_PASSKEYS)
     message(WARNING "SUPERBIRD_QA_PASSKEYS is ON: this build can skip passkey user verification. Never ship it.")
     set_source_files_properties("${CMAKE_SOURCE_DIR}/Libraries/LibWebView/SuperbirdPasskeyStore.cpp"
