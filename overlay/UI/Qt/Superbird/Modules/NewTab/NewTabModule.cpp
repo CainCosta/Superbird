@@ -113,13 +113,13 @@ void NewTabModule::on_chrome_style_changed()
 void NewTabModule::update_home_button()
 {
     auto wanted = ModuleRegistry::the().is_enabled(MODULE_ID) && WindowHost::module_option_is_on(MODULE_ID, HOME_BUTTON_OPTION);
-    if (!wanted) {
-        remove_home_button();
+    if (m_home_action) {
+        m_home_action->setVisible(wanted);
         return;
     }
-    if (m_home_action)
-        return;
 
+    // NB: The button is made with the window and stays for its life, only hiding, so that turning it off and on again
+    //     keeps its place among the other module buttons.
     m_home_action = new QAction("Home", &m_window);
     m_home_action->setToolTip("Go to the New Tab page");
     QObject::connect(m_home_action, &QAction::triggered, &m_window, [this] {
@@ -127,7 +127,9 @@ void NewTabModule::update_home_button()
             tab->navigate(Ladybird::Application::settings().new_tab_page_url());
     });
     on_chrome_style_changed();
+    m_home_action->setVisible(wanted);
     m_home_button = &m_window.toolbar().add_module_button(*m_home_action);
+    m_home_button->setVisible(wanted);
 }
 
 void NewTabModule::remove_home_button()
