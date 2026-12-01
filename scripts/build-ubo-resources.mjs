@@ -71,9 +71,7 @@ function normalizeFunctionSource(fn, resourceName) {
     if (/^function\s*\(/.test(raw)) {
         return raw.replace(/^function\s*\(/, `function ${safeName}(`);
     }
-    if (/^async\s+function\s+([^\(\)\{\}\s]+)\s*\(/.test(raw)) {
-        return `function ${safeName}(...args) { return (${raw})(...args); }`;
-    }
+    // Arrow functions, async functions, classes and methods: wrap in a named declaration.
     return `function ${safeName}(...args) { return (${raw})(...args); }`;
 }
 
@@ -114,6 +112,10 @@ function isTrustedName(name) {
     return typeof name === "string" && name.startsWith("trusted-");
 }
 
+function isScriptletEntry(entry) {
+    return Boolean(entry?.name) && typeof entry.fn === "function";
+}
+
 function ensureArray(val) {
     if (!val) return [];
     return Array.isArray(val) ? val : [val];
@@ -146,8 +148,8 @@ async function convertUboDirectory(uboDir) {
     }
 
     // Pass 1: Reserve all canonical scriptlet / helper names first so aliases never shadow a canonical resource.
-    for (const entry of builtinScriptlets) {
-        if (!entry || !entry.name || typeof entry.fn !== "function") continue;
+    const entries = Array.from(builtinScriptlets).filter(isScriptletEntry);
+    for (const entry of entries) {
         usedIdentifiers.add(entry.name);
     }
 
@@ -156,9 +158,7 @@ async function convertUboDirectory(uboDir) {
     let helperCount = 0;
     let trustedCount = 0;
 
-    for (const entry of builtinScriptlets) {
-        if (!entry || !entry.name || typeof entry.fn !== "function") continue;
-
+    for (const entry of entries) {
         const isHelper = entry.name.endsWith(".fn");
         // Helper (.fn) resources are pasted verbatim by adblock-rust before scriptlet invocations
         // and may declare classes (e.g. `class JSONPath`) or async functions (`async function ...`).
@@ -171,13 +171,9 @@ async function convertUboDirectory(uboDir) {
         }
 
         const rawAliases = ensureArray(entry.aliases);
-        const expandedAliases = [];
-        for (const alias of rawAliases) {
-            expandedAliases.push(alias);
-            if (!isHelper && !alias.endsWith(".js") && !alias.endsWith(".fn")) {
-                expandedAliases.push(`${alias}.js`);
-            }
-        }
+        const expandedAliases = rawAliases.flatMap(alias =>
+            !isHelper && !alias.endsWith(".js") && !alias.endsWith(".fn") ? [alias, `${alias}.js`] : [alias]
+        );
         const aliases = claimAliases(entry.name, expandedAliases);
 
         const requiresTrust =
@@ -220,8 +216,7 @@ async function convertUboDirectory(uboDir) {
                 const existing = resourcesByName.get(name);
                 if (existing) {
                     // Already emitted as a scriptlet (e.g. noop.js); merge non-colliding redirect aliases.
-                    const extraAliases = claimAliases(name, rawAliases);
-                    existing.aliases.push(...extraAliases);
+                    existing.aliases.push(...claimAliases(name, rawAliases));
                     continue;
                 }
 
@@ -247,7 +242,6 @@ async function convertUboDirectory(uboDir) {
                     const warFile = path.join(warDir, name);
                     if (fs.existsSync(warFile) && fs.statSync(warFile).isFile()) {
                         contentBuffer = fs.readFileSync(warFile);
-                        mime = inferMimeType(name, null);
                     }
                 }
 
