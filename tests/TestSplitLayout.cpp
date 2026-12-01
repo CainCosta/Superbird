@@ -316,6 +316,157 @@ static void test_deserialize_rejects_bad_text()
     EXPECT(std::fabs(restored->ratios_around(1)[0] - 0.25) < 1e-6);
 }
 
+// Characterization tests: pin down today's behavior at the edges before refactoring.
+static void test_normalize_ratios_edges()
+{
+    EXPECT(normalize_ratios({}).empty());
+    auto nan = std::numeric_limits<double>::quiet_NaN();
+    auto inf = std::numeric_limits<double>::infinity();
+    // Non-finite and negative entries count as zero; all zero becomes equal shares.
+    auto equal = normalize_ratios({ nan, -1, 0 });
+    EXPECT(equal.size() == 3 && near(equal[0], 1.0 / 3) && near(equal[2], 1.0 / 3));
+    auto with_inf = normalize_ratios({ inf, 1 });
+    EXPECT(near(with_inf[0], MINIMUM_RATIO) && near(with_inf[1], 1 - MINIMUM_RATIO));
+    // Too many entries for the minimum to hold: equal shares.
+    auto many = normalize_ratios(std::vector<double>(10, 0.0));
+    many[0] = 5;
+    many = normalize_ratios(many);
+    EXPECT(near(many[0], 0.1) && near(many[9], 0.1));
+    // Already fine: only scaled.
+    auto scaled = normalize_ratios({ 2, 6 });
+    EXPECT(near(scaled[0], 0.25) && near(scaled[1], 0.75));
+    // Several tiny shares are lifted together.
+    auto lifted = normalize_ratios({ 0.01, 0.01, 0.98 });
+    EXPECT(near(lifted[0], MINIMUM_RATIO) && near(lifted[1], MINIMUM_RATIO) && near(sum(lifted), 1));
+}
+
+static void test_next_pane_wraps_both_ways()
+{
+    auto layout = SplitLayout::grid({ 1, 2, 3 });
+    EXPECT(layout.has_value());
+    EXPECT(layout->focused() == 1);
+    EXPECT(layout->next_pane(1) == 2);
+    EXPECT(layout->next_pane(0) == 2);
+    EXPECT(layout->next_pane(-1) == 3);
+    EXPECT(layout->focus(3));
+    EXPECT(layout->next_pane(5) == 1);
+    EXPECT(!layout->focus(9));
+    EXPECT(layout->focused() == 3);
+}
+
+static void test_add_pane_edges()
+{
+    auto layout = SplitLayout::create(1, 2);
+    // Beside a pane that isn't there, or a pane that already is: refused.
+    EXPECT(!layout->add_pane(3, 9, Orientation::Horizontal));
+    EXPECT(!layout->add_pane(2, 1, Orientation::Horizontal));
+    // Across the split's direction: the pane's leaf becomes a split of its own.
+    EXPECT(layout->add_pane(3, 1, Orientation::Vertical));
+    EXPECT(layout->panes() == std::vector<PaneId>({ 1, 3, 2 }));
+    EXPECT(layout->root().children[0]->orientation == Orientation::Vertical);
+    EXPECT(near(layout->ratios_around(3)[0], 0.5));
+    EXPECT(near(layout->ratios_around(2)[0], 0.5));
+    EXPECT(layout->focused() == 3);
+    // Along the inner split's direction: joins it, halving the share of the pane it goes beside.
+    EXPECT(layout->add_pane(4, 1, Orientation::Vertical));
+    EXPECT(layout->panes() == std::vector<PaneId>({ 1, 4, 3, 2 }));
+    auto ratios = layout->ratios_around(4);
+    EXPECT(ratios.size() == 3 && near(ratios[0], 0.25) && near(ratios[1], 0.25) && near(ratios[2], 0.5));
+    EXPECT(!layout->add_pane(5, 1, Orientation::Vertical));
+}
+
+static void test_remove_pane_edges()
+{
+    auto layout = SplitLayout::create(1, 2);
+    EXPECT(!layout->remove_pane(9));
+    // The last pane of a split of two stays: the root can't be removed.
+    EXPECT(layout->remove_pane(2));
+    EXPECT(layout->panes() == std::vector<PaneId>({ 1 }));
+    EXPECT(layout->root().is_leaf());
+    EXPECT(!layout->remove_pane(1));
+    EXPECT(layout->ratios_around(1) == std::vector<double>({ 1.0 }));
+    // Toggling a single pane does nothing.
+    layout->toggle_orientation();
+    EXPECT(layout->root().is_leaf());
+
+    // Removing the focused pane from the middle of three moves focus to the one that took its place.
+    auto three = SplitLayout::create(1, 2);
+    EXPECT(three->add_pane(3, 2, Orientation::Horizontal));
+    EXPECT(three->focus(2));
+    EXPECT(three->remove_pane(2));
+    EXPECT(three->focused() == 3);
+    // Removing the last one of three moves focus to the one before it.
+    auto last = SplitLayout::create(1, 2);
+    EXPECT(last->add_pane(3, 2, Orientation::Horizontal));
+    EXPECT(last->remove_pane(3));
+    EXPECT(last->focused() == 2);
+    // Removing a pane whose sibling is a split promotes that split, focus to its first pane.
+    auto grid = SplitLayout::grid({ 1, 2, 3, 4 });
+    EXPECT(grid->remove_pane(3));
+    EXPECT(grid->remove_pane(4));
+    EXPECT(grid->panes() == std::vector<PaneId>({ 1, 2 }));
+    EXPECT(grid->root().orientation == Orientation::Horizontal);
+    auto nested = SplitLayout::create(1, 2);
+    EXPECT(nested->add_pane(3, 2, Orientation::Vertical));
+    EXPECT(nested->focus(1));
+    EXPECT(nested->remove_pane(1));
+    EXPECT(nested->root().orientation == Orientation::Vertical);
+    EXPECT(nested->focused() == 2);
+}
+
+static void test_swap_replace_and_ratio_edges()
+{
+    auto layout = SplitLayout::create(1, 2);
+    EXPECT(!layout->swap(1, 1));
+    EXPECT(!layout->swap(1, 9));
+    EXPECT(layout->replace_pane(1, 1));
+    EXPECT(!layout->replace_pane(9, 3));
+    EXPECT(!layout->replace_pane(1, 2));
+    EXPECT(layout->replace_pane(2, 5));
+    EXPECT(layout->focused() == 1);
+    EXPECT(!layout->set_ratios_around(9, { 0.5, 0.5 }));
+    EXPECT(!layout->set_ratios_around(1, { 1 }));
+    EXPECT(layout->ratios_around(9) == std::vector<double>({ 1.0 }));
+    EXPECT(!SplitLayout::create(1, 1));
+    EXPECT(!SplitLayout::grid({ 1 }));
+    EXPECT(!SplitLayout::grid({ 1, 2, 3, 4, 5 }));
+    EXPECT(!SplitLayout::grid({ 1, 2, 1 }));
+    auto two = SplitLayout::grid({ 4, 5 });
+    EXPECT(two.has_value() && two->root().orientation == Orientation::Horizontal && two->panes() == std::vector<PaneId>({ 4, 5 }));
+}
+
+static void test_serialize_edges()
+{
+    auto layout = SplitLayout::grid({ 1, 2, 3 });
+    // A pane with no saved id fails the whole save.
+    EXPECT(!layout->serialize([](PaneId pane) -> std::optional<int64_t> {
+        if (pane == 3)
+            return {};
+        return pane;
+    }));
+    EXPECT(!layout->serialize([](PaneId pane) -> std::optional<int64_t> {
+        if (pane == 1)
+            return {};
+        return pane;
+    }));
+    auto text = layout->serialize([](PaneId pane) -> std::optional<int64_t> { return pane * 10; });
+    EXPECT(text == "10|v(5000:h(5000:10,5000:20),5000:30)");
+
+    auto identity = [](int64_t saved) -> std::optional<PaneId> { return saved; };
+    // A saved focus that names no pane falls back to the first pane.
+    auto restored = SplitLayout::deserialize("7|h(5000:1,5000:2)", identity);
+    EXPECT(restored.has_value() && restored->focused() == 1);
+    // A pane found with a negative id is dropped like a missing one.
+    restored = SplitLayout::deserialize("1|h(3333:1,3333:2,3334:3)", [](int64_t saved) -> std::optional<PaneId> {
+        if (saved == 1)
+            return -4;
+        return saved;
+    });
+    EXPECT(restored.has_value() && restored->panes() == std::vector<PaneId>({ 2, 3 }) && restored->focused() == 2);
+    // Nesting four splits deep still reads.
+    EXPECT(SplitLayout::deserialize("1|h(5000:1,5000:v(5000:2,5000:h(5000:3,5000:4)))", identity).has_value());
+}
+
 int main()
 {
     test_serialize_round_trip();
@@ -332,6 +483,12 @@ int main()
     test_remove_from_three_way_split_redistributes();
     test_ratios();
     test_toggle_orientation();
+    test_normalize_ratios_edges();
+    test_next_pane_wraps_both_ways();
+    test_add_pane_edges();
+    test_remove_pane_edges();
+    test_swap_replace_and_ratio_edges();
+    test_serialize_edges();
     std::printf("All SplitLayout unit tests passed!\n");
     return 0;
 }

@@ -27,6 +27,11 @@ static std::string to_std_string(ByteString const& string)
     return std::string(string.characters(), string.length());
 }
 
+static std::string to_std_string(URL::URL const& url)
+{
+    return to_std_string(url.to_byte_string());
+}
+
 static QString to_qstring(std::string const& string)
 {
     return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
@@ -128,7 +133,7 @@ GlanceModule::GlanceModule(Ladybird::BrowserWindow& window)
             if (link.isEmpty())
                 return false;
             auto url = URL::Parser::basic_parse(ak_string_from_qstring(link));
-            if (!url.has_value() || !Glance::is_glanceable_url(to_std_string(url->to_byte_string())))
+            if (!url.has_value() || !Glance::is_glanceable_url(to_std_string(*url)))
                 return false;
             open(*tab, *url);
             return true;
@@ -228,7 +233,7 @@ void GlanceModule::on_active_tab_changed(Ladybird::Tab*)
 
 void GlanceModule::extend_link_context_menu(Ladybird::Tab& tab, Ladybird::Menu& menu, URL::URL const& url)
 {
-    if (!Glance::is_glanceable_url(to_std_string(url.to_byte_string())))
+    if (!Glance::is_glanceable_url(to_std_string(url)))
         return;
     menu.add_action(Ladybird::Action::create("Peek in Glance"sv, Ladybird::ActionID::SuperbirdModuleAction, [this, tab_pointer = QPointer(&tab), url] {
         if (tab_pointer && is_enabled())
@@ -238,14 +243,14 @@ void GlanceModule::extend_link_context_menu(Ladybird::Tab& tab, Ladybird::Menu& 
 
 void GlanceModule::open(Ladybird::Tab& opener, URL::URL const& url)
 {
-    if (!is_enabled() || !m_model.open(to_std_string(url.to_byte_string()), opener_id(opener)))
+    if (!is_enabled() || !m_model.open(to_std_string(url), opener_id(opener)))
         return;
     if (m_overlay && m_overlay->tab() != &opener)
         delete m_overlay.data();
     if (!m_overlay) {
         m_overlay = new GlanceOverlay(m_window, opener);
         m_overlay->on_navigated = [this](URL::URL const& url) {
-            m_model.navigated(to_std_string(url.to_byte_string()));
+            m_model.navigated(to_std_string(url));
             update_strip();
         };
         m_overlay->on_title_changed = [this](QString const& title) {
@@ -266,14 +271,22 @@ void GlanceModule::update_strip()
         m_overlay->set_strip_text(to_qstring(m_model.display_title()), to_qstring(m_model.display_host()));
 }
 
+Ladybird::Tab* GlanceModule::close_overlay()
+{
+    if (!m_overlay)
+        return nullptr;
+    auto* tab = m_overlay->tab();
+    // NB: Deleted later, since this may run from inside one of the overlay's own callbacks.
+    m_overlay->hide();
+    m_overlay->deleteLater();
+    m_overlay = nullptr;
+    return tab;
+}
+
 void GlanceModule::promote()
 {
     auto promotion = m_model.promote();
-    if (m_overlay) {
-        m_overlay->hide();
-        m_overlay->deleteLater();
-        m_overlay = nullptr;
-    }
+    close_overlay();
     if (!promotion.has_value())
         return;
     auto url = URL::Parser::basic_parse(StringView { promotion->url.data(), promotion->url.size() });
@@ -289,13 +302,7 @@ void GlanceModule::promote()
 void GlanceModule::dismiss()
 {
     m_model.dismiss();
-    if (!m_overlay)
-        return;
-    auto* tab = m_overlay->tab();
-    // NB: Deleted later, since this may run from inside one of the overlay's own callbacks.
-    m_overlay->hide();
-    m_overlay->deleteLater();
-    m_overlay = nullptr;
+    auto* tab = close_overlay();
     if (tab && tab->is_loaded() && tab == m_window.current_tab())
         tab->view().setFocus(Qt::OtherFocusReason);
 }

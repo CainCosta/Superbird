@@ -139,23 +139,25 @@ public:
 private:
     static std::optional<QRect> target_at(Ladybird::Tab& tab, QPoint position)
     {
-        // NB: The indicator is a window too, so the window under the pointer is found by geometry rather than asked of Qt.
-        Ladybird::BrowserWindow* window = nullptr;
-        if (auto* active = Ladybird::Application::the().active_window_if_any(); active && active->frameGeometry().contains(position))
-            window = active;
-        for (auto* widget : QApplication::topLevelWidgets()) {
-            if (window)
-                break;
-            if (auto* candidate = dynamic_cast<Ladybird::BrowserWindow*>(widget); candidate && candidate->isVisible() && candidate->frameGeometry().contains(position))
-                window = candidate;
-        }
-        auto* module = ActiveWindowSplitHandler::module_of(window);
+        auto* module = ActiveWindowSplitHandler::module_of(window_at(position));
         if (!module)
             return {};
         auto target = module->drop_target_at(tab, position);
         if (!target.has_value())
             return {};
         return target->area;
+    }
+
+    static Ladybird::BrowserWindow* window_at(QPoint position)
+    {
+        // NB: The indicator is a window too, so the window under the pointer is found by geometry rather than asked of Qt.
+        if (auto* active = Ladybird::Application::the().active_window_if_any(); active && active->frameGeometry().contains(position))
+            return active;
+        for (auto* widget : QApplication::topLevelWidgets()) {
+            if (auto* candidate = dynamic_cast<Ladybird::BrowserWindow*>(widget); candidate && candidate->isVisible() && candidate->frameGeometry().contains(position))
+                return candidate;
+        }
+        return nullptr;
     }
 };
 
@@ -241,18 +243,24 @@ Ladybird::Tab* SplitViewModule::next_visible_tab_after(Ladybird::Tab& tab) const
     return nullptr;
 }
 
+Ladybird::Tab* SplitViewModule::current_tab_in_split()
+{
+    auto* current = m_window.current_tab();
+    if (!current || !m_layout || !m_layout->contains(pane_for(*current)))
+        return nullptr;
+    return current;
+}
+
 void SplitViewModule::on_enabled_changed(bool enabled)
 {
     if (enabled)
         return;
     unsplit();
-    for (auto& it : m_split_with_current_actions) {
-        if (it.value)
-            it.value->setVisible(false);
-    }
-    for (auto& it : m_add_to_split_actions) {
-        if (it.value)
-            it.value->setVisible(false);
+    for (auto* actions : { &m_split_with_current_actions, &m_add_to_split_actions }) {
+        for (auto& it : *actions) {
+            if (it.value)
+                it.value->setVisible(false);
+        }
     }
 }
 
@@ -330,7 +338,7 @@ void SplitViewModule::relayout()
         return;
     }
     hide_split();
-    if (auto* current = m_window.current_tab(); current && m_layout->contains(pane_for(*current)))
+    if (current_tab_in_split())
         show_split();
     layout_changed();
 }
@@ -474,7 +482,7 @@ void SplitViewModule::on_tab_removed(Ladybird::Tab& tab)
         layout_changed();
         return;
     }
-    if (auto* current = m_window.current_tab(); current && m_layout->contains(pane_for(*current)))
+    if (current_tab_in_split())
         show_split();
     layout_changed();
 }
@@ -489,12 +497,13 @@ void SplitViewModule::on_tab_replaced(Ladybird::Tab const& old_tab, Ladybird::Ta
         return;
     // The stand-in keeps the tab's pane.
     m_pane_ids.set(&new_tab, *pane);
-    if (m_layout && m_layout->contains(*pane) && m_host) {
+    if (!m_layout || !m_layout->contains(*pane))
+        return;
+    if (m_host) {
         hide_split();
         show_split();
     }
-    if (m_layout && m_layout->contains(*pane))
-        layout_changed();
+    layout_changed();
 }
 
 void SplitViewModule::on_tab_session_id_assigned(Ladybird::Tab& tab)
@@ -528,10 +537,7 @@ void SplitViewModule::on_tabs_restored()
     if (!restored)
         return;
     m_layout = AK::move(*restored);
-    if (auto* current = m_window.current_tab(); current && m_layout->contains(pane_for(*current))) {
-        show_split();
-        focus_pane(pane_for(*current));
-    }
+    show_restored_split();
     m_window.superbird().tab_markers_changed();
 }
 
@@ -563,12 +569,17 @@ void SplitViewModule::on_tabs_reopened(i64 previous_window_id, ReadonlySpan<Reop
     // The old window is gone; its row would only be found again by a window that reuses its id.
     if (m_window.session_window_id() != previous_window_id)
         store.save_window(previous_window_id, {});
+    show_restored_split();
+    layout_changed();
+}
 
-    if (auto* current = m_window.current_tab(); current && m_layout->contains(pane_for(*current))) {
+// A restored split shows at once if the current tab is one of its own.
+void SplitViewModule::show_restored_split()
+{
+    if (auto* current = current_tab_in_split()) {
         show_split();
         focus_pane(pane_for(*current));
     }
-    layout_changed();
 }
 
 Optional<u32> SplitViewModule::tab_marker_rgb(Ladybird::Tab& tab) const
@@ -685,14 +696,11 @@ std::optional<SplitViewModule::DropTarget> SplitViewModule::drop_target_at(Ladyb
     auto y = static_cast<double>(local.y()) / page->height();
 
     DropTarget target { .orientation = Split::Orientation::Horizontal, .goes_first = false, .area = {} };
-    if (x < EDGE_ZONE) {
-        target.goes_first = true;
-    } else if (x > 1 - EDGE_ZONE) {
-    } else if (y < EDGE_ZONE) {
+    if (x < EDGE_ZONE || x > 1 - EDGE_ZONE) {
+        target.goes_first = x < EDGE_ZONE;
+    } else if (y < EDGE_ZONE || y > 1 - EDGE_ZONE) {
         target.orientation = Split::Orientation::Vertical;
-        target.goes_first = true;
-    } else if (y > 1 - EDGE_ZONE) {
-        target.orientation = Split::Orientation::Vertical;
+        target.goes_first = y < EDGE_ZONE;
     } else {
         return {};
     }
@@ -804,14 +812,11 @@ void SplitViewModule::run(SplitCommand command)
         }
         return;
     }
-    case SplitCommand::SwapPanes: {
-        auto panes = m_layout->panes();
-        auto focused = m_layout->focused();
-        auto other = m_layout->next_pane(1);
-        if (panes.size() >= 2 && m_layout->swap(focused, other))
+    case SplitCommand::SwapPanes:
+        // NB: With one pane the next pane is itself, which swap() refuses.
+        if (m_layout->swap(m_layout->focused(), m_layout->next_pane(1)))
             relayout();
         return;
-    }
     case SplitCommand::ToggleOrientation:
         m_layout->toggle_orientation();
         relayout();

@@ -65,19 +65,19 @@ SplitStore& SplitStore::the(bool is_private)
             transient = create_transient();
         return *transient;
     }
-    if (!persistent) {
-        auto const& data_directory = WindowHost::persistent_data_directory();
-        if (!data_directory.has_value()) {
-            persistent = create_transient();
-            return *persistent;
-        }
-        auto store = create(*data_directory);
-        if (store.is_error()) {
-            dbgln("Split View groups will not be persisted this session: {}", store.error());
-            persistent = create_transient();
-        } else {
-            persistent = store.release_value();
-        }
+    if (persistent)
+        return *persistent;
+    auto const& data_directory = WindowHost::persistent_data_directory();
+    if (!data_directory.has_value()) {
+        persistent = create_transient();
+        return *persistent;
+    }
+    auto store = create(*data_directory);
+    if (store.is_error()) {
+        dbgln("Split View groups will not be persisted this session: {}", store.error());
+        persistent = create_transient();
+    } else {
+        persistent = store.release_value();
     }
     return *persistent;
 }

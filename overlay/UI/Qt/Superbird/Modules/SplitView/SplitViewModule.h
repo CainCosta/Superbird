@@ -82,6 +82,8 @@ private:
     Ladybird::Tab* tab_for(Split::PaneId) const;
     Ladybird::Tab* next_visible_tab_after(Ladybird::Tab&) const;
     bool is_shown() const { return m_host != nullptr; }
+    // The current tab, if it's one of the split group's.
+    Ladybird::Tab* current_tab_in_split();
 
     void split_with(Ladybird::Tab& first, Ladybird::Tab& second, Split::Orientation);
     void split_grid();
@@ -92,6 +94,7 @@ private:
     void unsplit();
     void relayout();
     void focus_pane(Split::PaneId);
+    void show_restored_split();
     enum class PanesShown : u8 {
         No,
         Yes,

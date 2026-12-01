@@ -62,6 +62,13 @@ private:
 
     virtual bool eventFilter(QObject*, QEvent*) override;
 
+    enum class TabsGo : u8 {
+        IntoHost,
+        OutOfHost,
+    };
+    // Lets the panes' tabs go (hidden and kept by the host, or unparented), then drops the panes.
+    void clear_panes(TabsGo);
+
     QWidget* build_node(Split::SplitLayout::Node const&, Function<Ladybird::Tab*(Split::PaneId)> const& tab_for);
     QFrame* build_pane(Split::PaneId, Ladybird::Tab&);
     void style_pane(Split::PaneId, Pane const&);

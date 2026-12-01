@@ -156,6 +156,63 @@ static void test_glance_actions_follow_state()
     EXPECT(registry.matching_actions().is_empty());
 }
 
+// Characterization tests: pin down today's behavior at the edges before refactoring.
+static void test_model_edges()
+{
+    GlanceModel model;
+    EXPECT(model.open("https://example.com/a", {}));
+    EXPECT(!model.opener().has_value());
+    EXPECT(model.title_changed("A"));
+    // Navigating to the same URL keeps the title; an empty URL is ignored.
+    EXPECT(model.navigated("https://example.com/a"));
+    EXPECT(model.title() == "A");
+    EXPECT(!model.navigated(""));
+    EXPECT(model.url() == "https://example.com/a");
+    // A refused link leaves the open Glance as it was.
+    EXPECT(!model.open("ftp://example.com/", 4));
+    EXPECT(model.is_open() && model.url() == "https://example.com/a" && model.title() == "A");
+    // Opening anew clears the title.
+    EXPECT(model.open("https://example.com/a", 4));
+    EXPECT(model.title().empty() && model.opener() == 4);
+    // An empty title falls back to the host.
+    EXPECT(model.title_changed(""));
+    EXPECT(model.display_title() == "example.com");
+    EXPECT(model.state() == GlanceModel::State::Open);
+}
+
+static void test_url_helper_edges()
+{
+    EXPECT(is_glanceable_url("HTTPS://A.EXAMPLE"));
+    EXPECT(is_glanceable_url("About:Blank"));
+    EXPECT(is_glanceable_url("https://"));
+    EXPECT(!is_glanceable_url("http:/a.example"));
+    EXPECT(!is_glanceable_url(" https://a.example"));
+    EXPECT(host_of("example.com/path") == "example.com/path");
+    EXPECT(host_of("https://example.com") == "example.com");
+    EXPECT(host_of("https://WWW.example.com/") == "WWW.example.com");
+    EXPECT(host_of("https://a:b@c@example.com/x") == "example.com");
+    EXPECT(host_of("https://example.com?q=1") == "example.com");
+    EXPECT(host_of("https://example.com#top") == "example.com");
+    EXPECT(host_of("https://www./") == "");
+    EXPECT(host_of("") == "");
+}
+
+static void test_sheet_rect_rounding()
+{
+    // Odd sizes: 80% rounds to nearest, and the leftover splits with the extra pixel after the sheet.
+    auto rect = sheet_rect({ 0, 0, 1001, 801 });
+    EXPECT(rect == (Rect { 100, 80, 801, 641 }));
+    // The margin cap wins over 80% only when the minimum pushes past it.
+    rect = sheet_rect({ 0, 0, 450, 350 });
+    EXPECT(rect == (Rect { 45, 35, 360, 280 }));
+    rect = sheet_rect({ 0, 0, 32, 32 });
+    EXPECT(rect == (Rect { 0, 0, 32, 32 }));
+    rect = sheet_rect({ 0, 0, 33, 33 });
+    EXPECT(rect == (Rect { 16, 16, 1, 1 }));
+    rect = sheet_rect({ 3, 4, -5, 10 });
+    EXPECT(rect == (Rect { 3, 4, 0, 0 }));
+}
+
 int main()
 {
     test_glance_actions_follow_state();
@@ -165,6 +222,9 @@ int main()
     test_opener_closed();
     test_sheet_rect_clamping();
     test_url_helpers();
+    test_model_edges();
+    test_url_helper_edges();
+    test_sheet_rect_rounding();
     std::printf("All Glance unit tests passed!\n");
     return 0;
 }
