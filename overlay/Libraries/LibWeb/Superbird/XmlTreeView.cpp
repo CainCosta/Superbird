@@ -324,12 +324,9 @@ private:
     size_t m_lines { 0 };
 };
 
-void add_note(DOM::Document& document, DOM::Element& section, Utf16View text)
+void add_note(DOM::Element& section, Utf16View text)
 {
-    auto note = MUST(DOM::create_element(document, "p"_utf16_fly_string, Namespace::HTML));
-    note->set_attribute_value("class"_utf16_fly_string, u"sbx-note"_utf16);
-    MUST(note->set_text_content(Utf16String::from_utf16(text)));
-    section.insert_before(note, section.first_child());
+    add_viewer_note(section, Utf16String::from_utf16(text), u"sbx-note"_utf16);
 }
 
 }
@@ -378,35 +375,19 @@ void show_xml_tree_if_unstyled(DOM::Document& document, String const& source, UR
     if (!tree || !raw_section || !raw || !name || !download)
         return;
 
-    auto filename = url.basename();
-    if (filename.is_empty())
-        filename = url.serialized_host();
-    if (filename.is_empty())
-        filename = "XML"sv;
-    auto filename_utf16 = Utf16String::from_utf8_with_replacement_character(filename);
-    MUST(name->set_text_content(filename_utf16));
-    MUST(document.set_title(filename_utf16));
+    auto filename = viewer_file_name(url, "XML"sv);
+    MUST(document.set_title(filename));
     MUST(raw->set_text_content(Utf16String::from_utf8(source)));
+    fill_viewer_bar(*name, *download, url, filename);
 
-    // A local file is already on disk, so it only gets a download link when it came from the web.
-    if (url.scheme() == "file"sv) {
-        download->remove();
-    } else {
-        download->set_attribute_value("href"_utf16_fly_string, Utf16String::from_utf8(url.serialize()));
-        download->set_attribute_value("download"_utf16_fly_string, filename_utf16);
-    }
-
-    auto select = [&](Utf16View id) {
-        if (auto tab = document.get_element_by_id(id))
-            tab->set_attribute_value("checked"_utf16_fly_string, Utf16String {});
-    };
+    auto select = [&](Utf16View id) { select_viewer_tab(document, id); };
 
     if (failure != TreeFailure::None) {
         auto message = failure == TreeFailure::TooDeep
             ? u"This XML nests too deeply to lay out as a tree, so it's shown as it came."sv
             : u"This XML is too big to lay out as a tree, so it's shown as it came."sv;
-        add_note(document, *tree, message);
-        add_note(document, *raw_section, message);
+        add_note(*tree, message);
+        add_note(*raw_section, message);
         select(u"superbird-xml-show-raw"sv);
         return;
     }
@@ -417,7 +398,7 @@ void show_xml_tree_if_unstyled(DOM::Document& document, String const& source, UR
         select(u"superbird-xml-show-raw"sv);
         return;
     }
-    add_note(document, *tree, u"This XML file doesn't say how to show it, so it's shown as a tree."sv);
+    add_note(*tree, u"This XML file doesn't say how to show it, so it's shown as a tree."sv);
     MUST(tree->append_child(*fragment.value()));
     select(u"superbird-xml-show-tree"sv);
 }
