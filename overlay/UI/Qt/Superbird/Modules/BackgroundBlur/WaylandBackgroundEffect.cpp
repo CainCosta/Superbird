@@ -11,8 +11,13 @@
 #include <QGuiApplication>
 #include <QWindow>
 
-#include <ext-background-effect-v1-client-protocol.h>
 #include <wayland-client.h>
+
+// NB: The generated listener functions cast the const away from the listeners they pass to libwayland.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-qual"
+#include <ext-background-effect-v1-client-protocol.h>
+#pragma GCC diagnostic pop
 
 namespace Superbird::BackgroundBlur {
 
