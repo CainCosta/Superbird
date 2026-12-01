@@ -27,7 +27,6 @@
 #include <LibWeb/Namespace.h>
 #include <LibWeb/Superbird/Markdown.h>
 #include <LibWeb/Superbird/MarkdownDocument.h>
-#include <LibWebCommon/HTML/PolicyContainers.h>
 
 #include <string_view>
 
@@ -42,8 +41,17 @@ bool is_extra_plain_text_mime_type(MimeSniff::MimeType const& type)
 {
     if (type.type() == "text"sv) {
         // An event stream never ends, so it can't be shown as a document that waits for its whole body.
-        return !is_markdown_mime_type(type) && !type.is_html() && !type.is_xml()
-            && type.essence() != "text/pdf"sv && type.essence() != "text/event-stream"sv;
+        // Calendar invites, contacts and rich text are meant for other apps, so they still download, as in other
+        // browsers.
+        static constexpr StringView downloaded_text_types[] = {
+            "text/calendar"sv, "text/directory"sv, "text/event-stream"sv, "text/pdf"sv, "text/rtf"sv,
+            "text/vcard"sv, "text/x-vcalendar"sv, "text/x-vcard"sv
+        };
+        for (auto downloaded : downloaded_text_types) {
+            if (type.essence() == downloaded)
+                return false;
+        }
+        return !is_markdown_mime_type(type) && !type.is_html() && !type.is_xml();
     }
     static constexpr StringView application_text_types[] = {
         "application/graphql"sv, "application/sql"sv, "application/toml"sv, "application/typescript"sv,
@@ -371,14 +379,9 @@ WebIDL::ExceptionOr<GC::Ref<DOM::Document>> load_markdown_document(HTML::Navigat
     auto document = TRY(DOM::Document::create_and_initialize(DOM::Document::Type::HTML, "text/html"_utf16_fly_string, navigation_params));
     document->set_quirks_mode(DOM::QuirksMode::No);
 
-    // The page is the user agent's own, like the PDF viewer: its style sheet mustn't be refused by the response's CSP,
-    // which is written for the Markdown file. It runs no scripts, whatever the Markdown holds.
-    auto policy_container = HTML::PolicyContainer::create();
-    if (navigation_params.navigable->parent()) {
-        auto container_state = navigation_params.navigable->container_state();
-        policy_container->inherit_insecure_requests_policy(container_state.document_insecure_requests_policy, container_state.document_upgrade_insecure_navigations_set);
-    }
-    document->set_policy_container(policy_container);
+    // The page keeps the response's policy container, so the server's CSP and referrer policy still govern what the
+    // Markdown loads (a strict style-src only costs the page its style sheet). It runs no scripts, whatever the
+    // Markdown holds.
     document->set_active_sandboxing_flag_set(navigation_params.final_sandboxing_flag_set | HTML::SandboxingFlagSet::SandboxedScripts);
 
     auto url = navigation_params.response->url().value();

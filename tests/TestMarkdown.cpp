@@ -110,6 +110,12 @@ int main()
     EXPECT_HTML("", "");
     EXPECT_HTML("\xEF\xBB\xBF# BOM\n", "<h1 id=\"bom\">BOM</h1>\n");
 
+    // Review fixes: blocks right after reference definitions, nested loose lists, repeated ids.
+    EXPECT_HTML("[ref]: https://x\n# Heading\n", "<h1 id=\"heading\">Heading</h1>\n");
+    EXPECT_HTML("- a\n  - b\n\n  - c\n- d\n", "<ul>\n<li>a\n<ul>\n<li>\n<p>b</p>\n</li>\n<li>\n<p>c</p>\n</li>\n</ul></li>\n<li>d</li>\n</ul>\n");
+    EXPECT_HTML("# A\n# A\n# A-1\n", "<h1 id=\"a\">A</h1>\n<h1 id=\"a-1\">A</h1>\n<h1 id=\"a-1-1\">A-1</h1>\n");
+    EXPECT_HTML("# !!\n# ++\n", "<h1>!!</h1>\n<h1>++</h1>\n");
+
     // Deep nesting must not blow the stack.
     {
         std::string deep(5000, '>');

@@ -11,7 +11,7 @@ text when they are text. The page context menu can save a web page as a
 file.
 
 diff --git a/Libraries/LibCore/MimeData.cpp b/Libraries/LibCore/MimeData.cpp
-index ef2d206b5..6451db232 100644
+index ef2d206b5..f4bcdab48 100644
 --- a/Libraries/LibCore/MimeData.cpp
 +++ b/Libraries/LibCore/MimeData.cpp
 @@ -80,8 +80,15 @@ static auto make_registered_mime_types()
@@ -27,7 +27,7 @@ index ef2d206b5..6451db232 100644
 +                                      ".env"sv, ".erl"sv, ".ex"sv, ".exs"sv, ".fish"sv, ".go"sv, ".gradle"sv, ".hs"sv, ".java"sv, ".jsx"sv,
 +                                      ".kt"sv, ".kts"sv, ".log"sv, ".lua"sv, ".m"sv, ".mm"sv, ".patch"sv, ".php"sv, ".pl"sv, ".properties"sv,
 +                                      ".proto"sv, ".ps1"sv, ".py"sv, ".r"sv, ".rb"sv, ".rs"sv, ".rst"sv, ".scala"sv, ".scss"sv, ".sql"sv,
-+                                      ".svelte"sv, ".swift"sv, ".tex"sv, ".toml"sv, ".ts"sv, ".tsv"sv, ".tsx"sv, ".vue"sv, ".yaml"sv, ".yml"sv,
++                                      ".svelte"sv, ".swift"sv, ".tex"sv, ".toml"sv, ".tsv"sv, ".tsx"sv, ".vue"sv, ".yaml"sv, ".yml"sv,
 +                                      ".zig"sv, ".zsh"sv } },
          { .name = "text/x-shellscript"sv, .common_extensions = { ".sh"sv } },
          { .name = "text/xml"sv, .common_extensions = { ".xml"sv } },
@@ -46,7 +46,7 @@ index 23dd6cb35..a97f23ea0 100644
      Loader/FileRequest.cpp
      Loader/GeneratedPagesLoader.cpp
 diff --git a/Libraries/LibWeb/DOM/DocumentLoading.cpp b/Libraries/LibWeb/DOM/DocumentLoading.cpp
-index c85bf8246..7ca9f2bfa 100644
+index c85bf8246..31689d910 100644
 --- a/Libraries/LibWeb/DOM/DocumentLoading.cpp
 +++ b/Libraries/LibWeb/DOM/DocumentLoading.cpp
 @@ -45,6 +45,7 @@
@@ -71,19 +71,32 @@ index c85bf8246..7ca9f2bfa 100644
      if (type.essence() == "multipart/x-mixed-replace"_string)
          return true;
      if (type.is_image() || type.is_audio_or_video())
-@@ -549,6 +553,11 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+@@ -549,6 +553,12 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
  
      // 1. Let type be the computed type of navigationParams's response.
      auto supplied_type = Fetch::Infrastructure::extract_mime_type(navigation_params->response->header_list());
 +    // Superbird: A local file's type is only a guess from its name, and application/octet-stream means there was
 +    //            no guess. Sniff those, so a text file without a known extension opens as text instead of downloading.
-+    if (supplied_type.has_value() && supplied_type->essence() == "application/octet-stream"sv
-+        && navigation_params->response->url().has_value() && navigation_params->response->url()->scheme() == "file"sv)
++    bool sniffing_unknown_local_file = supplied_type.has_value() && supplied_type->essence() == "application/octet-stream"sv
++        && navigation_params->response->url().has_value() && navigation_params->response->url()->scheme() == "file"sv;
++    if (sniffing_unknown_local_file)
 +        supplied_type = {};
      auto type = MimeSniff::Resource::sniff(
          sniff_bytes,
          MimeSniff::SniffingConfiguration {
-@@ -587,13 +596,21 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+@@ -557,6 +567,11 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+ 
+     VERIFY(navigation_params->response->body());
+ 
++    // Superbird: Sniffing only decides whether such a file is text. One that looks like a page, which could run
++    //            script, still downloads.
++    if (sniffing_unknown_local_file && (type.is_html() || type.is_xml() || type.is_javascript()))
++        return nullptr;
++
+     // 2. If the user agent has been configured to process resources of the given type using some mechanism other than
+     //    rendering the content in a navigable, then skip this step.
+     //    Otherwise, if the type is one of the following types:
+@@ -587,13 +602,21 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
          || type.is_json()
          || type.essence() == "text/css"_string
          || type.essence() == "text/plain"_string

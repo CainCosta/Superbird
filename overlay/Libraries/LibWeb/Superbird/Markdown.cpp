@@ -533,7 +533,9 @@ private:
                     i += length;
                     continue;
                 }
-                if (auto length = html_tag_length(s.substr(i)); length > 0) {
+                // An unclosed comment would otherwise be searched to the end once per "<!--".
+                bool unclosed_comment = s.substr(i).starts_with("<!--") && last_comment_end() < i + 4;
+                if (auto length = unclosed_comment ? 0 : html_tag_length(s.substr(i)); length > 0) {
                     add_html(std::string(s.substr(i, length)));
                     i += length;
                     continue;
@@ -587,6 +589,15 @@ private:
                 ++i;
             add_text(s.substr(start, i - start));
         }
+    }
+
+    size_t last_comment_end()
+    {
+        if (!m_last_comment_end.has_value()) {
+            auto position = m_source.rfind("-->");
+            m_last_comment_end = position == std::string_view::npos ? 0 : position;
+        }
+        return *m_last_comment_end;
     }
 
     static bool is_special(char c)
@@ -643,8 +654,11 @@ private:
     {
         if (text.size() < 3 || text[0] != '<')
             return 0;
-        auto end = text.find('>');
-        if (end == std::string_view::npos)
+        // An autolink has no spaces or "<", so the search for its ">" stops at the first of those.
+        size_t end = 1;
+        while (end < text.size() && text[end] != '>' && text[end] != '<' && !is_space(text[end]))
+            ++end;
+        if (end >= text.size() || text[end] != '>')
             return 0;
         auto inner = text.substr(1, end - 1);
         if (inner.empty())
@@ -798,9 +812,13 @@ private:
                 html += " title=\"" + escaped(*target->title) + "\"";
             html += ">" + inner + "</a>";
             // No links inside links: earlier link openers can't make links any more.
-            for (auto& bracket : m_brackets) {
-                if (!bracket.is_image)
-                    bracket.active = false;
+            // Every link opener before an inactive one is inactive already, so the walk stops there.
+            for (auto it = m_brackets.rbegin(); it != m_brackets.rend(); ++it) {
+                if (it->is_image)
+                    continue;
+                if (!it->active)
+                    break;
+                it->active = false;
             }
             m_active_link_openers = 0;
         }
@@ -964,6 +982,7 @@ private:
     std::vector<BracketOpener> m_brackets;
     std::optional<std::map<size_t, std::vector<size_t>>> m_backtick_runs;
     size_t m_active_link_openers { 0 };
+    std::optional<size_t> m_last_comment_end;
 };
 
 std::string render_inline(std::string_view text, References const& references)
@@ -1407,9 +1426,17 @@ private:
     {
         auto inner = render_inline(content, m_references);
         auto slug = slugify(inner);
-        auto& uses = m_used_ids[slug];
-        auto id = uses == 0 ? slug : slug + "-" + std::to_string(uses);
-        ++uses;
+        // Like GitHub, a repeated heading gets -1, -2 and so on, skipping any id that is already taken.
+        std::string id = slug;
+        if (!slug.empty()) {
+            auto& uses = m_used_ids[slug];
+            while (m_used_ids.contains(id) && (id != slug || uses > 0))
+                id = slug + "-" + std::to_string(uses++);
+            if (id == slug)
+                ++uses;
+            else
+                m_used_ids.try_emplace(id, 1);
+        }
         auto tag = "h" + std::to_string(level);
         out += "<" + tag;
         if (!id.empty())
@@ -1537,11 +1564,13 @@ private:
 
     size_t render_paragraph(std::vector<std::string> const& lines, size_t i, bool tight, std::string& out)
     {
-        // Link reference definitions at the start of a paragraph were collected up front.
-        while (i < lines.size() && parse_reference_definition(lines[i]).has_value())
-            ++i;
-        if (i >= lines.size() || is_blank(lines[i]))
+        // Link reference definitions at the start of a paragraph were collected up front. Whatever follows them is
+        // looked at afresh, since it may start a heading, list or other block.
+        if (parse_reference_definition(lines[i]).has_value()) {
+            while (i < lines.size() && parse_reference_definition(lines[i]).has_value())
+                ++i;
             return i;
+        }
 
         std::string text;
         size_t j = i;
@@ -1587,6 +1616,7 @@ private:
             item.lines.emplace_back(marker->content_offset < first_line.size() ? first_line.substr(marker->content_offset) : std::string_view {});
             bool in_fence = parse_fence_open(item.lines.back()).has_value();
             bool previous_blank = marker->empty;
+            bool has_nested_list = parse_list_marker(item.lines.back()).has_value();
             ++j;
             for (; j < lines.size(); ++j) {
                 std::string_view line = lines[j];
@@ -1600,8 +1630,13 @@ private:
                 }
                 if (indentation(line) >= marker->content_offset) {
                     auto content = line.substr(marker->content_offset);
-                    if (previous_blank && !in_fence && indentation(content) == 0)
+                    // A blank line before more of the item's own blocks makes the list loose. One between the items
+                    // of a list nested in it only makes that nested list loose.
+                    bool continues_nested_list = parse_list_marker(content).has_value() && has_nested_list;
+                    if (previous_blank && !in_fence && indentation(content) == 0 && !continues_nested_list)
                         item.has_internal_blank = true;
+                    if (!in_fence && indentation(content) == 0 && parse_list_marker(content).has_value())
+                        has_nested_list = true;
                     if (parse_fence_open(content).has_value())
                         in_fence = !in_fence;
                     item.lines.emplace_back(content);
