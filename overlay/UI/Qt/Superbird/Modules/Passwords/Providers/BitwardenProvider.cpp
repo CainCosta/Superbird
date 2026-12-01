@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/BitwardenProvider.h>
+#include <UI/Qt/Superbird/Modules/Passwords/QtText.h>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,7 +19,6 @@
 
 #include <curl/curl.h>
 
-#include <chrono>
 #include <mutex>
 #include <thread>
 
@@ -36,22 +37,18 @@ constexpr std::string_view DEVICE_NS = "bitwarden_device";
 constexpr int64_t PENDING_LOGIN_TTL_SECONDS = 15 * 60;
 constexpr std::string_view SESSION_EXPIRED_MESSAGE = "Your Bitwarden session ended. Unlock with your master password to reconnect and sync.";
 
-int64_t now_epoch()
+// Reports a request whose answer is only a yes or a no: a network error, or `failure` with the HTTP status.
+std::function<void(int, std::string, std::string)> ok_or_error_reply(StatusCallback callback, std::string failure)
 {
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-QString to_qstr(std::string_view s)
-{
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-
-std::string from_qstr(QString const& s)
-{
-    auto utf8 = s.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
+    return [callback = std::move(callback), failure = std::move(failure)](int status, std::string, std::string net_err) {
+        if (!callback)
+            return;
+        if (!net_err.empty())
+            return callback(false, net_err);
+        if (status < 200 || status >= 300)
+            return callback(false, failure + " (HTTP " + std::to_string(status) + ").");
+        callback(true, {});
+    };
 }
 
 } // namespace
@@ -189,18 +186,8 @@ std::string BitwardenProvider::ensure_device_identifier()
         m_store.set_meta_string(DEVICE_NS, "device_id", m_device_identifier);
         return m_device_identifier;
     }
-    uint8_t b[16] {};
-    random_bytes(b);
-    static constexpr char HEX[] = "0123456789abcdef";
-    std::string id;
-    for (int i = 0; i < 16; ++i) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            id.push_back('-');
-        id.push_back(HEX[(b[i] >> 4) & 0x0F]);
-        id.push_back(HEX[b[i] & 0x0F]);
-    }
-    m_device_identifier = id;
-    m_store.set_meta_string(DEVICE_NS, "device_id", id);
+    m_device_identifier = random_uuid_string();
+    m_store.set_meta_string(DEVICE_NS, "device_id", m_device_identifier);
     return m_device_identifier;
 }
 
@@ -357,7 +344,7 @@ void BitwardenProvider::cancel_pending_login()
 
 void BitwardenProvider::send_email_code(StatusCallback callback)
 {
-    if (!m_pending_login || now_epoch() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
+    if (!m_pending_login || now_epoch_seconds() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
         clear_pending_login();
         if (callback)
             callback(false, "Sign in again to get a new code.");
@@ -366,20 +353,12 @@ void BitwardenProvider::send_email_code(StatusCallback callback)
     std::string sso_token = m_pending_challenge ? m_pending_challenge->sso_email_2fa_session_token : std::string {};
     auto req = BitwardenProtocol::build_send_email_login_request(
         m_pending_login->endpoints, m_pending_login->email, m_pending_login->master_password_hash, ensure_device_identifier(), sso_token);
-    send_http(req, [callback = std::move(callback)](int status, std::string, std::string net_err) {
-        if (!callback)
-            return;
-        if (!net_err.empty())
-            return callback(false, net_err);
-        if (status < 200 || status >= 300)
-            return callback(false, "Bitwarden couldn't send the code (HTTP " + std::to_string(status) + ").");
-        callback(true, {});
-    });
+    send_http(req, ok_or_error_reply(std::move(callback), "Bitwarden couldn't send the code"));
 }
 
 void BitwardenProvider::resend_new_device_code(StatusCallback callback)
 {
-    if (!m_pending_login || now_epoch() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
+    if (!m_pending_login || now_epoch_seconds() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
         clear_pending_login();
         if (callback)
             callback(false, "Sign in again to get a new code.");
@@ -387,15 +366,7 @@ void BitwardenProvider::resend_new_device_code(StatusCallback callback)
     }
     auto req = BitwardenProtocol::build_resend_new_device_otp_request(
         m_pending_login->endpoints, m_pending_login->email, m_pending_login->master_password_hash, ensure_device_identifier());
-    send_http(req, [callback = std::move(callback)](int status, std::string, std::string net_err) {
-        if (!callback)
-            return;
-        if (!net_err.empty())
-            return callback(false, net_err);
-        if (status < 200 || status >= 300)
-            return callback(false, "Bitwarden couldn't send a new code (HTTP " + std::to_string(status) + ").");
-        callback(true, {});
-    });
+    send_http(req, ok_or_error_reply(std::move(callback), "Bitwarden couldn't send a new code"));
 }
 
 void BitwardenProvider::mark_session_expired(std::string message)
@@ -517,7 +488,7 @@ void BitwardenProvider::reauthenticate(ReconnectMaterial material, StatusCallbac
         }
         m_access_token = tok.access_token;
         m_refresh_token = tok.refresh_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         if (!tok.two_factor_remember_token.empty())
             set_remember_token(server, email, tok.two_factor_remember_token, master_key.get());
         m_session_expired = false;
@@ -664,36 +635,21 @@ void BitwardenProvider::login_with_password(
     send_http(pre_req, [this, region, custom_copy, norm_email, endpoints, pw_copy, two_factor_provider, tf_tok, nd_otp, enable_biometric, remember_device, callback = std::move(callback)](int status, std::string body, std::string net_err) mutable {
         if (!net_err.empty() || status < 200 || status >= 300) {
             cleanse_string(pw_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = !net_err.empty() ? net_err : ("Prelogin failed (HTTP " + std::to_string(status) + ")");
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login(!net_err.empty() ? net_err : ("Prelogin failed (HTTP " + std::to_string(status) + ")"), callback);
             return;
         }
 
         auto kdf = BitwardenProtocol::parse_prelogin_response(body);
         if (!kdf) {
             cleanse_string(pw_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = "Invalid prelogin response from server.";
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login("Invalid prelogin response from server.", callback);
             return;
         }
 
         auto mk = BitwardenCrypto::derive_master_key(pw_copy, norm_email, *kdf);
         if (!mk) {
             cleanse_string(pw_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = "Failed to derive Bitwarden master key.";
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login("Failed to derive Bitwarden master key.", callback);
             return;
         }
 
@@ -703,12 +659,7 @@ void BitwardenProvider::login_with_password(
         mk->clear();
 
         if (!mp_hash || !stretched) {
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = "Failed to compute Bitwarden login hash.";
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login("Failed to compute Bitwarden login hash.", callback);
             return;
         }
 
@@ -716,7 +667,7 @@ void BitwardenProvider::login_with_password(
         bool continuing = m_pending_login && m_pending_login->email == norm_email;
         if (m_pending_login)
             cleanse_string(m_pending_login->master_password_hash);
-        m_pending_login = PendingLogin { endpoints, norm_email, *mp_hash, now_epoch() };
+        m_pending_login = PendingLogin { endpoints, norm_email, *mp_hash, now_epoch_seconds() };
         if (!continuing)
             m_pending_challenge.reset();
         // An abandoned sign-in doesn't keep the login hash around.
@@ -752,12 +703,7 @@ void BitwardenProvider::login_with_password(
         send_http(tok_req, [this, region, custom_copy, norm_email, endpoints, kdf = *kdf, stretched_ptr, enable_biometric, used_remember, callback = std::move(callback)](int tstatus, std::string tbody, std::string tnet_err) mutable {
             if (!tnet_err.empty()) {
                 stretched_ptr->clear();
-                m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-                m_last_error = tnet_err;
-                if (on_changed)
-                    on_changed();
-                if (callback)
-                    callback({ false, std::nullopt, m_last_error });
+                fail_login(tnet_err, callback);
                 return;
             }
 
@@ -791,12 +737,7 @@ void BitwardenProvider::login_with_password(
             stretched_ptr->clear();
             auto user_key = user_key_bytes ? BitwardenSymmetricKey::from_bytes(user_key_bytes->span()) : std::nullopt;
             if (!user_key) {
-                m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-                m_last_error = "Failed to unwrap Bitwarden vault key.";
-                if (on_changed)
-                    on_changed();
-                if (callback)
-                    callback({ false, std::nullopt, m_last_error });
+                fail_login("Failed to unwrap Bitwarden vault key.", callback);
                 return;
             }
 
@@ -810,32 +751,47 @@ void BitwardenProvider::login_with_password(
             m_user_key = std::move(*user_key);
             m_access_token = tok.access_token;
             m_refresh_token = tok.refresh_token;
-            m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+            m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
             m_session_expired = false;
             clear_pending_login();
 
-            if (enable_biometric && Keyring::is_available()) {
-                m_biometric_enabled = store_user_key_in_keyring(m_user_key);
-            } else {
-                delete_user_key_from_keyring();
-                m_biometric_enabled = false;
-            }
-
-            save_persisted_account_config();
-            save_tokens_encrypted();
-
-            m_state = ProviderState::Syncing;
-            m_last_error.clear();
-            if (on_changed)
-                on_changed();
-
-            sync([this, callback = std::move(callback)](bool sync_ok, std::string sync_err) {
-                if (sync_ok)
-                    m_periodic_sync_timer->start();
-                if (callback)
-                    callback({ sync_ok, std::nullopt, sync_err });
-            });
+            finish_login(enable_biometric, std::move(callback));
         });
+    });
+}
+
+void BitwardenProvider::fail_login(std::string error, BitwardenLoginCallback const& callback)
+{
+    m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
+    m_last_error = std::move(error);
+    if (on_changed)
+        on_changed();
+    if (callback)
+        callback({ false, std::nullopt, m_last_error });
+}
+
+void BitwardenProvider::finish_login(bool enable_biometric, BitwardenLoginCallback callback)
+{
+    if (enable_biometric && Keyring::is_available()) {
+        m_biometric_enabled = store_user_key_in_keyring(m_user_key);
+    } else {
+        delete_user_key_from_keyring();
+        m_biometric_enabled = false;
+    }
+
+    save_persisted_account_config();
+    save_tokens_encrypted();
+
+    m_state = ProviderState::Syncing;
+    m_last_error.clear();
+    if (on_changed)
+        on_changed();
+
+    sync([this, callback = std::move(callback)](bool sync_ok, std::string sync_err) {
+        if (sync_ok)
+            m_periodic_sync_timer->start();
+        if (callback)
+            callback({ sync_ok, std::nullopt, sync_err });
     });
 }
 
@@ -871,12 +827,7 @@ void BitwardenProvider::login_with_api_key(
         if (!net_err.empty()) {
             cleanse_string(pw_copy);
             cleanse_string(csec_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = net_err;
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login(net_err, callback);
             return;
         }
 
@@ -884,12 +835,7 @@ void BitwardenProvider::login_with_api_key(
         if (!tok.ok) {
             cleanse_string(pw_copy);
             cleanse_string(csec_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = tok.error;
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, tok.error });
+            fail_login(tok.error, callback);
             return;
         }
 
@@ -907,12 +853,7 @@ void BitwardenProvider::login_with_api_key(
 
         if (!user_key) {
             cleanse_string(csec_copy);
-            m_state = is_configured() ? ProviderState::Locked : ProviderState::Unconfigured;
-            m_last_error = "API key succeeded, but master password failed to unlock vault key.";
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback({ false, std::nullopt, m_last_error });
+            fail_login("API key succeeded, but master password failed to unlock vault key.", callback);
             return;
         }
 
@@ -925,34 +866,14 @@ void BitwardenProvider::login_with_api_key(
             m_encrypted_private_key = tok.private_key;
         m_user_key = std::move(*user_key);
         m_access_token = tok.access_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         m_api_client_id = cid_copy;
         m_api_client_secret = csec_copy;
         cleanse_string(csec_copy);
         m_session_expired = false;
         clear_pending_login();
 
-        if (enable_biometric && Keyring::is_available()) {
-            m_biometric_enabled = store_user_key_in_keyring(m_user_key);
-        } else {
-            delete_user_key_from_keyring();
-            m_biometric_enabled = false;
-        }
-
-        save_persisted_account_config();
-        save_tokens_encrypted();
-
-        m_state = ProviderState::Syncing;
-        m_last_error.clear();
-        if (on_changed)
-            on_changed();
-
-        sync([this, callback = std::move(callback)](bool sync_ok, std::string sync_err) {
-            if (sync_ok)
-                m_periodic_sync_timer->start();
-            if (callback)
-                callback({ sync_ok, std::nullopt, sync_err });
-        });
+        finish_login(enable_biometric, std::move(callback));
     });
 }
 
@@ -1115,7 +1036,7 @@ void BitwardenProvider::sign_out()
 
 void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback)
 {
-    if (!m_access_token.empty() && now_epoch() < m_access_token_expiry) {
+    if (!m_access_token.empty() && now_epoch_seconds() < m_access_token_expiry) {
         if (callback)
             callback(true, {});
         return;
@@ -1180,7 +1101,7 @@ void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, st
         m_access_token = tok.access_token;
         if (!tok.refresh_token.empty())
             m_refresh_token = tok.refresh_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         save_tokens_encrypted();
         finish(true, {});
     });
@@ -1247,7 +1168,7 @@ void BitwardenProvider::apply_sync_result(BitwardenSyncResult const& sync_result
         m_encrypted_private_key = sync_result.encrypted_private_key;
     if (!sync_result.encrypted_org_keys.empty())
         m_encrypted_org_keys = sync_result.encrypted_org_keys;
-    m_last_sync_time = now_epoch();
+    m_last_sync_time = now_epoch_seconds();
     save_persisted_account_config();
 
     m_org_keys = BitwardenProtocol::unwrap_organization_keys(m_encrypted_private_key, m_encrypted_org_keys, m_user_key);
@@ -1538,30 +1459,7 @@ void BitwardenProvider::create_login(NewLogin const& login, WriteCallback callba
             return;
         }
         send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
-            if (!net_err.empty()) {
-                if (callback)
-                    callback(std::nullopt, net_err);
-                return;
-            }
-            auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
-            if (!raw) {
-                if (callback)
-                    callback(std::nullopt, "Bitwarden rejected creating login (HTTP " + std::to_string(status) + ").");
-                return;
-            }
-            remember_cipher(*raw);
-            auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
-            if (!dec) {
-                if (callback)
-                    callback(std::nullopt, "Saved remotely, but failed to decrypt response.");
-                return;
-            }
-            auto summary = dec->summary;
-            m_logins[summary.id] = std::move(*dec);
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback(std::move(summary), {});
+            finish_login_write(status, body, net_err, "creating", "Saved", callback);
         });
     });
 }
@@ -1616,32 +1514,32 @@ void BitwardenProvider::update_login(std::string_view id, UpdatedLogin const& up
             return;
         }
         send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
-            if (!net_err.empty()) {
-                if (callback)
-                    callback(std::nullopt, net_err);
-                return;
-            }
-            auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
-            if (!raw) {
-                if (callback)
-                    callback(std::nullopt, "Bitwarden rejected updating login (HTTP " + std::to_string(status) + ").");
-                return;
-            }
-            remember_cipher(*raw);
-            auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
-            if (!dec) {
-                if (callback)
-                    callback(std::nullopt, "Updated remotely, but failed to decrypt response.");
-                return;
-            }
-            auto summary = dec->summary;
-            m_logins[summary.id] = std::move(*dec);
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback(std::move(summary), {});
+            finish_login_write(status, body, net_err, "updating", "Updated", callback);
         });
     });
+}
+
+void BitwardenProvider::finish_login_write(int status, std::string const& body, std::string const& net_err, std::string_view action, std::string_view done, WriteCallback const& callback)
+{
+    auto fail = [&](std::string error) {
+        if (callback)
+            callback(std::nullopt, std::move(error));
+    };
+    if (!net_err.empty())
+        return fail(net_err);
+    auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
+    if (!raw)
+        return fail("Bitwarden rejected " + std::string(action) + " login (HTTP " + std::to_string(status) + ").");
+    remember_cipher(*raw);
+    auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
+    if (!dec)
+        return fail(std::string(done) + " remotely, but failed to decrypt response.");
+    auto summary = dec->summary;
+    m_logins[summary.id] = std::move(*dec);
+    if (on_changed)
+        on_changed();
+    if (callback)
+        callback(std::move(summary), {});
 }
 
 void BitwardenProvider::clear_decrypted_memory()

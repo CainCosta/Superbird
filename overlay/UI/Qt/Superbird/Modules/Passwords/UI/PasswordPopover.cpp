@@ -5,6 +5,7 @@
  */
 
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
@@ -27,7 +28,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <chrono>
 
 namespace Superbird::Passwords {
 
@@ -48,13 +48,6 @@ QString provider_badge_text(ProviderKind kind)
         return "1P";
     }
     return {};
-}
-
-int64_t now_epoch_seconds()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
 }
 
 } // namespace
@@ -520,13 +513,7 @@ void PasswordPopover::rebuild_logins_content()
                                 m_feedback_label->show();
                                 return;
                             }
-                            std::string code;
-                            if (secret->totp_uri) {
-                                if (auto generated = Totp::generate_from_uri(*secret->totp_uri, now_epoch_seconds()))
-                                    code = generated->code;
-                            } else if (secret->precomputed_totp) {
-                                code = *secret->precomputed_totp;
-                            }
+                            auto code = Totp::current_code(*secret, now_epoch_seconds());
                             if (code.empty()) {
                                 m_feedback_label->setText("Could not generate TOTP code.");
                                 m_feedback_label->show();

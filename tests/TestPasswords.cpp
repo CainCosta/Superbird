@@ -381,6 +381,18 @@ void test_totp_rfc6238()
     auto raw_res = Totp::generate_from_uri("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq", 59);
     assert(raw_res.has_value() && raw_res->code == "287082");
 
+    // The code for a login: its own secret first, else what its provider worked out, else nothing.
+    CredentialSecret with_uri;
+    with_uri.totp_uri = "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    with_uri.precomputed_totp = "999999";
+    assert(Totp::current_code(with_uri, 59) == "287082");
+    with_uri.totp_uri = "not base32!";
+    assert(Totp::current_code(with_uri, 59).empty());
+    CredentialSecret precomputed;
+    precomputed.precomputed_totp = "123456";
+    assert(Totp::current_code(precomputed, 59) == "123456");
+    assert(Totp::current_code(CredentialSecret {}, 59).empty());
+
     std::cout << "  [PASS] Totp (RFC 6238 SHA-1/SHA-256/SHA-512 vectors + otpauth:// + Base32)\n";
 }
 
@@ -624,6 +636,16 @@ void test_csv_transfer()
     auto res_op = CsvTransfer::import_csv(op_csv);
     assert(res_op.detected_format == CsvFormat::OnePassword);
     assert(res_op.logins.size() == 1 && res_op.logins[0].name == "Stripe");
+
+    // Row splitting: CRLF and CR endings, rows of only empty fields dropped, a last row without a newline kept, and
+    // a quote only opens a quoted field at its start.
+    auto rows = CsvTransfer::parse_csv_rows("a,b\r\n,\r\n\rc,\"d\"\"\",e\"f\"\nlast");
+    assert(rows == (std::vector<std::vector<std::string>> { { "a", "b" }, { "c", "d\"", "e\"f\"" }, { "last" } }));
+    assert(CsvTransfer::parse_csv_rows(",\n").empty());
+    assert(CsvTransfer::parse_csv_rows("x,").size() == 1 && CsvTransfer::parse_csv_rows("x,")[0].size() == 2);
+    assert(CsvTransfer::detect_format({ "Title", "Url", "Username", "Password", "OTPAuth" }) == CsvFormat::ApplePasswords);
+    assert(CsvTransfer::detect_format({ "title", "website" }) == CsvFormat::OnePassword);
+    assert(CsvTransfer::detect_format({ "x" }) == CsvFormat::Unknown);
 
     std::cout << "  [PASS] CsvTransfer (Apple Passwords, Chrome, Bitwarden, 1Password + round-trip)\n";
 }
@@ -1411,6 +1433,120 @@ void test_bitwarden_passkeys()
     std::cout << "  [PASS] Bitwarden passkeys (fido2Credentials round trip, credential IDs, updates keep folder/fields/item key/history/passkeys)\n";
 }
 
+// Pins down the exact requests and parsing results the Bitwarden and 1Password code produces today, so that
+// refactors of the request builders and the JSON reader can't change them unnoticed.
+void test_protocol_characterization()
+{
+    using Headers = std::vector<std::pair<std::string, std::string>>;
+    auto us = BitwardenEndpoints::for_region(BitwardenRegion::US);
+    auto custom = BitwardenEndpoints::for_region(BitwardenRegion::Custom, "https://vw.example.com//");
+    assert(custom.identity_url == "https://vw.example.com/identity" && custom.api_url == "https://vw.example.com/api" && custom.vault_url == "https://vw.example.com");
+    auto device = BitwardenProtocol::device_type_code();
+    std::string client_version(BitwardenProtocol::CLIENT_VERSION);
+
+    auto prelogin = BitwardenProtocol::build_prelogin_request(custom, " A@B.c ");
+    assert(prelogin.method == "POST" && prelogin.url == "https://vw.example.com/identity/accounts/prelogin");
+    assert(prelogin.headers == (Headers { { "Content-Type", "application/json" }, { "Accept", "application/json" }, { "Bitwarden-Client-Name", "desktop" }, { "Bitwarden-Client-Version", client_version }, { "Device-Type", device } }));
+    assert(prelogin.body == R"({"email":"a@b.c"})");
+
+    auto form_headers = Headers { { "Content-Type", "application/x-www-form-urlencoded; charset=utf-8" }, { "Accept", "application/json" }, { "Bitwarden-Client-Name", "desktop" }, { "Bitwarden-Client-Version", client_version }, { "Device-Type", device } };
+    auto password = BitwardenProtocol::build_password_token_request(us, "A@B.c", "h+/=", "dev id", "Super bird", std::nullopt, std::nullopt, "123", false);
+    auto password_headers = form_headers;
+    password_headers.push_back({ "Auth-Email", BitwardenCrypto::auth_email_header("a@b.c") });
+    assert(password.method == "POST" && password.url == "https://identity.bitwarden.com/connect/token" && password.headers == password_headers);
+    assert(password.body == "grant_type=password&scope=api%20offline_access&client_id=desktop&deviceType=" + device + "&deviceIdentifier=dev%20id&deviceName=Super%20bird&username=a%40b.c&password=h%2B%2F%3D&newDeviceOtp=123");
+
+    auto api_key = BitwardenProtocol::build_api_key_token_request(us, "user.id", "s e", "dev", "SB");
+    assert(api_key.method == "POST" && api_key.url == "https://identity.bitwarden.com/connect/token" && api_key.headers == form_headers);
+    assert(api_key.body == "grant_type=client_credentials&scope=api&client_id=user.id&client_secret=s%20e&deviceType=" + device + "&deviceIdentifier=dev&deviceName=SB");
+
+    auto refresh = BitwardenProtocol::build_refresh_token_request(us, "r/t");
+    assert(refresh.method == "POST" && refresh.url == "https://identity.bitwarden.com/connect/token" && refresh.headers == form_headers);
+    assert(refresh.body == "grant_type=refresh_token&client_id=desktop&refresh_token=r%2Ft");
+
+    auto sync = BitwardenProtocol::build_sync_request(custom, "tok");
+    assert(sync.method == "GET" && sync.url == "https://vw.example.com/api/sync?excludeDomains=true" && sync.body.empty());
+    assert(sync.headers == (Headers { { "Authorization", "Bearer tok" }, { "Accept", "application/json" }, { "Bitwarden-Client-Name", "desktop" }, { "Bitwarden-Client-Version", client_version }, { "Device-Type", device } }));
+
+    auto anonymous_headers = Headers { { "Content-Type", "application/json; charset=utf-8" }, { "Accept", "application/json" }, { "Bitwarden-Client-Name", "desktop" }, { "Bitwarden-Client-Version", client_version }, { "Device-Type", device }, { "Device-Identifier", "d" } };
+    auto email = BitwardenProtocol::build_send_email_login_request(us, "a@b.c", "h\"", "d");
+    assert(email.method == "POST" && email.headers == anonymous_headers);
+    assert(email.body == R"({"email":"a@b.c","masterPasswordHash":"h\"","deviceIdentifier":"d"})");
+    auto resend = BitwardenProtocol::build_resend_new_device_otp_request(us, "a@b.c", "h", "d");
+    assert(resend.method == "POST" && resend.headers == anonymous_headers && resend.body == R"({"email":"a@b.c","masterPasswordHash":"h"})");
+
+    auto cipher_headers = Headers { { "Authorization", "Bearer tok" }, { "Content-Type", "application/json" }, { "Accept", "application/json" }, { "Bitwarden-Client-Name", "desktop" }, { "Bitwarden-Client-Version", client_version }, { "Device-Type", device } };
+    auto user_key = BitwardenCrypto::generate_symmetric_key();
+    assert(user_key.has_value());
+    NewLogin login;
+    login.name = "Site";
+    login.password = "pw";
+    login.uris.push_back({ "https://a.example", UriMatchType::Host });
+    auto create = BitwardenProtocol::build_create_cipher_request(custom, "tok", login, *user_key);
+    assert(create && create->method == "POST" && create->url == "https://vw.example.com/api/ciphers" && create->headers == cipher_headers);
+    assert(create->body.starts_with(R"({"type":1,"organizationId":null,"folderId":null,"name":"2.)"));
+    assert(create->body.find(R"(","notes":null,"favorite":false,"reprompt":0,"login":{"username":null,"password":"2.)") != std::string::npos);
+    assert(create->body.find(R"(","totp":null,"uris":[{"uri":"2.)") != std::string::npos);
+    assert(create->body.ends_with(R"(","match":1}]}})"));
+    login.favorite = true;
+    login.username = "me";
+    login.notes = "n";
+    login.totp_uri = "otpauth://totp/x?secret=JBSWY3DP";
+    auto update = BitwardenProtocol::build_update_cipher_request(us, "tok", "id/1", login, *user_key);
+    assert(update && update->method == "PUT" && update->url == "https://api.bitwarden.com/ciphers/id%2F1" && update->headers == cipher_headers);
+    assert(update->body.find(R"(","notes":"2.)") != std::string::npos && update->body.find(R"("favorite":true)") != std::string::npos);
+    assert(update->body.find(R"("login":{"username":"2.)") != std::string::npos && update->body.find(R"(","totp":"2.)") != std::string::npos);
+    assert(!BitwardenProtocol::build_update_cipher_request(us, "tok", "", login, *user_key));
+
+    // The server's copy of a cipher is kept as canonical JSON: sorted keys, integral numbers without a fraction,
+    // escapes decoded and written back the same way.
+    auto raw = BitwardenProtocol::parse_single_cipher_response(200, R"( {"Id":"c1","type":1,"Name":"2.x","z":[1.5,-2,1e3,true,null],"a":"\u00e9\ud83d\ude00\u0001\/","a":"dup","Login":{"Uris":[{"Uri":"2.u","Match":7},{"uri":"2.v","match":"3"},{"uri":""}]},"deletedDate":null} )");
+    assert(raw.has_value());
+    assert(raw->raw_json == "{\"Id\":\"c1\",\"Login\":{\"Uris\":[{\"Match\":7,\"Uri\":\"2.u\"},{\"match\":\"3\",\"uri\":\"2.v\"},{\"uri\":\"\"}]},\"Name\":\"2.x\",\"a\":\"\xc3\xa9\xf0\x9f\x98\x80\\u0001/\",\"deletedDate\":null,\"type\":1,\"z\":[1.5,-2,1000,true,null]}");
+    assert(raw->id == "c1" && raw->encrypted_name == "2.x" && !raw->deleted);
+    assert(raw->uris.size() == 2 && raw->uris[0].match_type == UriMatchType::BaseDomain && raw->uris[1].match_type == UriMatchType::Exact);
+    assert(!BitwardenProtocol::parse_single_cipher_response(200, R"({"id":"c1"} x)"));
+    // A lone high surrogate is kept as its own (CESU-8) bytes; a broken pair is refused.
+    auto lone = BitwardenProtocol::parse_single_cipher_response(200, "{\"id\":\"\\ud83dA\"}");
+    assert(lone && lone->id == std::string("\xed\xa0\xbd") + "A");
+    assert(!BitwardenProtocol::parse_single_cipher_response(200, "{\"id\":\"\\ud83d\\u0041\"}"));
+    assert(!BitwardenProtocol::parse_single_cipher_response(404, R"({"id":"c1"})"));
+    auto deleted = BitwardenProtocol::parse_sync_response(200, R"({"Ciphers":[{"id":"a","type":1,"deletedDate":"2026-01-01"},{"id":"b","type":"1"},{"id":"c","type":2},{"type":1}]})");
+    assert(deleted.ok && deleted.ciphers.size() == 1 && deleted.ciphers[0].id == "b");
+
+    // Key casing varies between Bitwarden and Vaultwarden; numbers may arrive as strings.
+    auto kdf = BitwardenProtocol::parse_prelogin_response(R"({"KDF":1,"KdfIterations":"3","kdfmemory":32})");
+    assert(kdf && kdf->type == BitwardenKdfType::Argon2id && kdf->iterations == 3 && kdf->memory_mb == 32 && kdf->parallelism == 4);
+    assert(!BitwardenProtocol::parse_prelogin_response(R"({"kdf":0,"kdfIterations":"3x"})"));
+    assert(!BitwardenProtocol::parse_prelogin_response(R"({"kdf":2,"kdfIterations":3})"));
+    auto token = BitwardenProtocol::parse_token_response(200, R"({"ACCESS_TOKEN":"a","expires_in":10.9,"kdf":1})");
+    assert(token.ok && token.access_token == "a" && token.expires_in == 10 && token.kdf.type == BitwardenKdfType::Argon2id && token.kdf.iterations == 600000);
+    auto bad = BitwardenProtocol::parse_token_response(401, "nope");
+    assert(!bad.ok && bad.error == "Invalid JSON response from Bitwarden identity server (HTTP 401)");
+    auto rejected = BitwardenProtocol::parse_token_response(400, R"({"error":"invalid_client"})");
+    assert(rejected.credentials_rejected && rejected.error == "invalid_client");
+    auto generic = BitwardenProtocol::parse_token_response(400, R"({})");
+    assert(!generic.credentials_rejected && generic.error == "Authentication failed (HTTP 400)");
+
+    // 1Password's keys are matched exactly, unlike Bitwarden's.
+    auto items = OnePasswordParser::parse_item_list(R"([{"id":"x","Title":"T","title":"\ud83d\ude00 A","title":"dup","tags":["favorite"],"urls":[{"href":""},{"Href":"h"},3]},{"id":""},7])");
+    assert(items && items->size() == 1);
+    assert((*items)[0].name == "\xf0\x9f\x98\x80 A" && (*items)[0].favorite && (*items)[0].uris.empty() && (*items)[0].provider_account_id == "1password");
+    assert(!OnePasswordParser::parse_item_list(R"({"id":"x"})"));
+    assert(!OnePasswordParser::parse_item_list(R"([] [])"));
+    auto detail = OnePasswordParser::parse_item_detail(R"({"additional_information":"fallback","fields":[{"id":"password","type":"concealed","value":"p"},{"id":"PASSWORD","type":"CONCEALED","value":"q"},{"purpose":"notes","value":""}]})");
+    assert(detail && detail->username == "fallback" && detail->password == "p" && !detail->notes.has_value());
+
+    // Device identifiers and Local Vault item ids: random, lowercase 8-4-4-4-12 hex.
+    auto uuid = random_uuid_string();
+    assert(uuid.size() == 36 && uuid[8] == '-' && uuid[13] == '-' && uuid[18] == '-' && uuid[23] == '-');
+    for (size_t i = 0; i < uuid.size(); ++i)
+        assert(uuid[i] == '-' ? (i == 8 || i == 13 || i == 18 || i == 23) : ((uuid[i] >= '0' && uuid[i] <= '9') || (uuid[i] >= 'a' && uuid[i] <= 'f')));
+    assert(random_uuid_string() != uuid);
+
+    std::cout << "  [PASS] Protocol characterization (Bitwarden request shapes, canonical cipher JSON, JSON casing rules)\n";
+}
+
 int main()
 {
     std::cout << "Running TestPasswords...\n";
@@ -1429,6 +1565,7 @@ int main()
     test_bitwarden_two_factor_details();
     test_bitwarden_passkeys();
     test_mock_bitwarden_server_e2e();
+    test_protocol_characterization();
     std::cout << "All TestPasswords checks passed!\n";
     return 0;
 }
