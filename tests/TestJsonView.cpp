@@ -64,7 +64,7 @@ int main()
     {
         auto result = render(R"J(["https://ladybird.org/x?y=1&z", "javascript:alert(1)"])J");
         CHECK(result.has_value());
-        CHECK(has(result->tree_html, "<a class=\"json-string\" href=\"https://ladybird.org/x?y=1&amp;z\">"));
+        CHECK(has(result->tree_html, "<a class=\"json-string\" href=\"https://ladybird.org/x?y=1&amp;z\" rel=\"noreferrer\">"));
         CHECK(!has(result->tree_html, "href=\"javascript"));
     }
 
@@ -83,6 +83,34 @@ int main()
         std::string ok(200, '[');
         ok += std::string(200, ']');
         CHECK(render(ok).has_value());
+    }
+
+    // A budget stops the layout before it grows without bound, and says why; without a tree, only the text is built.
+    {
+        using Superbird::JsonView::Failure;
+        using Superbird::JsonView::Options;
+        std::string nested(200, '[');
+        for (int i = 0; i < 1000; ++i)
+            nested += "1,";
+        nested += "1";
+        nested += std::string(200, ']');
+        Options tight;
+        tight.max_pretty_size = nested.size() * 8;
+        auto result = Superbird::JsonView::render(nested, tight);
+        CHECK(!result.rendering.has_value());
+        CHECK(result.failure == Failure::TooLarge);
+
+        auto deep = Superbird::JsonView::render(std::string(1000, '[') + std::string(1000, ']'), Options {});
+        CHECK(!deep.rendering.has_value() && deep.failure == Failure::TooDeep);
+        auto invalid = Superbird::JsonView::render("[1,]", Options {});
+        CHECK(!invalid.rendering.has_value() && invalid.failure == Failure::Invalid);
+
+        Options no_tree;
+        no_tree.build_tree = false;
+        auto text_only = Superbird::JsonView::render(R"J({"a": [1, {"b": null}]})J", no_tree);
+        CHECK(text_only.rendering.has_value());
+        CHECK(text_only.rendering->tree_html.empty());
+        CHECK(text_only.rendering->pretty_text == "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    }\n  ]\n}\n");
     }
 
     if (failures != 0) {

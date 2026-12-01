@@ -37,6 +37,12 @@ namespace {
 constexpr size_t max_tree_source_size = 2 * MiB;
 // Bigger still, and the viewer steps aside for plain text, which is all a document that size can usefully be.
 constexpr size_t max_viewer_source_size = 32 * MiB;
+// Indenting can make the formatted text far bigger than the source (a deeply nested array of numbers grows by hundreds
+// of times), so laying out stops once the formatted text outgrows the source by this much, and the page shows the raw
+// text. A tree whose markup passes its cap (a long flat array, say, at tens of bytes of markup per value) would take
+// many seconds to build (a 32 MiB tree took about seven), so the page opens on the formatted text instead.
+constexpr size_t max_pretty_growth = 8;
+constexpr size_t max_tree_html_size = 8 * MiB;
 
 constexpr auto page_shell = u""
                             "<!DOCTYPE html>"
@@ -130,8 +136,11 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
         return;
 
     auto filename = url.basename();
+    // A URL with no file name (an API's root, say) is named for its host, so a query or a token in it isn't shown.
     if (filename.is_empty())
-        filename = url.serialize().to_byte_string();
+        filename = url.serialized_host();
+    if (filename.is_empty())
+        filename = "JSON"sv;
     auto filename_utf16 = Utf16String::from_utf8_with_replacement_character(filename);
     MUST(name->set_text_content(filename_utf16));
     MUST(document.set_title(filename_utf16));
@@ -151,21 +160,46 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     };
 
     auto json_view = json.bytes_as_string_view();
-    auto rendering = ::Superbird::JsonView::render(std::string_view { json_view.characters_without_null_termination(), json_view.length() });
+    bool build_tree = json_view.length() <= max_tree_source_size;
+    ::Superbird::JsonView::Options options;
+    options.build_tree = build_tree;
+    options.max_tree_size = max_tree_html_size;
+    options.max_pretty_size = json_view.length() * max_pretty_growth + 1 * MiB;
+    std::string_view source { json_view.characters_without_null_termination(), json_view.length() };
+    auto result = ::Superbird::JsonView::render(source, options);
+    // A tree too big to show is dropped, and the formatted text tried on its own.
+    if (!result.rendering.has_value() && result.failure == ::Superbird::JsonView::Failure::TooLarge && build_tree) {
+        build_tree = false;
+        options.build_tree = false;
+        result = ::Superbird::JsonView::render(source, options);
+    }
+    auto& rendering = result.rendering;
     if (!rendering.has_value()) {
-        // Not JSON after all: show it as it came, and say why there is no tree, on every view including the one it
-        // opens on.
-        constexpr auto message = u"This isn't valid JSON, so it's shown as it came."sv;
-        add_note(document, *tree, message, true);
-        add_note(document, *pretty_section, message, true);
-        add_note(document, *raw_section, message, true);
+        // No views to build: show it as it came, and say why on every view, including the one it opens on.
+        Utf16View message;
+        bool is_error = false;
+        switch (result.failure) {
+        case ::Superbird::JsonView::Failure::Invalid:
+            message = u"This isn't valid JSON, so it's shown as it came."sv;
+            is_error = true;
+            break;
+        case ::Superbird::JsonView::Failure::TooDeep:
+            message = u"This JSON nests too deeply to lay out, so it's shown as it came."sv;
+            break;
+        case ::Superbird::JsonView::Failure::TooLarge:
+            message = u"This JSON is too big to lay out, so it's shown as it came."sv;
+            break;
+        }
+        add_note(document, *tree, message, is_error);
+        add_note(document, *pretty_section, message, is_error);
+        add_note(document, *raw_section, message, is_error);
         select(u"superbird-json-show-raw"sv);
         return;
     }
 
     MUST(pretty->set_text_content(Utf16String::from_utf8_with_replacement_character(StringView { rendering->pretty_text.data(), rendering->pretty_text.size() }, Utf16String::WithBOMHandling::No)));
 
-    if (json_view.length() > max_tree_source_size) {
+    if (!build_tree) {
         // The note goes on the formatted view too, since that's the one the page opens on.
         constexpr auto message = u"This file is too big for the tree. The formatted view shows all of it."sv;
         add_note(document, *tree, message, false);

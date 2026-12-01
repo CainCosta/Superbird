@@ -59,10 +59,13 @@ void append_utf8(std::string& out, uint32_t code_point)
 
 class Renderer {
 public:
-    explicit Renderer(std::string_view source)
+    Renderer(std::string_view source, Options const& options)
         : m_source(source)
+        , m_options(options)
     {
     }
+
+    Failure failure() const { return m_failure; }
 
     // Two passes: the first learns how many members each object and array has, so the second can write the count
     // into each one's summary as it goes, without editing the output afterwards.
@@ -70,6 +73,9 @@ public:
     {
         if (!run_pass())
             return {};
+        // Without a tree there are no counts to write, so one pass is enough.
+        if (!m_options.build_tree)
+            return Rendering { {}, std::move(m_pretty) };
         m_position = 0;
         m_tree.clear();
         m_pretty.clear();
@@ -264,8 +270,17 @@ private:
     // value belongs to.
     bool value(std::optional<std::string> const& key, int depth)
     {
-        if (depth > max_depth)
+        if (depth > max_depth) {
+            m_failure = Failure::TooDeep;
             return false;
+        }
+        if (m_tree.size() > m_options.max_tree_size || m_pretty.size() > m_options.max_pretty_size) {
+            m_failure = Failure::TooLarge;
+            return false;
+        }
+        // Without a tree, its markup is still written as the value is parsed, but only one value's worth is kept.
+        if (!m_options.build_tree)
+            m_tree.clear();
         skip_whitespace();
         if (m_position >= m_source.size())
             return false;
@@ -285,7 +300,7 @@ private:
             if (looks_like_url(*text)) {
                 m_tree += "<a class=\"json-string\" href=\"";
                 append_escaped(m_tree, *text);
-                m_tree += "\">&quot;";
+                m_tree += "\" rel=\"noreferrer\">&quot;";
                 append_escaped(m_tree, *text);
                 m_tree += "&quot;</a>";
             } else {
@@ -360,12 +375,12 @@ private:
             m_tree += "</span>: ";
         }
         auto index = m_next_container++;
-        if (!m_have_counts)
+        if (m_options.build_tree && !m_have_counts)
             m_counts.push_back(0);
         m_tree += "<span class=\"json-brace\">";
         m_tree += open;
         m_tree += "</span><span class=\"json-count\">";
-        if (m_have_counts) {
+        if (m_options.build_tree && m_have_counts) {
             auto known = m_counts[index];
             m_tree += std::to_string(known) + (is_object ? (known == 1 ? " key" : " keys") : (known == 1 ? " item" : " items"));
         }
@@ -410,7 +425,7 @@ private:
         }
         m_pretty += close;
 
-        if (!m_have_counts)
+        if (m_options.build_tree && !m_have_counts)
             m_counts[index] = count;
         m_tree += "</ul><span class=\"json-brace\">";
         m_tree += close;
@@ -419,6 +434,8 @@ private:
     }
 
     std::string_view m_source;
+    Options m_options;
+    Failure m_failure { Failure::Invalid };
     size_t m_position { 0 };
     std::string m_tree;
     std::string m_pretty;
@@ -429,11 +446,20 @@ private:
 
 }
 
-std::optional<Rendering> render(std::string_view json)
+Result render(std::string_view json, Options const& options)
 {
     if (json.starts_with("\xEF\xBB\xBF"))
         json.remove_prefix(3);
-    return Renderer(json).run();
+    Renderer renderer(json, options);
+    auto rendering = renderer.run();
+    if (rendering.has_value())
+        return { std::move(rendering), Failure::Invalid };
+    return { {}, renderer.failure() };
+}
+
+std::optional<Rendering> render(std::string_view json)
+{
+    return render(json, Options {}).rendering;
 }
 
 }
