@@ -192,8 +192,11 @@ static bool match_pattern_matches(std::string_view pattern, SplitUrl const& url)
     if (auto colon = host.rfind(':'); colon != std::string::npos && (bracket == std::string::npos || colon > bracket)) {
         port = host.substr(colon + 1);
         host = host.substr(0, colon);
-        if ((lower(scheme) == "http" && *port == "80") || (lower(scheme) == "https" && *port == "443"))
+        // NB: Against the address's scheme, which the pattern's matched above, so "*://host:443/" names https's own.
+        if ((url.scheme == "http" && *port == "80") || (url.scheme == "https" && *port == "443"))
             port = std::string {};
+        else if (*port != "*")
+            port = std::to_string(std::strtoul(port->c_str(), nullptr, 10));
     }
     if (port.has_value() && *port != "*" && *port != url.port)
         return false;

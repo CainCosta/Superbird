@@ -52,9 +52,17 @@ enum class Audience : uint8_t {
 };
 
 struct Outcome {
+    Outcome(int64_t id_ = 0, std::string error_ = {})
+        : id(id_)
+        , error(std::move(error_))
+    {
+    }
+
     int64_t id { 0 };
     // Why the change was refused, in words for the person. Empty when it went through.
     std::string error;
+    // Why a change that went through may not last, such as when it could not be written to disk. Empty otherwise.
+    std::string warning;
     bool ok() const { return error.empty(); }
 };
 

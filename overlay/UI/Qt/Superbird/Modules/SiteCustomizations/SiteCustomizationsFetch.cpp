@@ -32,9 +32,9 @@ static size_t write_chunk(char* data, size_t size, size_t count, void* user)
     return total;
 }
 
-void fetch_text(std::string url, std::function<void(bool, std::string)> callback)
+void fetch_text(std::string url, std::function<void(bool, std::string)> callback, bool https_only)
 {
-    std::thread([url = std::move(url), callback = std::move(callback)]() mutable {
+    std::thread([url = std::move(url), callback = std::move(callback), https_only]() mutable {
         std::string body;
         std::string error;
         bool ok = false;
@@ -48,8 +48,9 @@ void fetch_text(std::string url, std::function<void(bool, std::string)> callback
             curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
-            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+            // NB: A library read over https must not be sent on to http by a redirect.
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, https_only ? "https" : "http,https");
+            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, https_only ? "https" : "http,https");
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
 #ifdef CURLSSLOPT_NATIVE_CA
@@ -110,6 +111,8 @@ std::vector<Pin> pins_of(std::string const& url, bool& unreadable)
     if (hash == std::string::npos)
         return pins;
     auto fragment = QByteArray::fromStdString(url.substr(hash + 1));
+    fragment.replace(';', ',');
+    bool weak_only = false;
     for (auto const& part : fragment.split(',')) {
         auto equals = part.indexOf('=');
         auto dash = part.indexOf('-');
@@ -125,14 +128,20 @@ std::vector<Pin> pins_of(std::string const& url, bool& unreadable)
             algorithm = QCryptographicHash::Sha384;
         else if (name == "sha512")
             algorithm = QCryptographicHash::Sha512;
-        if (!algorithm.has_value())
+        if (!algorithm.has_value()) {
+            // NB: md5 and sha1 can be forged, so they pin nothing; a file pinned only with them is refused.
+            if (name == "md5" || name == "sha1" || name == "sha-1")
+                weak_only = true;
             continue;
+        }
         if (value.isEmpty()) {
             unreadable = true;
             continue;
         }
         pins.push_back({ *algorithm, value });
     }
+    if (pins.empty() && weak_only)
+        unreadable = true;
     return pins;
 }
 
@@ -148,7 +157,7 @@ std::optional<std::string> check_library(std::string const& url, std::string con
     bool unreadable = false;
     auto pins = pins_of(url, unreadable);
     if (unreadable)
-        return "Its address names a hash Superbird cannot read.";
+        return "Its address pins it with a hash Superbird cannot read or does not trust (use sha256, sha384 or sha512).";
     for (auto const& pin : pins) {
         if (!matches_pin(pin, body))
             return "It is not the file its address pins with a hash, so it may have been changed.";
@@ -174,11 +183,7 @@ struct Gathering : std::enable_shared_from_this<Gathering> {
             done(true, std::move(found), {});
             return;
         }
-        // NB: Only over https, so what is read is what the site serves, not what someone on the way put there.
-        if (!wanted[index].starts_with("https://")) {
-            done(false, {}, "The library " + wanted[index] + " is not an https address. Superbird reads libraries only over https.");
-            return;
-        }
+        // A library the person already holds is used as kept, whatever its address.
         for (auto const& library : held) {
             if (library.first == wanted[index]) {
                 found.push_back(library);
@@ -186,8 +191,14 @@ struct Gathering : std::enable_shared_from_this<Gathering> {
                 return;
             }
         }
+        // NB: Only over https, so what is read is what the site serves, not what someone on the way put there.
+        if (!wanted[index].starts_with("https://")) {
+            done(false, {}, "The library " + wanted[index] + " is not an https address. Superbird reads libraries only over https.");
+            return;
+        }
         auto address = wanted[index].substr(0, wanted[index].find('#'));
-        fetch_text(address, [self = shared_from_this(), index](bool ok, std::string text) {
+        fetch_text(
+            address, [self = shared_from_this(), index](bool ok, std::string text) {
             if (!ok) {
                 self->done(false, {}, "The library " + self->wanted[index] + " could not be read: " + text);
                 return;
@@ -203,7 +214,8 @@ struct Gathering : std::enable_shared_from_this<Gathering> {
             }
             self->found.emplace_back(self->wanted[index], std::move(text));
             self->step(index + 1);
-        });
+        },
+            true);
     }
 };
 

@@ -40,7 +40,8 @@ private:
     void restore(JsonValue const&);
     void export_item(JsonValue const&);
     void try_on_tab(JsonValue const&);
-    void stop_trial();
+    // Ends the try in progress: any one when the person presses Stop trying, otherwise only this page's own.
+    void stop_trial(bool by_person);
     void say(String message, bool is_error);
 
     size_t m_observer_id { 0 };
@@ -52,8 +53,7 @@ private:
     u64 m_save_generation { 0 };
     u64 m_install_generation { 0 };
     u64 m_try_generation { 0 };
-    // The tab a script being tried from this page was run on, reloaded when the try ends.
-    QPointer<Ladybird::Tab> m_trial_tab;
+    u64 m_restore_generation { 0 };
 };
 
 }

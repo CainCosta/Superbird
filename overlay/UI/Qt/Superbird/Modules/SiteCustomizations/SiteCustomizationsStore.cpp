@@ -132,8 +132,11 @@ void Store::load()
             auto made_by = row.read_text("made_by"sv, MAXIMUM_SHORT_TEXT_BYTES);
             auto created_at = row.read_integer<i64>("created_at"sv);
             auto updated_at = row.read_integer<i64>("updated_at"sv);
-            if (id.is_error() || kind.is_error() || source.is_error() || enabled.is_error() || made_by.is_error() || created_at.is_error() || updated_at.is_error())
+            if (id.is_error() || kind.is_error() || source.is_error() || enabled.is_error() || made_by.is_error() || created_at.is_error() || updated_at.is_error()) {
+                // NB: A row that is kept but not understood must not be written over.
+                m_can_write = false;
                 return {};
+            }
             Item item;
             item.id = id.value();
             item.kind = kind.value() == "script"sv ? Kind::Script : Kind::Theme;
@@ -167,14 +170,18 @@ void Store::load()
             auto source = row.read_text("source"sv, MAXIMUM_TEXT_BYTES);
             auto made_by = row.read_text("made_by"sv, MAXIMUM_SHORT_TEXT_BYTES);
             auto made_at = row.read_integer<i64>("made_at"sv);
-            if (id.is_error() || item_id.is_error() || source.is_error() || made_by.is_error() || made_at.is_error())
+            if (id.is_error() || item_id.is_error() || source.is_error() || made_by.is_error() || made_at.is_error()) {
+                m_can_write = false;
                 return {};
+            }
             if (auto* item = item_for(item_id.value()))
                 item->versions.push_back({ id.value(), to_std_string(source.value()), to_std_string(made_by.value()), made_at.value() });
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the versions: {}", result.error());
+        m_can_write = false;
+    }
 
     result = m_database->try_execute_bound_statement(
         m_statements.select_libraries,
@@ -183,14 +190,18 @@ void Store::load()
             auto item_id = row.read_integer<i64>("item_id"sv);
             auto url = row.read_text("url"sv, MAXIMUM_SHORT_TEXT_BYTES * 4);
             auto body = row.read_text("body"sv, MAXIMUM_TEXT_BYTES);
-            if (item_id.is_error() || url.is_error() || body.is_error())
+            if (item_id.is_error() || url.is_error() || body.is_error()) {
+                m_can_write = false;
                 return {};
+            }
             if (auto* item = item_for(item_id.value()))
                 item->libraries.emplace_back(to_std_string(url.value()), to_std_string(body.value()));
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the libraries: {}", result.error());
+        m_can_write = false;
+    }
 
     m_model.load(move(items));
 }
@@ -201,7 +212,7 @@ Optional<std::string> Store::persist(int64_t id)
     if (!m_database || !item)
         return {};
     if (!m_can_write)
-        return std::string("Superbird could not read its file of themes and scripts when it started, so this change is kept only until you quit.");
+        return std::string("Superbird could not read all of its file of themes and scripts when it started, so this change is kept only until you quit.");
 
     // NB: One transaction, so that a failed write leaves the item as it was rather than cut short.
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
@@ -257,8 +268,9 @@ Outcome Store::persisted(Outcome outcome)
         return outcome;
     auto problem = persist(outcome.id);
     notify();
+    // NB: The change is made and applied either way, so the caller goes on; it tells the person it may not last.
     if (problem.has_value())
-        outcome.error = problem.release_value();
+        outcome.warning = problem.release_value();
     return outcome;
 }
 

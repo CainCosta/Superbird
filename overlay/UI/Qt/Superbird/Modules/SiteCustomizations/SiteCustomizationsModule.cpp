@@ -46,6 +46,8 @@ static Optional<SiteCustomizationsModule::Draft> s_draft;
 static QPointer<Ladybird::Tab> s_last_web_tab;
 static std::vector<Sc::Entry> s_trial;
 static Optional<int64_t> s_trial_replacing;
+static void const* s_trial_owner { nullptr };
+static std::vector<QPointer<Ladybird::Tab>> s_trial_script_tabs;
 static u64 s_next_pending_id { 1 };
 
 static bool is_web_page(URL::URL const& url)
@@ -111,11 +113,26 @@ void SiteCustomizationsModule::publish()
         String::from_utf8_with_replacement_character(StringView { for_private.data(), for_private.size() }));
 }
 
-void SiteCustomizationsModule::set_trial(std::vector<Sc::Entry> entries, Optional<int64_t> replacing)
+void SiteCustomizationsModule::set_trial(std::vector<Sc::Entry> entries, Optional<int64_t> replacing, void const* owner, Ladybird::Tab* script_tab)
 {
+    auto earlier_tabs = std::exchange(s_trial_script_tabs, {});
     s_trial = AK::move(entries);
     s_trial_replacing = s_trial.empty() ? Optional<int64_t> {} : replacing;
+    s_trial_owner = s_trial.empty() ? nullptr : owner;
+    if (script_tab && !s_trial.empty())
+        s_trial_script_tabs.push_back(script_tab);
     publish();
+    // NB: A script tried earlier already ran in its page, so only a reload takes it away; the tab the new try runs on
+    //     is reloaded by whoever started it.
+    for (auto const& tab : earlier_tabs) {
+        if (tab && tab.data() != script_tab)
+            tab->view().reload();
+    }
+}
+
+void const* SiteCustomizationsModule::trial_owner()
+{
+    return s_trial_owner;
 }
 
 std::vector<Sc::Entry> SiteCustomizationsModule::trial_entries(Sc::Parsed const& parsed, std::string composed)
@@ -511,6 +528,7 @@ void SiteCustomizationsModule::install_current_page()
 
 void SiteCustomizationsModule::open_page(Optional<Draft> draft)
 {
+    auto has_draft = draft.has_value();
     set_draft(AK::move(draft));
     // An open Themes and Scripts tab of this window is shown and told what changed, rather than a second one opened.
     auto page = URL::URL::about("customizations"_string);
@@ -519,7 +537,12 @@ void SiteCustomizationsModule::open_page(Optional<Draft> draft)
         if (!tab || !tab->is_loaded() || tab->url().scheme() != "about"sv || tab->url().serialize() != page.serialize())
             continue;
         m_window.tab_widget().set_current_tab(tab);
-        SiteCustomizationsPage::refresh_open_pages();
+        // NB: A new file goes to this tab's page alone, which takes it when it loads again; a file to review is
+        //     shown by every open page.
+        if (has_draft)
+            tab->view().reload();
+        else
+            SiteCustomizationsPage::refresh_open_pages();
         return;
     }
     m_window.new_tab_from_url(page, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());

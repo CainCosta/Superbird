@@ -70,8 +70,11 @@ public:
 
     // A file being tried: it applies to every normal window until it is cleared, and is never saved. When it is an edit
     // of a kept item, `replacing` names the item, which stands aside while the edit is tried.
-    static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>, Optional<int64_t> replacing = {});
+    // `owner` is who started it, and `script_tab` the tab a script was run on: a script already ran in its page, so the
+    // tab is reloaded when the try ends or another one replaces it.
+    static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>, Optional<int64_t> replacing = {}, void const* owner = nullptr, Ladybird::Tab* script_tab = nullptr);
     static bool has_trial();
+    static void const* trial_owner();
     // What to try for a file: one entry per theme section, or one for a script. `composed` is the script's code from
     // compose_script, and unused for a theme.
     static std::vector<Web::Superbird::SiteCustomization::Entry> trial_entries(Web::Superbird::SiteCustomization::Parsed const&, std::string composed);

@@ -112,23 +112,21 @@ SiteCustomizationsPage::SiteCustomizationsPage(u64 web_ui_id, WebView::IsPrivate
     open_pages().append(this);
 }
 
-void SiteCustomizationsPage::stop_trial()
+void SiteCustomizationsPage::stop_trial(bool by_person)
 {
     // NB: A try whose libraries are still being read never starts.
     ++m_try_generation;
-    auto tab = m_trial_tab;
-    m_trial_tab = nullptr;
     if (!SiteCustomizationsModule::has_trial())
         return;
+    if (!by_person && SiteCustomizationsModule::trial_owner() != this)
+        return;
+    // The module reloads the tab a script was tried on.
     SiteCustomizationsModule::set_trial({});
-    // A script has already run in the page it was tried on, so only a reload of that page takes it away.
-    if (tab)
-        tab->view().reload();
 }
 
 SiteCustomizationsPage::~SiteCustomizationsPage()
 {
-    stop_trial();
+    stop_trial(false);
     Store::the().remove_observer(m_observer_id);
     open_pages().remove_all_matching([this](auto* page) { return page == this; });
 }
@@ -157,7 +155,7 @@ void SiteCustomizationsPage::received_message(String const& name, JsonValue cons
     } else if (name == "try"sv) {
         try_on_tab(data);
     } else if (name == "stopTry"sv) {
-        stop_trial();
+        stop_trial(true);
     } else if (name == "installPending"sv) {
         install_pending(data);
     } else if (name == "cancelPending"sv) {
@@ -313,13 +311,12 @@ void SiteCustomizationsPage::save(JsonValue const& data)
             say(to_string(outcome.error), true);
             return;
         }
-        if (auto stored = store.set_libraries(outcome.id, AK::move(libraries)); !stored.ok()) {
-            say(to_string(stored.error), true);
-            return;
-        }
+        auto stored = store.set_libraries(outcome.id, AK::move(libraries));
         JsonObject saved;
         saved.set("id"sv, outcome.id);
         send_message("saved"_string, move(saved));
+        if (auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning; !warning.empty())
+            say(to_string(warning), true);
     });
 }
 
@@ -364,7 +361,8 @@ void SiteCustomizationsPage::install_pending(JsonValue const& data)
         }
         auto stored = store.set_libraries(outcome.id, AK::move(libraries));
         SiteCustomizationsModule::set_pending({});
-        send_state(stored.ok() ? "Installed."_string : to_string(stored.error));
+        auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
+        send_state(warning.empty() ? "Installed."_string : to_string("Installed. " + warning));
     });
 }
 
@@ -382,22 +380,29 @@ void SiteCustomizationsPage::restore(JsonValue const& data)
         return;
     }
     send_item(data);
+    if (!outcome.warning.empty())
+        say(to_string(outcome.warning), true);
     auto const* item = store.model().find(*id);
     if (!item || item->kind != Kind::Script)
         return;
     auto parsed = Sc::parse(item->kind, item->source);
     if (!parsed.error.empty())
         return;
-    auto generation = ++m_save_generation;
-    gather_libraries(parsed.requires_, item->libraries, [this, alive = std::weak_ptr<bool>(m_alive), generation, id = *id](bool ok, Libraries libraries, std::string error) {
-        if (alive.expired() || generation != m_save_generation)
+    auto generation = ++m_restore_generation;
+    auto restored_at = item->updated_at_ms;
+    gather_libraries(parsed.requires_, item->libraries, [this, alive = std::weak_ptr<bool>(m_alive), generation, id = *id, restored_at](bool ok, Libraries libraries, std::string error) {
+        if (alive.expired() || generation != m_restore_generation)
+            return;
+        // NB: Not for a version changed since, whose libraries are its own.
+        auto const* now = Store::the().model().find(id);
+        if (!now || now->updated_at_ms != restored_at)
             return;
         if (!ok) {
             say(to_string("Restored, but " + error + " The script runs without it until it can be read."), true);
             return;
         }
-        if (auto stored = Store::the().set_libraries(id, AK::move(libraries)); !stored.ok())
-            say(to_string(stored.error), true);
+        if (auto stored = Store::the().set_libraries(id, AK::move(libraries)); !stored.warning.empty())
+            say(to_string(stored.warning), true);
     });
 }
 
@@ -451,18 +456,16 @@ void SiteCustomizationsPage::try_on_tab(JsonValue const& data)
 
     auto start = [this, kind = *kind, replacing](Sc::Parsed parsed, std::string composed) {
         auto entries = SiteCustomizationsModule::trial_entries(parsed, AK::move(composed));
-        SiteCustomizationsModule::set_trial(AK::move(entries), replacing);
-        m_trial_tab = nullptr;
-        if (kind == Kind::Script) {
-            if (auto* tab = SiteCustomizationsModule::last_web_tab()) {
-                m_trial_tab = tab;
-                tab->view().reload();
-            }
-        }
+        auto* tab = kind == Kind::Script ? SiteCustomizationsModule::last_web_tab() : nullptr;
+        SiteCustomizationsModule::set_trial(AK::move(entries), replacing, this, tab);
+        if (tab)
+            tab->view().reload();
         say("Trying it on the pages it names. Nothing is saved until you press Save."_string, false);
     };
 
     if (*kind == Kind::Theme) {
+        // NB: Counts as a try, so a script try still reading its libraries does not replace this one.
+        ++m_try_generation;
         start(AK::move(parsed), {});
         return;
     }
