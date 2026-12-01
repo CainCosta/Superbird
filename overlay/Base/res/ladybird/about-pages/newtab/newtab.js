@@ -193,6 +193,9 @@ function setOneOffEngine(engine) {
     const fallback = defaultEngine();
     state.oneOffEngine = engine && fallback && engine.name === fallback.name ? null : engine;
     renderEngineChip();
+    // NB: Another engine changes the rows (a typed address opens only on the default one), so none stays picked.
+    state.selectedIndex = -1;
+    if (state.popup === "suggestions") renderPopup();
 }
 
 function cycleEngine(step) {
@@ -219,10 +222,10 @@ function go(url, inNewTab) {
     window.location.href = url;
 }
 
-function submitSearch({ text = input().value, engine = currentEngine(), inNewTab = false, forceSearch = false } = {}) {
+function submitSearch({ text = input().value, engine = currentEngine(), inNewTab = false, forceSearch = false, address = null } = {}) {
     const query = text.trim();
     if (!query) return;
-    const address = !forceSearch ? typedAddress(query, engine) : null;
+    address ??= !forceSearch ? typedAddress(query, engine) : null;
     if (address) {
         // NB: The browser opens only web, about: and file: addresses in a new tab for the page.
         if (inNewTab && !/^(https?|about|file):/i.test(address)) inNewTab = false;
@@ -282,7 +285,7 @@ function suggestionRows() {
 }
 
 function activateRow(row, inNewTab) {
-    if (row.kind === "address") submitSearch({ text: row.text, inNewTab });
+    if (row.kind === "address") submitSearch({ text: row.text, inNewTab, address: row.url });
     else if (row.kind === "search") submitSearch({ text: row.text, engine: row.engine, inNewTab, forceSearch: true });
     else go(row.entry.url, inNewTab);
 }
