@@ -236,6 +236,9 @@ std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite kind, std::s
     auto names_a_site = [](std::string_view host) {
         while (host.ends_with("."))
             host.remove_suffix(1);
+        // NB: "localhost" is one computer; another name without a dot ("com") may be a whole top-level domain.
+        if (host == "localhost")
+            return true;
         if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
             return false;
         for (char c : host) {
