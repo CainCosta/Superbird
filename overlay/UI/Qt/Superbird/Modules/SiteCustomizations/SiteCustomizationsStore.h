@@ -40,7 +40,7 @@ public:
     Outcome restore(int64_t id, int64_t version_id, std::string made_by);
     void set_enabled(int64_t id, bool enabled);
     void remove(int64_t id);
-    void set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>>);
+    Outcome set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>>);
 
     // Runs after every change, whoever made it.
     size_t add_observer(Function<void()>);
@@ -66,11 +66,16 @@ private:
     Store(NonnullRefPtr<Database::Database>, Statements);
 
     void load();
-    void persist(int64_t id);
+    // Why the item could not be written to disk, or nothing when it was.
+    Optional<std::string> persist(int64_t id);
+    // Adds why a change could not be written to its outcome, so the person is not told it was saved.
+    Outcome persisted(Outcome);
     void forget(int64_t id);
     void notify();
 
     RefPtr<Database::Database> m_database;
+    // NB: Off when the file could not be read: writing then could reuse the ids of the rows it holds and overwrite them.
+    bool m_can_write { true };
     Statements m_statements;
     Model m_model;
     Vector<std::pair<size_t, Function<void()>>> m_observers;

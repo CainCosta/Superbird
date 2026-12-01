@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -54,6 +55,8 @@ static std::string unquote(std::string_view text)
 struct SplitUrl {
     std::string scheme;
     std::string host;
+    // The port the address names, or empty for the scheme's own.
+    std::string port;
     // The path and the query, without the fragment.
     std::string path;
     std::string without_fragment;
@@ -80,9 +83,15 @@ static std::optional<SplitUrl> split_url(std::string_view url)
     if (auto at = authority.rfind('@'); at != std::string_view::npos)
         authority = authority.substr(at + 1);
     // An IPv6 address keeps its brackets and its colons.
-    if (auto colon = authority.rfind(':'); colon != std::string_view::npos && authority.find(']') == std::string_view::npos)
+    auto bracket = authority.rfind(']');
+    if (auto colon = authority.rfind(':'); colon != std::string_view::npos && (bracket == std::string_view::npos || colon > bracket)) {
+        result.port = std::string { authority.substr(colon + 1) };
         authority = authority.substr(0, colon);
+    }
     result.host = lower(authority);
+    // NB: A port that is the scheme's own is the same address as none.
+    if ((result.scheme == "http" && result.port == "80") || (result.scheme == "https" && result.port == "443"))
+        result.port.clear();
     return result;
 }
 
@@ -145,11 +154,19 @@ void set_regex_matcher(RegexMatcher matcher)
     s_regex_matcher = matcher;
 }
 
-static bool regex_matches(std::string_view source, std::string_view flags, std::string_view text)
+enum class Anchoring : uint8_t {
+    // Found anywhere in the address, as an @include or @exclude regular expression is in Greasemonkey and Tampermonkey.
+    Anywhere,
+    // The whole address, as a UserCSS regexp() asks.
+    WholeAddress,
+};
+
+static bool regex_matches(std::string_view source, std::string_view flags, std::string_view text, Anchoring anchoring)
 {
     if (!s_regex_matcher)
         return false;
-    // The whole address has to match, as an @include's regular expression and a regexp() both ask.
+    if (anchoring == Anchoring::Anywhere)
+        return s_regex_matcher(source, flags.find('i') != std::string_view::npos, text);
     auto anchored = "^(?:" + std::string { source } + ")$";
     return s_regex_matcher(anchored, flags.find('i') != std::string_view::npos, text);
 }
@@ -169,6 +186,24 @@ static bool match_pattern_matches(std::string_view pattern, SplitUrl const& url)
         return false;
     auto host = lower(rest.substr(0, path_start));
     auto path = rest.substr(path_start);
+    // A host may name a port ("localhost:8080", or "*" for any); without one, any port matches, as in Tampermonkey.
+    std::optional<std::string> port;
+    auto bracket = host.rfind(']');
+    if (auto colon = host.rfind(':'); colon != std::string::npos && (bracket == std::string::npos || colon > bracket)) {
+        port = host.substr(colon + 1);
+        host = host.substr(0, colon);
+        if (*port != "*") {
+            // A port is digits alone; anything else matches nothing.
+            if (port->empty() || port->size() > 5 || port->find_first_not_of("0123456789") != std::string::npos)
+                return false;
+            port = std::to_string(std::strtoul(port->c_str(), nullptr, 10));
+            // NB: Against the address's scheme, which the pattern's matched below, so "*://host:443/" names https's own.
+            if ((url.scheme == "http" && *port == "80") || (url.scheme == "https" && *port == "443"))
+                port = std::string {};
+        }
+    }
+    if (port.has_value() && *port != "*" && *port != url.port)
+        return false;
 
     if (scheme == "*") {
         if (url.scheme != "http" && url.scheme != "https")
@@ -206,7 +241,7 @@ bool matches(UrlPattern const& pattern, std::string_view url)
         auto last_slash = value.rfind('/');
         if (value.size() < 2 || value[0] != '/' || last_slash == 0)
             return false;
-        return regex_matches(value.substr(1, last_slash - 1), std::string_view { value }.substr(last_slash + 1), parts->without_fragment);
+        return regex_matches(value.substr(1, last_slash - 1), std::string_view { value }.substr(last_slash + 1), parts->without_fragment, Anchoring::Anywhere);
     }
     case PatternKind::Url:
         return parts->without_fragment == value || std::string { url } == value;
@@ -217,7 +252,7 @@ bool matches(UrlPattern const& pattern, std::string_view url)
         return parts->host == domain || ends_with(parts->host, "." + domain);
     }
     case PatternKind::RegexpAnchored:
-        return regex_matches(value, "", parts->without_fragment);
+        return regex_matches(value, "", parts->without_fragment, Anchoring::WholeAddress);
     }
     return false;
 }

@@ -17,10 +17,12 @@
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #include <UI/Qt/Tab.h>
 
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QStandardPaths>
 
 #include <functional>
 #include <memory>
@@ -83,6 +85,18 @@ static std::string pattern_text(Sc::UrlPattern const& pattern)
     return pattern.kind == Sc::PatternKind::All ? std::string("All sites") : pattern.value;
 }
 
+static Vector<SiteCustomizationsPage*>& open_pages()
+{
+    static Vector<SiteCustomizationsPage*> pages;
+    return pages;
+}
+
+void SiteCustomizationsPage::refresh_open_pages()
+{
+    for (auto* page : open_pages())
+        page->send_state();
+}
+
 void SiteCustomizationsPage::register_page()
 {
     Ladybird::Application::web_ui_pages().register_page("customizations"_string, "Themes and Scripts"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<Ladybird::WebUIPage> {
@@ -90,25 +104,31 @@ void SiteCustomizationsPage::register_page()
     });
 }
 
-SiteCustomizationsPage::SiteCustomizationsPage(u64 web_ui_id, WebView::IsPrivate)
+SiteCustomizationsPage::SiteCustomizationsPage(u64 web_ui_id, WebView::IsPrivate is_private)
     : WebUIPage(web_ui_id)
+    , m_is_private(is_private == WebView::IsPrivate::Yes)
 {
     m_observer_id = Store::the().add_observer([this] { send_state(); });
+    open_pages().append(this);
 }
 
-void SiteCustomizationsPage::stop_trial()
+void SiteCustomizationsPage::stop_trial(bool by_person)
 {
+    // NB: A try whose libraries are still being read never starts.
+    ++m_try_generation;
     if (!SiteCustomizationsModule::has_trial())
         return;
+    if (!by_person && SiteCustomizationsModule::trial_owner() != this)
+        return;
+    // The module reloads the tab a script was tried on.
     SiteCustomizationsModule::set_trial({});
-    if (auto* tab = SiteCustomizationsModule::last_web_tab())
-        tab->view().reload();
 }
 
 SiteCustomizationsPage::~SiteCustomizationsPage()
 {
-    stop_trial();
+    stop_trial(false);
     Store::the().remove_observer(m_observer_id);
+    open_pages().remove_all_matching([this](auto* page) { return page == this; });
 }
 
 void SiteCustomizationsPage::received_message(String const& name, JsonValue const& data)
@@ -129,24 +149,18 @@ void SiteCustomizationsPage::received_message(String const& name, JsonValue cons
         if (auto id = number_field(data, "id"sv); id.has_value())
             store.remove(*id);
     } else if (name == "restore"sv) {
-        auto id = number_field(data, "id"sv);
-        auto version = number_field(data, "versionId"sv);
-        if (!id.has_value() || !version.has_value())
-            return;
-        auto outcome = store.restore(*id, *version, SiteCustomizations::MADE_BY_PERSON);
-        if (!outcome.ok())
-            say(to_string(outcome.error), true);
-        else
-            send_item(data);
+        restore(data);
     } else if (name == "export"sv) {
         export_item(data);
     } else if (name == "try"sv) {
         try_on_tab(data);
     } else if (name == "stopTry"sv) {
-        stop_trial();
+        stop_trial(true);
     } else if (name == "installPending"sv) {
-        install_pending();
+        install_pending(data);
     } else if (name == "cancelPending"sv) {
+        // NB: An install whose libraries are still being read is called off too.
+        ++m_install_generation;
         SiteCustomizationsModule::set_pending({});
         send_state();
     }
@@ -199,6 +213,7 @@ void SiteCustomizationsPage::send_state(Optional<String> note)
 
     if (auto const& pending = SiteCustomizationsModule::pending(); pending.has_value()) {
         JsonObject object;
+        object.set("id"sv, pending->id);
         object.set("address"sv, to_string(pending->address));
         object.set("error"sv, to_string(pending->error));
         object.set("source"sv, to_string(pending->source));
@@ -282,9 +297,9 @@ void SiteCustomizationsPage::save(JsonValue const& data)
         if (auto const* item = Store::the().model().find(*id))
             held = item->libraries;
     }
-    auto generation = ++m_generation;
+    auto generation = ++m_save_generation;
     gather_libraries(parsed.requires_, AK::move(held), [this, alive = std::weak_ptr<bool>(m_alive), generation, kind = *kind, id, text = AK::move(text)](bool ok, Libraries libraries, std::string error) {
-        if (alive.expired() || generation != m_generation)
+        if (alive.expired() || generation != m_save_generation)
             return;
         if (!ok) {
             say(to_string(error), true);
@@ -296,18 +311,27 @@ void SiteCustomizationsPage::save(JsonValue const& data)
             say(to_string(outcome.error), true);
             return;
         }
-        store.set_libraries(outcome.id, AK::move(libraries));
+        auto stored = store.set_libraries(outcome.id, AK::move(libraries));
         JsonObject saved;
         saved.set("id"sv, outcome.id);
         send_message("saved"_string, move(saved));
+        if (auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning; !warning.empty())
+            say(to_string(warning), true);
     });
 }
 
-void SiteCustomizationsPage::install_pending()
+void SiteCustomizationsPage::install_pending(JsonValue const& data)
 {
     auto const& pending = SiteCustomizationsModule::pending();
     if (!pending.has_value() || !pending->error.empty())
         return;
+    // NB: Another install may have replaced the file since this page showed it; only the file the person reviewed is
+    //     installed.
+    auto reviewed = number_field(data, "id"sv);
+    if (!reviewed.has_value() || static_cast<u64>(*reviewed) != pending->id) {
+        send_state("The file to install changed. Review it again before installing."_string);
+        return;
+    }
     auto kind = Sc::kind_of_source(pending->source);
     if (!kind.has_value())
         return;
@@ -316,10 +340,15 @@ void SiteCustomizationsPage::install_pending()
         say(to_string(parsed.error), true);
         return;
     }
-    auto generation = ++m_generation;
-    gather_libraries(parsed.requires_, {}, [this, alive = std::weak_ptr<bool>(m_alive), generation, kind = *kind, text = pending->source](bool ok, Libraries libraries, std::string error) {
-        if (alive.expired() || generation != m_generation)
+    auto generation = ++m_install_generation;
+    gather_libraries(parsed.requires_, {}, [this, alive = std::weak_ptr<bool>(m_alive), generation, kind = *kind, text = pending->source, pending_id = pending->id](bool ok, Libraries libraries, std::string error) {
+        if (alive.expired() || generation != m_install_generation)
             return;
+        auto const& still_pending = SiteCustomizationsModule::pending();
+        if (!still_pending.has_value() || still_pending->id != pending_id) {
+            send_state("The file to install changed. Review it again before installing."_string);
+            return;
+        }
         if (!ok) {
             say(to_string(error), true);
             return;
@@ -330,9 +359,50 @@ void SiteCustomizationsPage::install_pending()
             say(to_string(outcome.error), true);
             return;
         }
-        store.set_libraries(outcome.id, AK::move(libraries));
+        auto stored = store.set_libraries(outcome.id, AK::move(libraries));
         SiteCustomizationsModule::set_pending({});
-        send_state("Installed."_string);
+        auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
+        send_state(warning.empty() ? "Installed."_string : to_string("Installed. " + warning));
+    });
+}
+
+// Puts an earlier version back, with the libraries it asked for: those still kept are used, and the rest are read again.
+void SiteCustomizationsPage::restore(JsonValue const& data)
+{
+    auto id = number_field(data, "id"sv);
+    auto version = number_field(data, "versionId"sv);
+    if (!id.has_value() || !version.has_value())
+        return;
+    auto& store = Store::the();
+    auto outcome = store.restore(*id, *version, SiteCustomizations::MADE_BY_PERSON);
+    if (!outcome.ok()) {
+        say(to_string(outcome.error), true);
+        return;
+    }
+    send_item(data);
+    if (!outcome.warning.empty())
+        say(to_string(outcome.warning), true);
+    auto const* item = store.model().find(*id);
+    if (!item || item->kind != Kind::Script)
+        return;
+    auto parsed = Sc::parse(item->kind, item->source);
+    if (!parsed.error.empty())
+        return;
+    auto generation = ++m_restore_generation;
+    auto restored_at = item->updated_at_ms;
+    gather_libraries(parsed.requires_, item->libraries, [this, alive = std::weak_ptr<bool>(m_alive), generation, id = *id, restored_at](bool ok, Libraries libraries, std::string error) {
+        if (alive.expired() || generation != m_restore_generation)
+            return;
+        // NB: Not for a version changed since, whose libraries are its own.
+        auto const* now = Store::the().model().find(id);
+        if (!now || now->updated_at_ms != restored_at)
+            return;
+        if (!ok) {
+            say(to_string("Restored, but " + error + " The script runs without it until it can be read."), true);
+            return;
+        }
+        if (auto stored = Store::the().set_libraries(id, AK::move(libraries)); !stored.warning.empty())
+            say(to_string(stored.warning), true);
     });
 }
 
@@ -347,12 +417,17 @@ void SiteCustomizationsPage::export_item(JsonValue const& data)
     suggested.replace(QRegularExpression("[^A-Za-z0-9._-]+"), "-");
     suggested += item->kind == Kind::Theme ? ".user.css" : ".user.js";
     auto* window = Ladybird::Application::the().active_window_if_any();
-    auto path = QFileDialog::getSaveFileName(window, "Export", suggested);
+    // NB: Starts in Downloads, not wherever the app happens to run from (the disk's top folder for an app the Dock
+    //     started), which the person usually cannot write to.
+    auto folder = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (folder.isEmpty())
+        folder = QDir::homePath();
+    auto path = QFileDialog::getSaveFileName(window, "Export", QDir(folder).filePath(suggested));
     if (path.isEmpty())
         return;
     QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(item->source.data(), static_cast<qint64>(item->source.size())) < 0) {
-        say("The file could not be written."_string, true);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(item->source.data(), static_cast<qint64>(item->source.size())) != static_cast<qint64>(item->source.size()) || !file.flush()) {
+        say(to_string("The file could not be written to " + path.toStdString() + ". Choose another folder."), true);
         return;
     }
     say("Exported."_string, false);
@@ -362,10 +437,16 @@ void SiteCustomizationsPage::export_item(JsonValue const& data)
 // the next time a page loads, so the tab last looked at is reloaded for it.
 void SiteCustomizationsPage::try_on_tab(JsonValue const& data)
 {
+    // NB: Nothing is tried from a private window, which keeps no scripts and shows only what normal windows try.
+    if (m_is_private) {
+        say("Open Themes and Scripts in a normal window to try a file."_string, true);
+        return;
+    }
     auto kind = kind_field(data);
     auto source = string_field(data, "source"sv);
     if (!kind.has_value() || !source.has_value())
         return;
+    auto replacing = number_field(data, "id"sv);
     auto text = to_std_string(source->bytes_as_string_view());
     auto parsed = Sc::parse(*kind, text);
     if (!parsed.error.empty()) {
@@ -373,23 +454,30 @@ void SiteCustomizationsPage::try_on_tab(JsonValue const& data)
         return;
     }
 
-    auto start = [this, kind = *kind](Sc::Parsed parsed, std::string composed) {
+    auto start = [this, kind = *kind, replacing](Sc::Parsed parsed, std::string composed) {
         auto entries = SiteCustomizationsModule::trial_entries(parsed, AK::move(composed));
-        SiteCustomizationsModule::set_trial(AK::move(entries));
-        if (kind == Kind::Script) {
-            if (auto* tab = SiteCustomizationsModule::last_web_tab())
-                tab->view().reload();
-        }
+        auto* tab = kind == Kind::Script ? SiteCustomizationsModule::last_web_tab() : nullptr;
+        SiteCustomizationsModule::set_trial(AK::move(entries), replacing, this, tab);
+        if (tab)
+            tab->view().reload();
         say("Trying it on the pages it names. Nothing is saved until you press Save."_string, false);
     };
 
     if (*kind == Kind::Theme) {
+        // NB: Counts as a try, so a script try still reading its libraries does not replace this one.
+        ++m_try_generation;
         start(AK::move(parsed), {});
         return;
     }
-    auto generation = ++m_generation;
-    gather_libraries(parsed.requires_, {}, [this, alive = std::weak_ptr<bool>(m_alive), generation, parsed, start](bool ok, Libraries libraries, std::string error) {
-        if (alive.expired() || generation != m_generation)
+    // NB: A saved script's libraries are used as kept; only new ones are read.
+    Libraries held;
+    if (replacing.has_value()) {
+        if (auto const* item = Store::the().model().find(*replacing))
+            held = item->libraries;
+    }
+    auto generation = ++m_try_generation;
+    gather_libraries(parsed.requires_, AK::move(held), [this, alive = std::weak_ptr<bool>(m_alive), generation, parsed, start](bool ok, Libraries libraries, std::string error) {
+        if (alive.expired() || generation != m_try_generation)
             return;
         if (!ok) {
             say(to_string(error), true);

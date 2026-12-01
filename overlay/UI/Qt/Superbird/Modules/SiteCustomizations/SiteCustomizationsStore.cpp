@@ -132,8 +132,11 @@ void Store::load()
             auto made_by = row.read_text("made_by"sv, MAXIMUM_SHORT_TEXT_BYTES);
             auto created_at = row.read_integer<i64>("created_at"sv);
             auto updated_at = row.read_integer<i64>("updated_at"sv);
-            if (id.is_error() || kind.is_error() || source.is_error() || enabled.is_error() || made_by.is_error() || created_at.is_error() || updated_at.is_error())
+            if (id.is_error() || kind.is_error() || source.is_error() || enabled.is_error() || made_by.is_error() || created_at.is_error() || updated_at.is_error()) {
+                // NB: A row that is kept but not understood must not be written over.
+                m_can_write = false;
                 return {};
+            }
             Item item;
             item.id = id.value();
             item.kind = kind.value() == "script"sv ? Kind::Script : Kind::Theme;
@@ -145,8 +148,10 @@ void Store::load()
             items.push_back(move(item));
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the items: {}", result.error());
+        m_can_write = false;
+    }
 
     auto item_for = [&](i64 id) -> Item* {
         for (auto& item : items) {
@@ -165,14 +170,18 @@ void Store::load()
             auto source = row.read_text("source"sv, MAXIMUM_TEXT_BYTES);
             auto made_by = row.read_text("made_by"sv, MAXIMUM_SHORT_TEXT_BYTES);
             auto made_at = row.read_integer<i64>("made_at"sv);
-            if (id.is_error() || item_id.is_error() || source.is_error() || made_by.is_error() || made_at.is_error())
+            if (id.is_error() || item_id.is_error() || source.is_error() || made_by.is_error() || made_at.is_error()) {
+                m_can_write = false;
                 return {};
+            }
             if (auto* item = item_for(item_id.value()))
                 item->versions.push_back({ id.value(), to_std_string(source.value()), to_std_string(made_by.value()), made_at.value() });
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the versions: {}", result.error());
+        m_can_write = false;
+    }
 
     result = m_database->try_execute_bound_statement(
         m_statements.select_libraries,
@@ -181,23 +190,29 @@ void Store::load()
             auto item_id = row.read_integer<i64>("item_id"sv);
             auto url = row.read_text("url"sv, MAXIMUM_SHORT_TEXT_BYTES * 4);
             auto body = row.read_text("body"sv, MAXIMUM_TEXT_BYTES);
-            if (item_id.is_error() || url.is_error() || body.is_error())
+            if (item_id.is_error() || url.is_error() || body.is_error()) {
+                m_can_write = false;
                 return {};
+            }
             if (auto* item = item_for(item_id.value()))
                 item->libraries.emplace_back(to_std_string(url.value()), to_std_string(body.value()));
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the libraries: {}", result.error());
+        m_can_write = false;
+    }
 
     m_model.load(move(items));
 }
 
-void Store::persist(int64_t id)
+Optional<std::string> Store::persist(int64_t id)
 {
     auto const* item = m_model.find(id);
     if (!m_database || !item)
-        return;
+        return {};
+    if (!m_can_write)
+        return std::string("Superbird could not read all of its file of themes and scripts when it started, so this change is kept only until you quit.");
 
     // NB: One transaction, so that a failed write leaves the item as it was rather than cut short.
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
@@ -240,13 +255,28 @@ void Store::persist(int64_t id)
         }
         return {};
     });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to save an item: {}", result.error());
+        return std::string("This change could not be written to disk, so it is kept only until you quit.");
+    }
+    return {};
+}
+
+Outcome Store::persisted(Outcome outcome)
+{
+    if (!outcome.ok())
+        return outcome;
+    auto problem = persist(outcome.id);
+    notify();
+    // NB: The change is made and applied either way, so the caller goes on; it tells the person it may not last.
+    if (problem.has_value())
+        outcome.warning = problem.release_value();
+    return outcome;
 }
 
 void Store::forget(int64_t id)
 {
-    if (!m_database)
+    if (!m_database || !m_can_write)
         return;
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
         for (auto statement : { m_statements.delete_item, m_statements.delete_versions, m_statements.delete_libraries }) {
@@ -290,38 +320,23 @@ void Store::notify()
 
 Outcome Store::install(Kind kind, std::string source, std::string made_by)
 {
-    auto outcome = m_model.add_or_replace(kind, move(source), move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(outcome.id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.add_or_replace(kind, move(source), move(made_by), now_ms()));
 }
 
 Outcome Store::update(int64_t id, std::string source, std::string made_by)
 {
-    auto outcome = m_model.update(id, move(source), move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.update(id, move(source), move(made_by), now_ms()));
 }
 
 Outcome Store::restore(int64_t id, int64_t version_id, std::string made_by)
 {
-    auto outcome = m_model.restore(id, version_id, move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.restore(id, version_id, move(made_by), now_ms()));
 }
 
 void Store::set_enabled(int64_t id, bool enabled)
 {
     if (m_model.set_enabled(id, enabled)) {
-        persist(id);
+        (void)persist(id);
         notify();
     }
 }
@@ -334,12 +349,11 @@ void Store::remove(int64_t id)
     }
 }
 
-void Store::set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>> libraries)
+Outcome Store::set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>> libraries)
 {
-    if (m_model.set_libraries(id, move(libraries))) {
-        persist(id);
-        notify();
-    }
+    if (!m_model.set_libraries(id, move(libraries)))
+        return { id, "That item is gone." };
+    return persisted({ id, {} });
 }
 
 }
