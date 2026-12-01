@@ -166,7 +166,10 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     options.max_tree_size = max_tree_html_size;
     options.max_pretty_size = json_view.length() * max_pretty_growth + 1 * MiB;
     std::string_view source { json_view.characters_without_null_termination(), json_view.length() };
-    auto result = ::Superbird::JsonView::render(source, options);
+    // A body whose length wasn't known up front (most web responses) is held to the viewer's limit here.
+    auto result = json_view.length() > max_viewer_source_size
+        ? ::Superbird::JsonView::Result { {}, ::Superbird::JsonView::Failure::TooLarge }
+        : ::Superbird::JsonView::render(source, options);
     // A tree too big to show is dropped, and the formatted text tried on its own.
     if (!result.rendering.has_value() && result.failure == ::Superbird::JsonView::Failure::TooLarge && build_tree) {
         build_tree = false;

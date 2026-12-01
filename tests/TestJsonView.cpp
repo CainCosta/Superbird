@@ -105,6 +105,14 @@ int main()
         auto invalid = Superbird::JsonView::render("[1,]", Options {});
         CHECK(!invalid.rendering.has_value() && invalid.failure == Failure::Invalid);
 
+        // The last value is held to the budget too, and a dropped tree's markup doesn't count against it.
+        std::string ampersands = "\"" + std::string(100000, '&') + "\"";
+        Options small_tree;
+        small_tree.max_tree_size = 200000;
+        CHECK(Superbird::JsonView::render(ampersands, small_tree).failure == Failure::TooLarge);
+        small_tree.build_tree = false;
+        CHECK(Superbird::JsonView::render("[" + ampersands + ", 1]", small_tree).rendering.has_value());
+
         Options no_tree;
         no_tree.build_tree = false;
         auto text_only = Superbird::JsonView::render(R"J({"a": [1, {"b": null}]})J", no_tree);

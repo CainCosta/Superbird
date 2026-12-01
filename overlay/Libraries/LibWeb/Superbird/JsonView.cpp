@@ -93,11 +93,24 @@ private:
         m_tree += "<ul class=\"json-tree\">";
         if (!value({}, 0))
             return false;
+        // The budgets are checked before each value, so the last one is checked here.
+        if (!m_options.build_tree)
+            m_tree.clear();
+        if (outgrew_budget())
+            return false;
         m_tree += "</ul>";
         skip_whitespace();
         if (m_position != m_source.size())
             return false;
         m_pretty += '\n';
+        return true;
+    }
+
+    bool outgrew_budget()
+    {
+        if (m_tree.size() <= m_options.max_tree_size && m_pretty.size() <= m_options.max_pretty_size)
+            return false;
+        m_failure = Failure::TooLarge;
         return true;
     }
 
@@ -274,13 +287,11 @@ private:
             m_failure = Failure::TooDeep;
             return false;
         }
-        if (m_tree.size() > m_options.max_tree_size || m_pretty.size() > m_options.max_pretty_size) {
-            m_failure = Failure::TooLarge;
-            return false;
-        }
         // Without a tree, its markup is still written as the value is parsed, but only one value's worth is kept.
         if (!m_options.build_tree)
             m_tree.clear();
+        if (outgrew_budget())
+            return false;
         skip_whitespace();
         if (m_position >= m_source.size())
             return false;
