@@ -10,11 +10,11 @@
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
@@ -48,13 +48,6 @@ std::string normalized_directory(ByteString const& directory)
     if (ec)
         return raw;
     return canonical.string();
-}
-
-int64_t now_epoch_seconds()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
 }
 
 } // namespace

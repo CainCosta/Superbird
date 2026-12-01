@@ -16,6 +16,7 @@
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordGenerator.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
@@ -39,7 +40,6 @@
 #include <QTimer>
 #include <QToolButton>
 
-#include <chrono>
 #include <memory>
 
 namespace Superbird {
@@ -148,13 +148,6 @@ std::string origin_to_url_string(URL::Origin const& origin)
 Utf16String to_utf16(std::string_view s)
 {
     return Utf16String::from_utf8(StringView { s.data(), s.size() });
-}
-
-int64_t now_epoch_seconds()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
 }
 
 QString provider_display_name(Passwords::ProviderKind kind)
@@ -669,7 +662,7 @@ void PasswordsModule::handle_submitted_credentials(
     login.username.assign(user_utf8.bytes_as_string_view().characters_without_null_termination(), user_utf8.bytes_as_string_view().length());
     login.password.assign(pass_utf8.bytes_as_string_view().characters_without_null_termination(), pass_utf8.bytes_as_string_view().length());
 
-    auto now = now_epoch_seconds();
+    auto now = Passwords::now_epoch_seconds();
 
     // The username step of a two-step sign-in. Keep the name for the password step that follows.
     if (login.password.empty()) {
@@ -1010,7 +1003,7 @@ void PasswordsModule::fill_credential(Ladybird::Tab& tab, Passwords::CredentialS
             if (field_kind == Passwords::AutofillFieldKind::OneTimeCode) {
                 std::string otp;
                 if (secret->totp_uri) {
-                    if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, now_epoch_seconds()))
+                    if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, Passwords::now_epoch_seconds()))
                         otp = std::move(code->code);
                 } else if (secret->precomputed_totp) {
                     otp = *secret->precomputed_totp;
@@ -1023,7 +1016,7 @@ void PasswordsModule::fill_credential(Ladybird::Tab& tab, Passwords::CredentialS
 
             tab_ptr->view().fill_credentials(frame_id, expected_origin, to_utf16(secret->username), to_utf16(secret->password));
             if (secret->totp_uri) {
-                if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, now_epoch_seconds()))
+                if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, Passwords::now_epoch_seconds()))
                     Passwords::PasswordManagerService::the().copy_secret_to_clipboard(code->code);
             }
         });
@@ -1182,7 +1175,7 @@ void PasswordsModule::copy_top_totp(Ladybird::Tab& tab)
             if (!secret)
                 return;
             if (secret->totp_uri) {
-                if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, now_epoch_seconds()))
+                if (auto code = Passwords::Totp::generate_from_uri(*secret->totp_uri, Passwords::now_epoch_seconds()))
                     Passwords::PasswordManagerService::the().copy_secret_to_clipboard(code->code);
             } else if (secret->precomputed_totp) {
                 Passwords::PasswordManagerService::the().copy_secret_to_clipboard(*secret->precomputed_totp);

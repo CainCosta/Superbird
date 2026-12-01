@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/BitwardenProvider.h>
+#include <UI/Qt/Superbird/Modules/Passwords/QtText.h>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,7 +19,6 @@
 
 #include <curl/curl.h>
 
-#include <chrono>
 #include <mutex>
 #include <thread>
 
@@ -35,24 +36,6 @@ constexpr std::string_view DEVICE_NS = "bitwarden_device";
 // How long a sign-in may sit waiting on its second step before the password has to be typed again.
 constexpr int64_t PENDING_LOGIN_TTL_SECONDS = 15 * 60;
 constexpr std::string_view SESSION_EXPIRED_MESSAGE = "Your Bitwarden session ended. Unlock with your master password to reconnect and sync.";
-
-int64_t now_epoch()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-QString to_qstr(std::string_view s)
-{
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-
-std::string from_qstr(QString const& s)
-{
-    auto utf8 = s.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
-}
 
 } // namespace
 
@@ -357,7 +340,7 @@ void BitwardenProvider::cancel_pending_login()
 
 void BitwardenProvider::send_email_code(StatusCallback callback)
 {
-    if (!m_pending_login || now_epoch() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
+    if (!m_pending_login || now_epoch_seconds() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
         clear_pending_login();
         if (callback)
             callback(false, "Sign in again to get a new code.");
@@ -379,7 +362,7 @@ void BitwardenProvider::send_email_code(StatusCallback callback)
 
 void BitwardenProvider::resend_new_device_code(StatusCallback callback)
 {
-    if (!m_pending_login || now_epoch() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
+    if (!m_pending_login || now_epoch_seconds() - m_pending_login->started > PENDING_LOGIN_TTL_SECONDS) {
         clear_pending_login();
         if (callback)
             callback(false, "Sign in again to get a new code.");
@@ -517,7 +500,7 @@ void BitwardenProvider::reauthenticate(ReconnectMaterial material, StatusCallbac
         }
         m_access_token = tok.access_token;
         m_refresh_token = tok.refresh_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         if (!tok.two_factor_remember_token.empty())
             set_remember_token(server, email, tok.two_factor_remember_token, master_key.get());
         m_session_expired = false;
@@ -716,7 +699,7 @@ void BitwardenProvider::login_with_password(
         bool continuing = m_pending_login && m_pending_login->email == norm_email;
         if (m_pending_login)
             cleanse_string(m_pending_login->master_password_hash);
-        m_pending_login = PendingLogin { endpoints, norm_email, *mp_hash, now_epoch() };
+        m_pending_login = PendingLogin { endpoints, norm_email, *mp_hash, now_epoch_seconds() };
         if (!continuing)
             m_pending_challenge.reset();
         // An abandoned sign-in doesn't keep the login hash around.
@@ -810,7 +793,7 @@ void BitwardenProvider::login_with_password(
             m_user_key = std::move(*user_key);
             m_access_token = tok.access_token;
             m_refresh_token = tok.refresh_token;
-            m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+            m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
             m_session_expired = false;
             clear_pending_login();
 
@@ -925,7 +908,7 @@ void BitwardenProvider::login_with_api_key(
             m_encrypted_private_key = tok.private_key;
         m_user_key = std::move(*user_key);
         m_access_token = tok.access_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         m_api_client_id = cid_copy;
         m_api_client_secret = csec_copy;
         cleanse_string(csec_copy);
@@ -1115,7 +1098,7 @@ void BitwardenProvider::sign_out()
 
 void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback)
 {
-    if (!m_access_token.empty() && now_epoch() < m_access_token_expiry) {
+    if (!m_access_token.empty() && now_epoch_seconds() < m_access_token_expiry) {
         if (callback)
             callback(true, {});
         return;
@@ -1180,7 +1163,7 @@ void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, st
         m_access_token = tok.access_token;
         if (!tok.refresh_token.empty())
             m_refresh_token = tok.refresh_token;
-        m_access_token_expiry = now_epoch() + tok.expires_in - 60;
+        m_access_token_expiry = now_epoch_seconds() + tok.expires_in - 60;
         save_tokens_encrypted();
         finish(true, {});
     });
@@ -1247,7 +1230,7 @@ void BitwardenProvider::apply_sync_result(BitwardenSyncResult const& sync_result
         m_encrypted_private_key = sync_result.encrypted_private_key;
     if (!sync_result.encrypted_org_keys.empty())
         m_encrypted_org_keys = sync_result.encrypted_org_keys;
-    m_last_sync_time = now_epoch();
+    m_last_sync_time = now_epoch_seconds();
     save_persisted_account_config();
 
     m_org_keys = BitwardenProtocol::unwrap_organization_keys(m_encrypted_private_key, m_encrypted_org_keys, m_user_key);

@@ -4,16 +4,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Keyring/Keyring.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/LocalVaultProvider.h>
+#include <UI/Qt/Superbird/Modules/Passwords/QtText.h>
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
-#include <chrono>
 #include <cstring>
 
 namespace Superbird::Passwords {
@@ -28,24 +29,6 @@ constexpr std::string_view KEYRING_ACCOUNT = "vault-dek";
 constexpr std::string_view LEGACY_KEYRING_ACCOUNT = KEYRING_ACCOUNT;
 constexpr std::string_view WRONG_PROFILE_KEY_ERROR = "The Touch ID / Keyring key doesn't match this vault. "
                                                      "Unlock with your master passphrase once to turn it back on.";
-
-int64_t now_epoch()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-QString to_qstr(std::string_view s)
-{
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-
-std::string from_qstr(QString const& s)
-{
-    auto utf8 = s.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
-}
 
 QJsonObject sealed_blob_to_json(LocalVaultSealedBlob const& blob)
 {
@@ -471,7 +454,7 @@ void LocalVaultProvider::create_login(NewLogin const& login, WriteCallback callb
     }
 
     DecryptedItem item;
-    auto now = now_epoch();
+    auto now = now_epoch_seconds();
     item.created_at = now;
     item.updated_at = now;
     item.summary.provider = ProviderKind::LocalVault;
@@ -519,7 +502,7 @@ void LocalVaultProvider::update_login(std::string_view id, UpdatedLogin const& u
     }
 
     DecryptedItem updated = it->second;
-    updated.updated_at = now_epoch();
+    updated.updated_at = now_epoch_seconds();
     if (update.name.has_value())
         updated.summary.name = *update.name;
     if (update.username.has_value()) {
