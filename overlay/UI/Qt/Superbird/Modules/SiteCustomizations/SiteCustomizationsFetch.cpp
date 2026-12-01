@@ -7,12 +7,16 @@
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.h>
 
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QMetaObject>
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <thread>
 
 namespace Superbird::SiteCustomizations {
@@ -87,16 +91,92 @@ void fetch_text(std::string url, std::function<void(bool, std::string)> callback
 // itself be large and the list is short. The answer is the libraries in the header's order, or why one was not read.
 namespace {
 
+// How many libraries a script may ask for, and how much they may come to together.
+constexpr size_t MAXIMUM_LIBRARIES = 20;
+constexpr size_t MAXIMUM_LIBRARY_BYTES = 8 * 1024 * 1024;
+
+// The hash a library's address pins it to, as Tampermonkey reads it: "#sha256=<hex or base64>" (or sha384, sha512;
+// several may be given, separated by commas). Nothing when the address pins none.
+struct Pin {
+    QCryptographicHash::Algorithm algorithm;
+    QByteArray expected;
+};
+
+std::vector<Pin> pins_of(std::string const& url, bool& unreadable)
+{
+    std::vector<Pin> pins;
+    unreadable = false;
+    auto hash = url.find('#');
+    if (hash == std::string::npos)
+        return pins;
+    auto fragment = QByteArray::fromStdString(url.substr(hash + 1));
+    for (auto const& part : fragment.split(',')) {
+        auto equals = part.indexOf('=');
+        auto dash = part.indexOf('-');
+        auto separator = equals < 0 ? dash : (dash < 0 ? equals : std::min(equals, dash));
+        if (separator < 0)
+            continue;
+        auto name = part.left(separator).trimmed().toLower();
+        auto value = part.mid(separator + 1).trimmed();
+        std::optional<QCryptographicHash::Algorithm> algorithm;
+        if (name == "sha256")
+            algorithm = QCryptographicHash::Sha256;
+        else if (name == "sha384")
+            algorithm = QCryptographicHash::Sha384;
+        else if (name == "sha512")
+            algorithm = QCryptographicHash::Sha512;
+        if (!algorithm.has_value())
+            continue;
+        if (value.isEmpty()) {
+            unreadable = true;
+            continue;
+        }
+        pins.push_back({ *algorithm, value });
+    }
+    return pins;
+}
+
+bool matches_pin(Pin const& pin, std::string const& body)
+{
+    auto digest = QCryptographicHash::hash(QByteArray::fromStdString(body), pin.algorithm);
+    return pin.expected.compare(digest.toHex(), Qt::CaseInsensitive) == 0 || pin.expected == digest.toBase64() || pin.expected == digest.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) || pin.expected == digest.toBase64(QByteArray::OmitTrailingEquals);
+}
+
+// Why a library cannot be used, or nothing.
+std::optional<std::string> check_library(std::string const& url, std::string const& body)
+{
+    bool unreadable = false;
+    auto pins = pins_of(url, unreadable);
+    if (unreadable)
+        return "Its address names a hash Superbird cannot read.";
+    for (auto const& pin : pins) {
+        if (!matches_pin(pin, body))
+            return "It is not the file its address pins with a hash, so it may have been changed.";
+    }
+    return std::nullopt;
+}
+
 struct Gathering : std::enable_shared_from_this<Gathering> {
     std::vector<std::string> wanted;
     Libraries held;
     Libraries found;
     std::function<void(bool ok, Libraries, std::string error)> done;
 
+    size_t total_bytes { 0 };
+
     void step(size_t index)
     {
+        if (index == 0 && wanted.size() > MAXIMUM_LIBRARIES) {
+            done(false, {}, "The script asks for " + std::to_string(wanted.size()) + " libraries; Superbird reads at most " + std::to_string(MAXIMUM_LIBRARIES) + ".");
+            return;
+        }
         if (index == wanted.size()) {
             done(true, std::move(found), {});
+            return;
+        }
+        // NB: Only over https, so what is read is what the site serves, not what someone on the way put there.
+        if (!wanted[index].starts_with("https://")) {
+            done(false, {}, "The library " + wanted[index] + " is not an https address. Superbird reads libraries only over https.");
             return;
         }
         for (auto const& library : held) {
@@ -106,9 +186,19 @@ struct Gathering : std::enable_shared_from_this<Gathering> {
                 return;
             }
         }
-        fetch_text(wanted[index], [self = shared_from_this(), index](bool ok, std::string text) {
+        auto address = wanted[index].substr(0, wanted[index].find('#'));
+        fetch_text(address, [self = shared_from_this(), index](bool ok, std::string text) {
             if (!ok) {
                 self->done(false, {}, "The library " + self->wanted[index] + " could not be read: " + text);
+                return;
+            }
+            if (auto problem = check_library(self->wanted[index], text)) {
+                self->done(false, {}, "The library " + self->wanted[index] + " was not used. " + *problem);
+                return;
+            }
+            self->total_bytes += text.size();
+            if (self->total_bytes > MAXIMUM_LIBRARY_BYTES) {
+                self->done(false, {}, "The script's libraries come to more than 8 MB together.");
                 return;
             }
             self->found.emplace_back(self->wanted[index], std::move(text));

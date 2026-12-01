@@ -103,13 +103,13 @@ function renderPending() {
             ? element("p", {}, ["It also loads these libraries, which Superbird reads now and keeps:", element("br"), pending.libraries.join(", ")])
             : null,
         kind === "script"
-            ? element("p", { class: "muted" }, "A script runs inside the pages it names, with the page's own access. It cannot reach your passwords, bookmarks or files.")
+            ? element("p", { class: "muted" }, "A script runs inside the pages it names with the page's own access: it can read and change anything on them, including what you type there, such as passwords, and send it elsewhere. It cannot reach your bookmarks, your files or other sites. Install only scripts you trust.")
             : element("p", { class: "muted" }, "A theme only changes how the pages it names look."),
         pending.replaces ? element("p", {}, "You already have one with this name. Installing replaces it, and the old version stays in its versions.") : null,
         pending.error ? element("p", { class: "note error" }, pending.error) : null,
         element("details", {}, [element("summary", {}, "Show the file"), element("textarea", { readonly: true }, pending.source)]),
         element("div", { class: "actions" }, [
-            element("button", { class: "primary", disabled: !!pending.error, onclick: () => send("installPending") }, "Install"),
+            element("button", { class: "primary", disabled: !!pending.error, onclick: () => send("installPending", { id: pending.id }) }, "Install"),
             element("button", { onclick: () => send("cancelPending") }, "Cancel"),
         ]),
     ];
@@ -154,7 +154,7 @@ function renderEditor() {
         area,
         element("div", { class: "actions" }, [
             element("button", { class: "primary", onclick: () => send("save", { id: editing.id, kind: editing.kind, source: editing.source }) }, "Save"),
-            element("button", { onclick: () => send("try", { kind: editing.kind, source: editing.source }) }, "Try it"),
+            element("button", { onclick: () => send("try", { id: editing.id, kind: editing.kind, source: editing.source }) }, "Try it"),
             element("button", { onclick: () => send("stopTry") }, "Stop trying"),
             editing.id !== null ? element("button", { onclick: () => send("export", { id: editing.id }) }, "Export") : null,
             editing.id !== null

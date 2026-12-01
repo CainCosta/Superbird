@@ -45,6 +45,8 @@ static Optional<SiteCustomizationsModule::Pending> s_pending;
 static Optional<SiteCustomizationsModule::Draft> s_draft;
 static QPointer<Ladybird::Tab> s_last_web_tab;
 static std::vector<Sc::Entry> s_trial;
+static Optional<int64_t> s_trial_replacing;
+static u64 s_next_pending_id { 1 };
 
 static bool is_web_page(URL::URL const& url)
 {
@@ -96,6 +98,9 @@ void SiteCustomizationsModule::publish()
     auto normal = enabled ? model.entries_json(Audience::Normal, themes_in_private) : std::string("[]");
     if (enabled && !s_trial.empty()) {
         auto entries = model.entries(Audience::Normal, themes_in_private);
+        // NB: An edit being tried takes the place of the kept item, so the page does not get both.
+        if (s_trial_replacing.has_value())
+            std::erase_if(entries, [](auto const& entry) { return entry.id == *s_trial_replacing; });
         entries.insert(entries.end(), s_trial.begin(), s_trial.end());
         normal = Sc::entries_to_json(entries);
     }
@@ -106,9 +111,10 @@ void SiteCustomizationsModule::publish()
         String::from_utf8_with_replacement_character(StringView { for_private.data(), for_private.size() }));
 }
 
-void SiteCustomizationsModule::set_trial(std::vector<Sc::Entry> entries)
+void SiteCustomizationsModule::set_trial(std::vector<Sc::Entry> entries, Optional<int64_t> replacing)
 {
     s_trial = AK::move(entries);
+    s_trial_replacing = s_trial.empty() ? Optional<int64_t> {} : replacing;
     publish();
 }
 
@@ -142,6 +148,8 @@ bool SiteCustomizationsModule::has_trial()
 
 void SiteCustomizationsModule::set_pending(Optional<Pending> pending)
 {
+    if (pending.has_value())
+        pending->id = s_next_pending_id++;
     s_pending = AK::move(pending);
 }
 
@@ -400,7 +408,8 @@ void SiteCustomizationsModule::on_tab_replaced(Ladybird::Tab const& old_tab, Lad
 
 void SiteCustomizationsModule::on_active_tab_changed(Ladybird::Tab* tab)
 {
-    if (tab && tab->is_loaded() && is_web_page(tab->url()))
+    // NB: Only a normal window's tab, as a script being tried never runs in a private one.
+    if (tab && tab->is_loaded() && is_web_page(tab->url()) && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
     if (auto* state = state_for(tab))
         update_action(*state);
@@ -419,7 +428,7 @@ void SiteCustomizationsModule::page_finished_loading(TabState& state)
     auto* tab = state.tab.data();
     if (!tab)
         return;
-    if (is_web_page(tab->url()) && tab == m_window.current_tab())
+    if (is_web_page(tab->url()) && tab == m_window.current_tab() && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
     update_action(state);
     auto address = qstring_from_ak_string(tab->url().to_byte_string());
@@ -503,7 +512,17 @@ void SiteCustomizationsModule::install_current_page()
 void SiteCustomizationsModule::open_page(Optional<Draft> draft)
 {
     set_draft(AK::move(draft));
-    m_window.new_tab_from_url(URL::URL::about("customizations"_string), Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());
+    // An open Themes and Scripts tab of this window is shown and told what changed, rather than a second one opened.
+    auto page = URL::URL::about("customizations"_string);
+    for (int index = 0; index < m_window.tab_count(); ++index) {
+        auto* tab = m_window.tab_at(index);
+        if (!tab || !tab->is_loaded() || tab->url().scheme() != "about"sv || tab->url().serialize() != page.serialize())
+            continue;
+        m_window.tab_widget().set_current_tab(tab);
+        SiteCustomizationsPage::refresh_open_pages();
+        return;
+    }
+    m_window.new_tab_from_url(page, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());
 }
 
 }

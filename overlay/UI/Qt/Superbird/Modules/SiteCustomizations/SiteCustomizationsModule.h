@@ -56,6 +56,8 @@ public:
         std::string address;
         // Why the file could not be read, when it could not.
         std::string error;
+        // Set by set_pending, new for every file, so an install names the file the person reviewed.
+        u64 id { 0 };
     };
     static void set_pending(Optional<Pending>);
     static Optional<Pending> const& pending();
@@ -66,14 +68,15 @@ public:
     static void set_draft(Optional<Draft>);
     static Optional<Draft> take_draft();
 
-    // A file being tried: it applies to every normal window until it is cleared, and is never saved.
-    static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>);
+    // A file being tried: it applies to every normal window until it is cleared, and is never saved. When it is an edit
+    // of a kept item, `replacing` names the item, which stands aside while the edit is tried.
+    static void set_trial(std::vector<Web::Superbird::SiteCustomization::Entry>, Optional<int64_t> replacing = {});
     static bool has_trial();
     // What to try for a file: one entry per theme section, or one for a script. `composed` is the script's code from
     // compose_script, and unused for a theme.
     static std::vector<Web::Superbird::SiteCustomization::Entry> trial_entries(Web::Superbird::SiteCustomization::Parsed const&, std::string composed);
 
-    // The page the person was last looking at, which "Try on tab" runs on.
+    // The web page the person was last looking at in a normal window, which "Try it" reloads for a script.
     static Ladybird::Tab* last_web_tab();
 
     explicit SiteCustomizationsModule(Ladybird::BrowserWindow&);

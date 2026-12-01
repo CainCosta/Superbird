@@ -145,8 +145,10 @@ void Store::load()
             items.push_back(move(item));
             return {};
         });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to load the items: {}", result.error());
+        m_can_write = false;
+    }
 
     auto item_for = [&](i64 id) -> Item* {
         for (auto& item : items) {
@@ -193,11 +195,13 @@ void Store::load()
     m_model.load(move(items));
 }
 
-void Store::persist(int64_t id)
+Optional<std::string> Store::persist(int64_t id)
 {
     auto const* item = m_model.find(id);
     if (!m_database || !item)
-        return;
+        return {};
+    if (!m_can_write)
+        return std::string("Superbird could not read its file of themes and scripts when it started, so this change is kept only until you quit.");
 
     // NB: One transaction, so that a failed write leaves the item as it was rather than cut short.
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
@@ -240,13 +244,27 @@ void Store::persist(int64_t id)
         }
         return {};
     });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to save an item: {}", result.error());
+        return std::string("This change could not be written to disk, so it is kept only until you quit.");
+    }
+    return {};
+}
+
+Outcome Store::persisted(Outcome outcome)
+{
+    if (!outcome.ok())
+        return outcome;
+    auto problem = persist(outcome.id);
+    notify();
+    if (problem.has_value())
+        outcome.error = problem.release_value();
+    return outcome;
 }
 
 void Store::forget(int64_t id)
 {
-    if (!m_database)
+    if (!m_database || !m_can_write)
         return;
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
         for (auto statement : { m_statements.delete_item, m_statements.delete_versions, m_statements.delete_libraries }) {
@@ -290,38 +308,23 @@ void Store::notify()
 
 Outcome Store::install(Kind kind, std::string source, std::string made_by)
 {
-    auto outcome = m_model.add_or_replace(kind, move(source), move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(outcome.id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.add_or_replace(kind, move(source), move(made_by), now_ms()));
 }
 
 Outcome Store::update(int64_t id, std::string source, std::string made_by)
 {
-    auto outcome = m_model.update(id, move(source), move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.update(id, move(source), move(made_by), now_ms()));
 }
 
 Outcome Store::restore(int64_t id, int64_t version_id, std::string made_by)
 {
-    auto outcome = m_model.restore(id, version_id, move(made_by), now_ms());
-    if (outcome.ok()) {
-        persist(id);
-        notify();
-    }
-    return outcome;
+    return persisted(m_model.restore(id, version_id, move(made_by), now_ms()));
 }
 
 void Store::set_enabled(int64_t id, bool enabled)
 {
     if (m_model.set_enabled(id, enabled)) {
-        persist(id);
+        (void)persist(id);
         notify();
     }
 }
@@ -334,12 +337,11 @@ void Store::remove(int64_t id)
     }
 }
 
-void Store::set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>> libraries)
+Outcome Store::set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>> libraries)
 {
-    if (m_model.set_libraries(id, move(libraries))) {
-        persist(id);
-        notify();
-    }
+    if (!m_model.set_libraries(id, move(libraries)))
+        return { id, "That item is gone." };
+    return persisted({ id, {} });
 }
 
 }
