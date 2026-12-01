@@ -467,6 +467,59 @@ static void test_reader_preferences()
     EXPECT(!zoomed.makes_same_document_as(ReaderPreferences {}));
 }
 
+static void test_reader_preferences_cycle_in_order()
+{
+    ReaderPreferences preferences;
+    EXPECT(preferences.font == ReaderFont::Serif);
+    preferences.cycle_font();
+    EXPECT(preferences.font == ReaderFont::Sans);
+    preferences.cycle_font();
+    EXPECT(preferences.font == ReaderFont::Mono);
+    preferences.cycle_font();
+    EXPECT(preferences.font == ReaderFont::Serif);
+
+    EXPECT(preferences.theme == ReaderTheme::System);
+    preferences.cycle_theme();
+    EXPECT(preferences.theme == ReaderTheme::Light);
+    preferences.cycle_theme();
+    EXPECT(preferences.theme == ReaderTheme::Sepia);
+    preferences.cycle_theme();
+    EXPECT(preferences.theme == ReaderTheme::Dark);
+    preferences.cycle_theme();
+    EXPECT(preferences.theme == ReaderTheme::System);
+
+    EXPECT(preferences.width == ReaderWidth::Medium);
+    preferences.cycle_width();
+    EXPECT(preferences.width == ReaderWidth::Wide);
+    preferences.cycle_width();
+    EXPECT(preferences.width == ReaderWidth::Narrow);
+    preferences.cycle_width();
+    EXPECT(preferences.width == ReaderWidth::Medium);
+
+    // Cycling touches nothing else.
+    ReaderPreferences expected;
+    EXPECT(preferences == expected);
+}
+
+// Characterization: what the sanitizer keeps of table cells, lists, abbreviations and image dimensions, and the heading
+// that repeats the title being dropped once.
+static void test_sanitizer_keeps_safe_attributes()
+{
+    auto html = article_page({}, "<table><tr><td colspan=\"2\" rowspan=\"x\" class=\"c\">cell</td></tr></table>"
+                                 "<ol start=\" 3 \" type=\"a\"><li>item</li></ol><abbr title=\"Hyper&quot;Text\">HTML</abbr>"
+                                 "<img src=\"/a.png\" width=\"640\" height=\"1234567\" alt=\"pic\" onerror=\"x()\">"
+                                 "<h2>The Long Read</h2><custom-element>custom text</custom-element>");
+    auto article = extract_article(html, "https://example.com/post");
+    EXPECT(has(article.content_html, "<td colspan=\"2\">cell</td>"));
+    EXPECT(has(article.content_html, "<ol start=\"3\"><li>item</li></ol>"));
+    EXPECT(has(article.content_html, "<abbr title=\"Hyper&quot;Text\">HTML</abbr>"));
+    EXPECT(has(article.content_html, "<img src=\"https://example.com/a.png\" alt=\"pic\" width=\"640\" loading=\"lazy\">"));
+    EXPECT(has(article.content_html, "custom text"));
+    EXPECT(!has(article.content_html, "custom-element"));
+    // The <h1> repeating the title is the one dropped; a later <h2> with the same words stays.
+    EXPECT(has(article.content_html, "<h2>The Long Read</h2>"));
+}
+
 int main()
 {
     test_parser_basics();
@@ -487,6 +540,8 @@ int main()
     test_words_and_reading_time();
     test_reader_document();
     test_reader_preferences();
+    test_reader_preferences_cycle_in_order();
+    test_sanitizer_keeps_safe_attributes();
     std::printf("All ReaderView unit tests passed!\n");
     return 0;
 }
