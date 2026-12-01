@@ -621,14 +621,16 @@ function renderJumpTo() {
     if (section.hidden) return;
     const container = document.getElementById("jump-to");
     const link = (href, label, icon) => element("a", { className: "jump-button", href }, [svg(ICONS[icon]), label]);
-    container.replaceChildren(
+    const buttons = [
         link("about:bookmarks", "Bookmarks", "bookmarks"),
         link("about:history", "History", "history"),
         link("about:downloads", "Downloads", "downloads"),
-        state.page.passwordsAvailable
-            ? element("button", { type: "button", className: "jump-button", onClick: () => send("openPasswords") }, [svg(ICONS.passwords), "Passwords"])
-            : null
-    );
+    ];
+    if (state.page.passwordsAvailable)
+        buttons.push(
+            element("button", { type: "button", className: "jump-button", onClick: () => send("openPasswords") }, [svg(ICONS.passwords), "Passwords"])
+        );
+    container.replaceChildren(...buttons);
 }
 
 // Pick up where you left off.
