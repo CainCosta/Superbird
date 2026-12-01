@@ -51,6 +51,9 @@
 #if defined(SUPERBIRD_MODULE_NEW_TAB)
 #    include <UI/Qt/Superbird/Modules/NewTab/NewTabModule.h>
 #endif
+#if defined(SUPERBIRD_MODULE_AI)
+#    include <UI/Qt/Superbird/Modules/AI/AiModule.h>
+#endif
 
 #include <QApplication>
 #include <QHash>
@@ -129,6 +132,9 @@ void WindowHost::register_compiled_modules()
 #endif
 #if defined(SUPERBIRD_MODULE_NEW_TAB)
     register_compiled_module(NewTabModule::module_info(), NewTabModule::register_actions);
+#endif
+#if defined(SUPERBIRD_MODULE_AI)
+    register_compiled_module(AiModule::module_info(), AiModule::register_actions);
 #endif
 }
 
@@ -409,6 +415,9 @@ WindowHost::WindowHost(Ladybird::BrowserWindow& window)
 #endif
 #if defined(SUPERBIRD_MODULE_PASSWORDS)
     m_modules.append(make<PasswordsModule>(m_window));
+#endif
+#if defined(SUPERBIRD_MODULE_AI)
+    m_modules.append(make<AiModule>(m_window));
 #endif
 
     ModuleRegistry::the().add_observer(*this);

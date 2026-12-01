@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace Superbird::Ai {
+
+// What an AI is told when something is out of its reach. A tab it may not see answers like a tab that doesn't exist, so
+// it cannot tell a private window from a closed tab.
+inline constexpr std::string_view TAB_NOT_AVAILABLE = "That tab is not available.";
+inline constexpr std::string_view ADDRESS_NOT_AVAILABLE = "That address is not available to AI. Only web pages (http and https), about:blank and the new tab page can be opened.";
+inline constexpr std::string_view AI_IS_OFF = "AI is turned off in Superbird, or Superbird is not running. Turn AI on in Superbird settings, in the Superbird section.";
+inline constexpr std::string_view APP_NOT_ALLOWED = "The person using Superbird did not allow this app to use their tabs.";
+inline constexpr std::string_view PASSWORD_FIELD_REFUSED = "That is a password field. Password fields are off limits to AI; ask the person to sign in themselves.";
+inline constexpr std::string_view STOPPED_BY_USER = "The person using Superbird pressed Stop.";
+
+// Whether a page at this address may be read or acted on by an AI: web pages, the blank page and the new tab page.
+// Everything else is the browser's own business (its settings and password manager pages), local files, or a script,
+// data or blob address that could carry what the page holds out of reach.
+bool is_address_available(std::string_view address);
+
+// What a person or an AI typed as an address, made into one that can be opened: an address that names no scheme
+// ("example.com/page") is a web address. Nothing when the result would not be available.
+std::optional<std::string> normalize_address(std::string_view address);
+
+// What the browser knows of a tab that decides whether an AI may use it.
+struct TabFacts {
+    bool is_private { false };
+    std::string address;
+};
+
+// Nothing when an AI may use the tab, otherwise the words to tell it.
+std::optional<std::string_view> why_tab_is_not_available(TabFacts const&);
+
+// A key an AI asked to press: a name ("Enter", "ArrowDown", "a"), with Shift or not. Control, Alt and Meta are left out
+// because they run the browser's own shortcuts, such as closing a tab.
+struct KeyPress {
+    std::string key;
+    bool shift { false };
+};
+
+// Nothing when the words do not name a key Superbird presses.
+std::optional<KeyPress> parse_key_press(std::string_view);
+
+}

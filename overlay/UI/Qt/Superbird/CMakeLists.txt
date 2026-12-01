@@ -311,6 +311,35 @@ if (SUPERBIRD_MODULE_NEW_TAB)
     )
 endif()
 
+if (SUPERBIRD_MODULE_AI)
+    # PUBLIC: main.cpp starts the superbird-mcp bridge when this is set.
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_AI=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/AI/AiModule.cpp
+        Superbird/Modules/AI/AiModule.h
+        Superbird/Modules/AI/AiService.cpp
+        Superbird/Modules/AI/AiService.h
+        Superbird/Modules/AI/McpBridge.cpp
+        Superbird/Modules/AI/McpBridge.h
+        Superbird/Modules/AI/ProcessIdentity.cpp
+        Superbird/Modules/AI/ProcessIdentity.h
+        Superbird/Modules/AI/Core/AiApprovals.cpp
+        Superbird/Modules/AI/Core/AiApprovals.h
+        Superbird/Modules/AI/Core/AiPolicy.cpp
+        Superbird/Modules/AI/Core/AiPolicy.h
+        Superbird/Modules/AI/Core/Json.cpp
+        Superbird/Modules/AI/Core/Json.h
+        Superbird/Modules/AI/Core/McpSession.cpp
+        Superbird/Modules/AI/Core/McpSession.h
+        Superbird/Modules/AI/Core/PageSnapshot.cpp
+        Superbird/Modules/AI/Core/PageSnapshot.h
+        Superbird/Modules/AI/Core/Tools.cpp
+        Superbird/Modules/AI/Core/Tools.h
+        Superbird/Modules/AI/Core/Wire.cpp
+        Superbird/Modules/AI/Core/Wire.h
+    )
+endif()
+
 if (SUPERBIRD_QA_PASSKEYS)
     message(WARNING "SUPERBIRD_QA_PASSKEYS is ON: this build can skip passkey user verification. Never ship it.")
     set_source_files_properties("${CMAKE_SOURCE_DIR}/Libraries/LibWebView/SuperbirdPasskeyStore.cpp"

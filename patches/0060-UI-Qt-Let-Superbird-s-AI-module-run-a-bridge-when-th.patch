@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:21:11 -0600
+Subject: [PATCH] UI/Qt: Let Superbird's AI module run a bridge when the
+ browser is started with --mcp
+
+Apps that start local tools as commands, such as Claude Desktop, start the
+browser's own program with --mcp. A small bridge talks to the running browser.
+
+diff --git a/UI/Qt/main.cpp b/UI/Qt/main.cpp
+index d66ce1550..f80721060 100644
+--- a/UI/Qt/main.cpp
++++ b/UI/Qt/main.cpp
+@@ -16,6 +16,9 @@
+ #include <UI/Qt/ChromeStyle.h>
+ #include <UI/Qt/HubConnection.h>
+ #include <UI/Qt/SystemAppearance.h>
++#if defined(SUPERBIRD_MODULE_AI)
++#    include <UI/Qt/Superbird/Modules/AI/McpBridge.h>
++#endif
+ #if defined(LADYBIRD_QT_HAVE_POSITIONING)
+ #    include <UI/Qt/GeolocationProviderQt.h>
+ #endif
+@@ -41,6 +44,13 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+ 
+     AK::set_rich_debug_enabled(true);
+ 
++#if defined(SUPERBIRD_MODULE_AI)
++    // Apps such as Claude Desktop start this program with --mcp to reach the browser's tools. It is a small bridge to the
++    // running browser, so it starts no browser of its own.
++    if (arguments.strings.size() > 1 && arguments.strings[1] == "--mcp"sv)
++        return Superbird::Ai::run_mcp_bridge();
++#endif
++
+ #ifdef LADYBIRD_HUB_IN_OWN_PROCESS
+     // Headless mode has no use for a UI, so the Hub takes over this process.
+     if (any_of(arguments.strings, [](auto argument) { return argument.starts_with("--headless"sv); })) {

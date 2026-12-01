@@ -183,6 +183,19 @@ CC_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/CompactChrome"
     -o "$TMP_DIR/test_background_blur"
 "$TMP_DIR/test_background_blur"
 
+AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
+"$CXX" "${COMMON_FLAGS[@]}" \
+    "$ROOT_DIR/tests/TestAi.cpp" \
+    "$AI_DIR/AiApprovals.cpp" \
+    "$AI_DIR/AiPolicy.cpp" \
+    "$AI_DIR/Json.cpp" \
+    "$AI_DIR/McpSession.cpp" \
+    "$AI_DIR/PageSnapshot.cpp" \
+    "$AI_DIR/Tools.cpp" \
+    "$AI_DIR/Wire.cpp" \
+    -o "$TMP_DIR/test_ai"
+"$TMP_DIR/test_ai"
+
 CB_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ContentBlocking"
 "$CXX" "${COMMON_FLAGS[@]}" \
     "$ROOT_DIR/tests/TestContentBlocking.cpp" \
