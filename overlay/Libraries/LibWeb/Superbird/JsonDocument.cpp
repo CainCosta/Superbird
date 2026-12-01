@@ -153,10 +153,12 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     auto json_view = json.bytes_as_string_view();
     auto rendering = ::Superbird::JsonView::render(std::string_view { json_view.characters_without_null_termination(), json_view.length() });
     if (!rendering.has_value()) {
-        // Not JSON after all: show it as it came, and say why there is no tree.
+        // Not JSON after all: show it as it came, and say why there is no tree, on every view including the one it
+        // opens on.
         constexpr auto message = u"This isn't valid JSON, so it's shown as it came."sv;
         add_note(document, *tree, message, true);
         add_note(document, *pretty_section, message, true);
+        add_note(document, *raw_section, message, true);
         select(u"superbird-json-show-raw"sv);
         return;
     }
@@ -164,7 +166,10 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     MUST(pretty->set_text_content(Utf16String::from_utf8_with_replacement_character(StringView { rendering->pretty_text.data(), rendering->pretty_text.size() }, Utf16String::WithBOMHandling::No)));
 
     if (json_view.length() > max_tree_source_size) {
-        add_note(document, *tree, u"This file is too big for the tree. The formatted view shows all of it."sv, false);
+        // The note goes on the formatted view too, since that's the one the page opens on.
+        constexpr auto message = u"This file is too big for the tree. The formatted view shows all of it."sv;
+        add_note(document, *tree, message, false);
+        add_note(document, *pretty_section, message, false);
         select(u"superbird-json-show-pretty"sv);
         return;
     }
