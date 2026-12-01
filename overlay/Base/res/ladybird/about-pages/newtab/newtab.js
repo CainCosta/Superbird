@@ -176,8 +176,10 @@ function addressFor(text) {
     const trimmed = text.trim();
     if (!trimmed || /\s/.test(trimmed)) return null;
     if (/^(https?|file|about):/i.test(trimmed)) return trimmed;
-    if (/^localhost(:\d+)?(\/.*)?$/i.test(trimmed)) return `http://${trimmed}`;
-    if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(trimmed) && /\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(trimmed)) return `https://${trimmed}`;
+    // NB: What follows the host and port can start with a path, a query or a fragment: example.com?q=1, localhost#top.
+    if (/^localhost(:\d+)?([/?#].*)?$/i.test(trimmed)) return `http://${trimmed}`;
+    const host = /^([\w-]+(?:\.[\w-]+)+)(:\d+)?([/?#].*)?$/.exec(trimmed);
+    if (host && /\.[a-z]{2,}$/i.test(host[1])) return `https://${trimmed}`;
     return null;
 }
 
@@ -472,7 +474,8 @@ function onSearchKeyDown(event) {
             else submitSearch({ inNewTab });
             break;
         case "Tab":
-            if (engines().length < 2 || event.altKey || inNewTab) return;
+            // NB: Tab switches engines only for text being typed, so that from an empty field it moves on to the tiles.
+            if (engines().length < 2 || event.altKey || inNewTab || !input().value.trim()) return;
             event.preventDefault();
             cycleEngine(event.shiftKey ? -1 : 1);
             break;
@@ -774,12 +777,12 @@ function renderHint() {
         return;
     }
     hint.hidden = false;
-    hint.append(`Searching ${fallback.name}. Press `, element("span", { className: "key", text: "Tab" }), " or type ");
+    hint.append(`Searching ${fallback.name}. Start with `);
     examples.forEach((example, index) => {
         if (index > 0) hint.append(", ");
         hint.append(element("b", { text: example }));
     });
-    hint.append(" to search somewhere else just this once.");
+    hint.append(" or press ", element("span", { className: "key", text: "Tab" }), " as you type to search somewhere else just this once.");
 }
 
 function render() {

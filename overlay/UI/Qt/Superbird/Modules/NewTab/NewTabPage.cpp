@@ -17,6 +17,7 @@
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/Tab.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModel.h>
@@ -27,6 +28,8 @@
 #    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesActions.h>
 #endif
 #include <UI/Qt/WebUIPage.h>
+
+#include <QPointer>
 
 #include <algorithm>
 #include <string>
@@ -455,7 +458,18 @@ void NewTabPage::reopen_closed(JsonValue const& data)
     if (!id.has_value() || m_is_private == WebView::IsPrivate::Yes || !consume_user_activation())
         return;
     auto& application = Ladybird::Application::the();
-    application.reopen_recently_closed_tab(application.active_window_if_any(), Ladybird::SessionWindowId { *id });
+    auto* window = application.active_window_if_any();
+
+    // The New Tab the user clicked in gives way to the tab it brings back, as long as it has nothing to go back to.
+    // NB: Closing it leaves no trace in Recently closed, which keeps no New Tab pages. It closes after the reopen, so
+    //     that the window never runs out of tabs, and this page is gone once it does.
+    QPointer<Ladybird::Tab> page_tab = window ? window->current_tab() : nullptr;
+    auto replace_page_tab = page_tab && !page_tab->is_pinned() && !page_tab->view().can_navigate_back()
+        && page_tab->url() == Ladybird::Application::settings().new_tab_page_url();
+
+    application.reopen_recently_closed_tab(window, Ladybird::SessionWindowId { *id });
+    if (replace_page_tab && page_tab && window->tab_count() > 1)
+        page_tab->request_close();
 }
 
 void NewTabPage::switch_workspace([[maybe_unused]] JsonValue const& data)

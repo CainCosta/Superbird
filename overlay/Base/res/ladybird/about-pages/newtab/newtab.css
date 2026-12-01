@@ -151,6 +151,11 @@ body {
     white-space: nowrap;
 }
 
+/* The Tab badge shows only while there is text for Tab to send elsewhere. */
+.search-box .search-input:placeholder-shown ~ .key {
+    display: none;
+}
+
 .search-hint {
     margin: 10px 4px 0;
     color: var(--muted);
