@@ -39,6 +39,9 @@ Read articles as clean, script-free text without changing or losing your place o
 ### Swipe Navigation
 Swipe sideways on a Mac trackpad to go back or forward, the way **System Settings → Trackpad → More Gestures → Swipe between pages** is set. An arrow slides in from the edge of the page as you swipe and fills in once letting go will navigate. Pages that scroll sideways (carousels, maps, code blocks) keep the gesture until they reach their edge.
 
+### Background Blur
+On Linux, turn on **Background Blur** in `about:settings#superbird` and the tab strip, toolbar and sidebar turn see-through, with the desktop blurred behind them. It uses the standard `ext-background-effect-v1` Wayland protocol, so it works on any compositor that supports it, such as Hyprland. On X11, or on a compositor without it, the chrome simply stays solid. Pages always stay opaque.
+
 ### uBO-Compatible Content Blocking
 Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's default lists plus EasyList and EasyPrivacy), auto-refreshing subscriptions, scriptlets, cosmetic filtering, and a live switch between the uBO-compatible blocker and Ladybird's default engine.
 
