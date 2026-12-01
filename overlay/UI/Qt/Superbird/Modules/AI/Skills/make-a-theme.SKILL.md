@@ -31,8 +31,9 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 }
 ```
 
-- `@name` is required. `@namespace` and `@name` together identify the theme: saving a file with the same pair replaces that theme and keeps the old version.
-- Put every rule inside `@-moz-document` with `domain("example.com")`, `url-prefix("https://example.com/app/")`, `url("...")` or `regexp("...")`. List several, separated by commas, to cover a few sites. Leave it out only for a theme meant for every site.
+- `@name` is required. `@namespace` and `@name` together identify the theme. To change a theme you kept, pass its `id` to save_theme, which keeps the old version; saving a new file with the name of a kept one is refused.
+- Put every rule inside `@-moz-document` with `domain("example.com")`, `url-prefix("https://example.com/app/")` or `url("...")`, each naming its site. List several, separated by commas, to cover a few sites. A theme you make must name its sites: one with no `@-moz-document`, with `regexp()`, or with a condition such as `domain("com")` or `url-prefix("https://")` is refused.
+- A theme you make loads nothing from the network: `url()` only with a `data:` address, and no `@import`, `@font-face` or `image-set()`. CSS escapes outside strings are refused too.
 - Only http and https pages are touched. Superbird's own pages, local files and Reader View never get themes. Private windows get them only if the person turned that on.
 
 ## Good practice

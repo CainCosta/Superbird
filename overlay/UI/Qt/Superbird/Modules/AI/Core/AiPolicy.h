@@ -39,6 +39,30 @@ struct TabFacts {
 // Nothing when an AI may use the tab, otherwise the words to tell it.
 std::optional<std::string_view> why_tab_is_not_available(TabFacts const&);
 
+// Nothing when a theme an AI made only restyles, otherwise why not. An AI's theme saves without asking and applies on
+// every visit, so it may load nothing from the network (no url() but data:, no @import, no image-set()): with a load,
+// a rule such as input[value^="a"] would tell a server what a page holds. CSS escapes outside strings are refused too,
+// as they could spell those out of sight.
+std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css);
+
+// How a theme names a site it applies to: @-moz-document domain(), url(), url-prefix(), or anything else (regexp()).
+enum class AiThemeSite {
+    Domain,
+    Url,
+    UrlPrefix,
+    Other,
+};
+
+// Nothing when a theme an AI made may apply to the sites one of its conditions names, otherwise why not. Only a named
+// site (domain("example.com")), or an address or address prefix that names its site, is taken: a regexp(), a
+// domain("com") or a url-prefix("https://") could apply to every site, and a regular expression an AI wrote could also
+// take the browser a long time to match.
+std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite, std::string_view value);
+
+// Whether an address is a web address on the public internet, by its scheme and host: https, and not the computer
+// itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.
+bool is_public_web_address(std::string_view address);
+
 // A key an AI asked to press: a name ("Enter", "ArrowDown", "a"), with Shift or not. Control, Alt and Meta are left out
 // because they run the browser's own shortcuts, such as closing a tab.
 struct KeyPress {
