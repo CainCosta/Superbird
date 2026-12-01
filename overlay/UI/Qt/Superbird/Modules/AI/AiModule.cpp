@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Array.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
@@ -18,6 +20,7 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QHBoxLayout>
@@ -27,14 +30,20 @@
 namespace Superbird {
 
 static constexpr StringView CONNECTIONS_ACTION_ID = "ai.connections"sv;
+static constexpr StringView PANE_ACTION_ID = "ai.pane"sv;
+
+static constexpr Array<ModuleShortcut, 1> SHORTCUTS { {
+    { .command_id = PANE_ACTION_ID, .title = "Show or hide the AI pane"sv, .default_shortcut = "Ctrl+Alt+I"sv },
+} };
 
 ModuleInfo AiModule::module_info()
 {
     return {
         .id = MODULE_ID,
         .name = "AI"sv,
-        .description = "Let apps such as Claude Desktop read your tabs and click, type and open tabs for you. Off until you turn it on; each app asks first, and private windows, built-in pages and password fields stay out of reach."sv,
+        .description = "Let apps such as Claude Desktop, and Claude Code and Codex in a pane beside the page, read your tabs and click, type and open tabs for you. Off until you turn it on; each app asks first, and private windows, built-in pages and password fields stay out of reach."sv,
         .enabled_by_default = false,
+        .shortcuts = SHORTCUTS.span(),
     };
 }
 
@@ -46,12 +55,45 @@ AiModule::AiModule(Ladybird::BrowserWindow& window)
 
 AiModule::~AiModule()
 {
+    delete m_pane_dock;
     AiService::the().remove_window(*this);
 }
 
-void AiModule::on_enabled_changed(bool)
+void AiModule::on_enabled_changed(bool enabled)
 {
+    if (!enabled && m_pane_dock) {
+        // The pane's agents end with it.
+        delete m_pane_dock;
+        m_pane_dock = nullptr;
+    }
     AiService::the().refresh();
+}
+
+bool AiModule::can_show_pane() const
+{
+    return ModuleRegistry::the().is_enabled(MODULE_ID) && m_window.is_private() == WebView::IsPrivate::No;
+}
+
+void AiModule::toggle_pane()
+{
+    if (m_pane_dock) {
+        delete m_pane_dock;
+        m_pane_dock = nullptr;
+        return;
+    }
+    if (!can_show_pane())
+        return;
+    m_pane_dock = new QDockWidget("AI", &m_window);
+    m_pane_dock->setFeatures(QDockWidget::DockWidgetClosable);
+    m_pane_dock->setAllowedAreas(Qt::RightDockWidgetArea);
+    auto* pane = new AcpPane(m_pane_dock);
+    m_pane_dock->setWidget(pane);
+    m_window.addDockWidget(Qt::RightDockWidgetArea, m_pane_dock);
+    m_window.resizeDocks({ m_pane_dock }, { 380 }, Qt::Horizontal);
+    // NB: Closing the dock with its own button deletes it, so the module does not keep a pointer to one that is gone.
+    m_pane_dock->setAttribute(Qt::WA_DeleteOnClose);
+    QObject::connect(m_pane_dock, &QObject::destroyed, &m_window, [this] { m_pane_dock = nullptr; });
+    pane->focus_input();
 }
 
 Optional<u32> AiModule::tab_marker_rgb(Ladybird::Tab& tab) const
@@ -139,6 +181,20 @@ public:
 
 void AiModule::register_actions(ModuleRegistry& registry)
 {
+    registry.register_action(ActionDescriptor {
+        .id = PANE_ACTION_ID,
+        .module_id = MODULE_ID,
+        .title = "Show or hide the AI pane"sv,
+        .category = "AI"sv,
+        .is_available = [] {
+            auto* module = ActiveWindowAiHandler::active_module();
+            return module && module->can_show_pane();
+        },
+        .trigger = [] {
+            if (auto* module = ActiveWindowAiHandler::active_module())
+                module->toggle_pane();
+        },
+    });
     registry.register_action(ActionDescriptor {
         .id = CONNECTIONS_ACTION_ID,
         .module_id = MODULE_ID,
