@@ -32,6 +32,9 @@ namespace {
 // A tree past these sizes would take seconds to build and lay out, so the page opens on the raw text instead.
 constexpr size_t max_tree_lines = 100'000;
 constexpr size_t max_tree_markup_code_units = 16 * MiB;
+// The limit above is checked between nodes, and escaping one node's text can grow it several times over, so a source
+// past this size isn't written as a tree at all.
+constexpr size_t max_tree_source_bytes = 4 * MiB;
 // Layout walks the tree recursively, so a document nested deeper than this is shown as text.
 constexpr size_t max_tree_depth = 256;
 constexpr size_t max_link_length = 2048;
@@ -347,9 +350,14 @@ void show_xml_tree_if_unstyled(DOM::Document& document, String const& source, UR
         return;
 
     // The tree is written from the parsed document before the page replaces it.
-    TreeWriter writer;
-    auto failure = writer.write(document);
-    auto tree_markup = failure == TreeFailure::None ? writer.to_string() : Utf16String {};
+    TreeFailure failure = TreeFailure::TooLarge;
+    Utf16String tree_markup;
+    if (source.bytes().size() <= max_tree_source_bytes) {
+        TreeWriter writer;
+        failure = writer.write(document);
+        if (failure == TreeFailure::None)
+            tree_markup = writer.to_string();
+    }
 
     document.remove_all_children();
     auto html = MUST(DOM::create_element(document, "html"_utf16_fly_string, Namespace::HTML));
