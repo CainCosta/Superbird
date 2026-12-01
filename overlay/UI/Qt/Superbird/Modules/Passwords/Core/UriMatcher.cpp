@@ -477,8 +477,7 @@ std::vector<CredentialSummary> UriMatcher::search(
         for (auto const& rule : cred.uris) {
             if (tier >= Site)
                 break;
-            if (rule.match_type == UriMatchType::Never)
-                continue;
+            // "Never" only keeps a login from autofill; searching still finds it by its sites.
             auto host = rule_host(rule.uri);
             if (host.find(q) != std::string::npos) {
                 tier = Site;

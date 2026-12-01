@@ -517,6 +517,9 @@ void test_shared_credentials()
     assert(found[3].id == "ms" || found[3].id == "ms-host");
     found = UriMatcher::search("gmail", creds);
     assert(found.size() == 1 && found[0].id == "google");
+    creds.push_back({ ProviderKind::LocalVault, "local", "never", "Work", "x", { { "https://intranet.example.org/", UriMatchType::Never } }, true, false, false, {} });
+    found = UriMatcher::search("intranet", creds);
+    assert(found.size() == 1 && found[0].id == "never");
     found = UriMatcher::search("github", creds);
     assert(found.size() == 1 && found[0].id == "github");
 
