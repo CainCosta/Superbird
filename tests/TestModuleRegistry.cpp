@@ -198,6 +198,12 @@ static void test_settings_schema_and_action_lookup()
 
     EXPECT(module_settings_schema_json(ModuleInfo { .id = "x"sv, .name = "X"sv, .description = ""sv }) == R"({"options":[],"shortcuts":[]})");
 
+    static constexpr ModuleOption carried_over[] = {
+        { .id = "level"sv, .label = "Level"sv, .default_value = "40"sv, .fallback_value = [] { return "60"sv; } },
+    };
+    EXPECT(module_settings_schema_json(ModuleInfo { .id = "y"sv, .name = "Y"sv, .description = ""sv, .options = { carried_over, 1 } })
+        == R"({"options":[{"id":"level","label":"Level","description":"","kind":"switch","default":"40","fallback":"60","choices":[]}],"shortcuts":[]})");
+
     ModuleRegistry registry;
     registry.register_module(info);
     registry.register_action(ActionDescriptor { .id = "m.open"sv, .module_id = "m"sv, .title = "Open"sv, .category = "M"sv });

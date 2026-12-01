@@ -202,7 +202,7 @@ String WindowHost::module_option(StringView module_id, StringView option_id)
     if (auto info = ModuleRegistry::the().module_info(module_id); info.has_value()) {
         for (auto const& option : info->options) {
             if (option.id == option_id)
-                return to_string(option.default_value);
+                return to_string(option.fallback_value ? option.fallback_value() : option.default_value);
         }
     }
     return {};

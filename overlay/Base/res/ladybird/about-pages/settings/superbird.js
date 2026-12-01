@@ -392,7 +392,10 @@ const moduleSettings = moduleInfo => {
 
 const optionValue = (moduleInfo, option) => {
     const values = (SUPERBIRD_SETTINGS.options || {})[moduleInfo.id] || {};
-    return Object.hasOwn(values, option.id) ? values[option.id] : option.default;
+    if (Object.hasOwn(values, option.id)) {
+        return values[option.id];
+    }
+    return Object.hasOwn(option, "fallback") ? option.fallback : option.default;
 };
 
 // Whether two settings values hold the same data, whatever order their keys came in.
@@ -468,6 +471,8 @@ const renderOption = (moduleInfo, option, container) => {
         const slider = document.createElement("input");
         slider.id = inputId;
         slider.type = "range";
+        slider.dataset.moduleId = moduleInfo.id;
+        slider.dataset.optionId = option.id;
         slider.min = String(option.minimum ?? 0);
         slider.max = String(option.maximum ?? 100);
         slider.step = String(option.step ?? 1);
@@ -930,8 +935,25 @@ document.addEventListener("WebUIMessage", event => {
         const onlyOptionsDiffer =
             sameValue({ ...superbird, options: null }, { ...SUPERBIRD_SETTINGS, options: null }) &&
             sameValue(tabs, TAB_SETTINGS);
-        const sliderInUse = document.activeElement?.matches?.(".superbird-slider input[type=range]") ?? false;
-        if (onlyOptionsDiffer && (sliderInUse || sameValue(superbird.options, SUPERBIRD_SETTINGS.options))) {
+        const activeSlider = document.activeElement?.matches?.(".superbird-slider input[type=range]")
+            ? document.activeElement
+            : null;
+        if (onlyOptionsDiffer && activeSlider) {
+            // The slider in use keeps the value this page last sent, and every other option takes what came back.
+            const { moduleId, optionId } = activeSlider.dataset;
+            const kept = SUPERBIRD_SETTINGS.options?.[moduleId]?.[optionId];
+            const options = { ...(superbird.options || {}) };
+            if (kept !== undefined) {
+                options[moduleId] = { ...(options[moduleId] || {}), [optionId]: kept };
+            }
+            const othersChanged = !sameValue(options, SUPERBIRD_SETTINGS.options);
+            SUPERBIRD_SETTINGS = { ...superbird, options };
+            if (othersChanged) {
+                renderModules();
+            }
+            return;
+        }
+        if (onlyOptionsDiffer && sameValue(superbird.options, SUPERBIRD_SETTINGS.options)) {
             return;
         }
         SUPERBIRD_SETTINGS = superbird;

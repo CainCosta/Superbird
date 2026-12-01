@@ -72,6 +72,8 @@ std::string module_settings_schema_json(ModuleInfo const& info)
             kind = "slider"sv;
         append_member(builder, "kind"sv, kind);
         append_member(builder, "default"sv, option.default_value);
+        if (option.fallback_value)
+            append_member(builder, "fallback"sv, option.fallback_value());
         if (option.kind == ModuleOption::Kind::Slider) {
             char range[96];
             std::snprintf(range, sizeof(range), ",\"minimum\":%d,\"maximum\":%d,\"step\":%d", option.minimum, option.maximum, option.step);

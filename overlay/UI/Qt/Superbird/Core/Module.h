@@ -60,6 +60,9 @@ struct ModuleOption {
     int maximum { 100 };
     int step { 1 };
     StringView unit {};
+    // What the option is while the settings keep no value for it, when that isn't always its default, such as a value
+    // carried over from an older option. It returns text that lives as long as the program.
+    StringView (*fallback_value)() { nullptr };
 };
 
 // A command with a keyboard shortcut the user can change in about:settings. The command is the action on the

@@ -141,8 +141,16 @@ private:
     BackgroundBlurModule& m_module;
 };
 
+// Before the slider, the settings kept a strength by name, which carries over until the slider moves.
+static StringView see_through_from_legacy_strength()
+{
+    if (auto strength = WindowHost::stored_module_option(BACKGROUND_BLUR_MODULE_ID, LEGACY_STRENGTH_OPTION); strength.has_value())
+        return see_through_for_legacy_strength(*strength);
+    return DEFAULT_SEE_THROUGH_TEXT;
+}
+
 static constexpr Array<ModuleOption, 1> OPTIONS { {
-    { .id = SEE_THROUGH_OPTION, .label = "See-through"sv, .description = "How much of the blurred desktop shows through the tab strip, toolbar and sidebar. Text and icons fade a little with them."sv, .kind = ModuleOption::Kind::Slider, .default_value = DEFAULT_SEE_THROUGH_TEXT, .minimum = MINIMUM_SEE_THROUGH, .maximum = MAXIMUM_SEE_THROUGH, .step = 5, .unit = "%"sv },
+    { .id = SEE_THROUGH_OPTION, .label = "See-through"sv, .description = "How much of the blurred desktop shows through the tab strip, toolbar and sidebar. Text and icons fade a little with them."sv, .kind = ModuleOption::Kind::Slider, .default_value = DEFAULT_SEE_THROUGH_TEXT, .minimum = MINIMUM_SEE_THROUGH, .maximum = MAXIMUM_SEE_THROUGH, .step = 5, .unit = "%"sv, .fallback_value = see_through_from_legacy_strength },
 } };
 
 ModuleInfo BackgroundBlurModule::module_info()
@@ -237,12 +245,7 @@ void BackgroundBlurModule::update_state()
         m_event_filter = nullptr;
     }
 
-    if (auto see_through = WindowHost::stored_module_option(MODULE_ID, SEE_THROUGH_OPTION); see_through.has_value())
-        m_chrome_opacity = chrome_opacity_for_see_through(*see_through);
-    else if (auto strength = WindowHost::stored_module_option(MODULE_ID, LEGACY_STRENGTH_OPTION); strength.has_value())
-        m_chrome_opacity = chrome_opacity_for_see_through(see_through_for_legacy_strength(*strength));
-    else
-        m_chrome_opacity = chrome_opacity_for_see_through(DEFAULT_SEE_THROUGH_TEXT);
+    m_chrome_opacity = chrome_opacity_for_see_through(WindowHost::module_option(MODULE_ID, SEE_THROUGH_OPTION));
 
     auto blurs = should_blur({
         .module_enabled = enabled,
@@ -295,6 +298,7 @@ void BackgroundBlurModule::update_layers()
             return true;
         if (hosts.contains_slow(layer->parentWidget()))
             return false;
+        m_translucent_hosts.remove_all_matching([&](auto const& host) { return host == layer->parentWidget(); });
         delete layer.data();
         return true;
     });
