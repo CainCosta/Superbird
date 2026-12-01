@@ -17,6 +17,7 @@
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
+#include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/NavigationParams.h>
@@ -256,8 +257,8 @@ void sanitize_attributes(DOM::Element& element, bool allow_file_urls)
 
     // Inputs only show task list checkboxes, which the reader can't change.
     if (element.local_name() == "input"sv) {
-        element.set_attribute_value("type"_fly_string, "checkbox"_string);
-        element.set_attribute_value("disabled"_fly_string, String {});
+        element.set_attribute_value("type"_utf16_fly_string, u"checkbox"_utf16);
+        element.set_attribute_value("disabled"_utf16_fly_string, Utf16String {});
     }
 }
 
@@ -340,12 +341,12 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     if (url.scheme() == "file"sv) {
         download->remove();
     } else {
-        download->set_attribute_value("href"_fly_string, url.serialize());
-        download->set_attribute_value("download"_fly_string, filename_utf16.to_utf8());
+        download->set_attribute_value("href"_utf16_fly_string, Utf16String::from_utf8(url.serialize()));
+        download->set_attribute_value("download"_utf16_fly_string, filename_utf16);
     }
 
     auto markdown_view = markdown.bytes_as_string_view();
-    auto html = Markdown::to_html(std::string_view { markdown_view.characters_without_null_termination(), markdown_view.length() });
+    auto html = ::Superbird::Markdown::to_html(std::string_view { markdown_view.characters_without_null_termination(), markdown_view.length() });
     auto html_utf16 = Utf16String::from_utf8_with_replacement_character(StringView { html.data(), html.size() }, Utf16String::WithBOMHandling::No);
     auto fragment = HTML::HTMLParser::parse_html_fragment(GC::Ref { *preview }, html_utf16, HTML::HTMLParser::AllowDeclarativeShadowRoots::No, HTML::ParserScriptingMode::Inert);
     if (fragment.is_error())

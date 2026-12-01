@@ -1144,7 +1144,7 @@ int html_block_type(std::string_view line, bool interrupting_paragraph)
     }
     if (text.starts_with("<!--"))
         return 2;
-    static std::set<std::string> const block_tags {
+    static constexpr std::string_view block_tags[] {
         "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col",
         "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
         "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe",
@@ -1158,7 +1158,7 @@ int html_block_type(std::string_view line, bool interrupting_paragraph)
     while (i < text.size() && is_alnum(text[i]))
         ++i;
     auto name = lowercase(text.substr(name_start, i - name_start));
-    if (!name.empty() && block_tags.contains(name)) {
+    if (!name.empty() && std::ranges::find(block_tags, std::string_view { name }) != std::end(block_tags)) {
         if (i == text.size() || is_space(text[i]) || text[i] == '>' || text.substr(i).starts_with("/>"))
             return 6;
     }
