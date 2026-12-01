@@ -25,6 +25,9 @@ bool platform_can_blur();
 u64 on_platform_blur_changed(Function<void()>);
 void remove_platform_blur_observer(u64);
 
+// Lets what a child's native view leaves see-through show what is behind it. Nothing to do where Qt does that already.
+void make_native_view_see_through(QWidget&);
+
 // The blur behind one window.
 class WindowBlur {
     AK_MAKE_NONCOPYABLE(WindowBlur);

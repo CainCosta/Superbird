@@ -8,6 +8,7 @@
 
 #include <AK/OwnPtr.h>
 #include <AK/StringView.h>
+#include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Core/Module.h>
 
@@ -69,7 +70,6 @@ public:
     u8 chrome_opacity() const { return m_chrome_opacity; }
 
     // From the event filter.
-    void window_resized();
     void window_shown();
     void chrome_changed();
     void surface_lost();
@@ -79,6 +79,7 @@ private:
     bool decorations_are_in_surface() const;
     void watch_native_window();
     void install();
+    void update_layers();
     enum class RepaintWindow : u8 {
         No,
         Yes,
@@ -86,7 +87,9 @@ private:
     void uninstall(RepaintWindow = RepaintWindow::Yes);
 
     Ladybird::BrowserWindow& m_window;
-    QPointer<QWidget> m_layer;
+    Vector<QPointer<QWidget>> m_layers;
+    // Children with native views that were made see-through for the layers, so they can be made solid again.
+    Vector<QPointer<QWidget>> m_translucent_hosts;
     QPointer<QObject> m_event_filter;
     OwnPtr<BackgroundBlur::WindowBlur> m_blur;
     u64 m_capabilities_observer { 0 };

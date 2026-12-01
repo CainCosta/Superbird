@@ -166,6 +166,10 @@ void remove_platform_blur_observer(u64 id)
         manager->remove_capabilities_observer(id);
 }
 
+void make_native_view_see_through(QWidget&)
+{
+}
+
 OwnPtr<WindowBlur> WindowBlur::create(QWidget& window)
 {
     return make<WaylandWindowBlur>(window);

@@ -69,6 +69,15 @@ void remove_platform_blur_observer(u64 id)
     blur_observers().remove_all_matching([id](auto const& observer) { return observer.id == id; });
 }
 
+void make_native_view_see_through(QWidget& widget)
+{
+    auto* view = (__bridge NSView*)reinterpret_cast<void*>(widget.winId());
+    if (!view)
+        return;
+    view.wantsLayer = YES;
+    view.layer.opaque = NO;
+}
+
 // AppKit's vibrancy behind the window's content view, masked to the chrome. Qt draws the chrome see-through above it.
 class MacWindowBlur final : public WindowBlur {
 public:

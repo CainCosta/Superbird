@@ -27,38 +27,53 @@ namespace Superbird {
 
 using namespace BackgroundBlur;
 
-// Lies over the whole window, above the chrome, and takes no input. As it paints, it fades what the chrome under it
-// painted in the same frame, so the frame's chrome comes out equally see-through everywhere.
+// Lies over one native surface of the window, above the chrome in it, and takes no input. As it paints, it fades what
+// the chrome under it painted in the same frame, so the frame's chrome comes out equally see-through everywhere. The
+// window has one, and so does each child with a native view of its own (such as the sidebar), as a layer can only
+// fade the surface it paints into.
 class ChromeFadeLayer final : public QWidget {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    ChromeFadeLayer(BackgroundBlurModule& module, Ladybird::BrowserWindow& window)
-        : QWidget(&window)
+    ChromeFadeLayer(BackgroundBlurModule& module, Ladybird::BrowserWindow& window, QWidget& host)
+        : QWidget(&host)
         , m_module(module)
+        , m_window(window)
     {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_NoSystemBackground);
         setAutoFillBackground(false);
         setFocusPolicy(Qt::NoFocus);
-        setGeometry(window.rect());
+        setGeometry(host.rect());
+        host.installEventFilter(this);
     }
 
 protected:
+    virtual bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == parentWidget() && event->type() == QEvent::Resize)
+            setGeometry(parentWidget()->rect());
+        return false;
+    }
+
     virtual void paintEvent(QPaintEvent* event) override
     {
         auto chrome = m_module.chrome_region();
-        m_module.chrome_painted(chrome);
+        if (parentWidget() == &m_window)
+            m_module.chrome_painted(chrome);
+        else
+            chrome.translate(-parentWidget()->mapTo(&m_window, QPoint(0, 0)));
 
         QPainter painter(this);
         painter.setClipRegion(chrome & event->region());
-        // NB: The window's surface holds premultiplied alpha, so this scales the color and alpha of every pixel alike.
+        // NB: The surface holds premultiplied alpha, so this scales the color and alpha of every pixel alike.
         painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
         painter.fillRect(rect(), QColor(0, 0, 0, m_module.chrome_opacity()));
     }
 
 private:
     BackgroundBlurModule& m_module;
+    Ladybird::BrowserWindow& m_window;
 };
 
 // Watches the window, its native window and its pages for what changes the shape of the chrome or the window's surface.
@@ -80,7 +95,7 @@ protected:
         if (watched == &m_window) {
             switch (event->type()) {
             case QEvent::Resize:
-                m_module.window_resized();
+                m_module.chrome_changed();
                 break;
             // A window's decorations, and so where its contents lie in its surface, are known once it shows.
             case QEvent::Show:
@@ -245,28 +260,75 @@ void BackgroundBlurModule::update_state()
 
 void BackgroundBlurModule::install()
 {
-    if (m_layer) {
-        m_layer->update();
+    if (!m_blur)
+        m_blur = WindowBlur::create(m_window);
+    update_layers();
+}
+
+static bool is_in_page(QWidget const& widget)
+{
+    for (auto const* ancestor = &widget; ancestor; ancestor = ancestor->parentWidget()) {
+        if (dynamic_cast<Ladybird::WebContentView const*>(ancestor))
+            return true;
+    }
+    return false;
+}
+
+void BackgroundBlurModule::update_layers()
+{
+    if (!m_blur)
         return;
+
+    // The window, and each of its children that Qt gave a native view of its own.
+    Vector<QWidget*> hosts;
+    hosts.append(&m_window);
+    for (auto* widget : m_window.findChildren<QWidget*>()) {
+        if (widget->isWindow() || widget->window() != &m_window || !widget->internalWinId())
+            continue;
+        if (dynamic_cast<ChromeFadeLayer*>(widget) || is_in_page(*widget))
+            continue;
+        hosts.append(widget);
     }
 
-    m_blur = WindowBlur::create(m_window);
-    auto* layer = new ChromeFadeLayer(*this, m_window);
-    m_layer = layer;
+    m_layers.remove_all_matching([](auto const& layer) { return !layer; });
+    for (auto* host : hosts) {
+        auto has_layer = false;
+        for (auto const& layer : m_layers)
+            has_layer |= layer->parentWidget() == host;
+        if (!has_layer) {
+            if (host != &m_window && !host->testAttribute(Qt::WA_TranslucentBackground)) {
+                // NB: A native view without alpha would stay solid however its pixels are faded.
+                host->setAttribute(Qt::WA_TranslucentBackground);
+                m_translucent_hosts.append(host);
+            }
+            make_native_view_see_through(*host);
 
-    // NB: The layer goes over the chrome the window has now. What the window gets later over that, such as the Command
-    //     Palette or Glance, floats over the chrome and stays solid.
-    layer->raise();
-    layer->show();
+            // NB: The layer goes over the chrome its host has now. What the window gets later over that, such as the
+            //     Command Palette or Glance, floats over the chrome and stays solid.
+            auto* layer = new ChromeFadeLayer(*this, m_window, *host);
+            layer->raise();
+            layer->show();
+            m_layers.append(layer);
+        }
+    }
+
+    for (auto& layer : m_layers)
+        layer->update();
 }
 
 void BackgroundBlurModule::uninstall(RepaintWindow repaint_window)
 {
-    if (!m_layer)
+    if (!m_blur)
         return;
 
-    delete m_layer.data();
-    m_layer = nullptr;
+    for (auto& layer : m_layers)
+        delete layer.data();
+    m_layers.clear();
+    for (auto& host : m_translucent_hosts) {
+        if (host)
+            host->setAttribute(Qt::WA_TranslucentBackground, false);
+    }
+    m_translucent_hosts.clear();
 
     // Without its effect object, the surface loses its blur on the next commit, which this repaint makes.
     m_blur = nullptr;
@@ -281,12 +343,6 @@ void BackgroundBlurModule::watch_native_window()
         window_handle->installEventFilter(m_event_filter);
 }
 
-void BackgroundBlurModule::window_resized()
-{
-    if (m_layer)
-        m_layer->setGeometry(m_window.rect());
-}
-
 void BackgroundBlurModule::window_shown()
 {
     watch_native_window();
@@ -295,8 +351,8 @@ void BackgroundBlurModule::window_shown()
 
 void BackgroundBlurModule::chrome_changed()
 {
-    if (m_layer)
-        m_layer->update();
+    // NB: Qt can give a child a native view of its own at any time, as when something asks for its window id.
+    update_layers();
 }
 
 void BackgroundBlurModule::surface_lost()
