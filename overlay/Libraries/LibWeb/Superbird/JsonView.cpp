@@ -241,10 +241,8 @@ private:
             return m_position > before;
         };
         consume('-');
-        if (consume('0')) {
-        } else if (!digits()) {
+        if (!consume('0') && !digits())
             return {};
-        }
         if (consume('.') && !digits())
             return {};
         if (m_position < m_source.size() && (m_source[m_position] == 'e' || m_source[m_position] == 'E')) {
@@ -262,14 +260,13 @@ private:
         m_pretty.append(static_cast<size_t>(depth) * 2, ' ');
     }
 
-    void open_item(std::optional<std::string> const& key)
+    void append_key(std::optional<std::string> const& key)
     {
-        m_tree += "<li>";
-        if (key.has_value()) {
-            m_tree += "<span class=\"json-key\">";
-            append_escaped(m_tree, *key);
-            m_tree += "</span>: ";
-        }
+        if (!key.has_value())
+            return;
+        m_tree += "<span class=\"json-key\">";
+        append_escaped(m_tree, *key);
+        m_tree += "</span>: ";
     }
 
     static bool looks_like_url(std::string_view text)
@@ -300,7 +297,8 @@ private:
         if (c == '{' || c == '[')
             return container(key, depth, c == '{');
 
-        open_item(key);
+        m_tree += "<li>";
+        append_key(key);
         if (c == '"') {
             auto text = string();
             if (!text.has_value())
@@ -321,7 +319,9 @@ private:
             }
         } else if (auto literal = consume_keyword(); literal.has_value()) {
             m_pretty += *literal;
-            m_tree += std::string("<span class=\"json-") + (*literal == "null" ? "null" : "bool") + "\">" + std::string(*literal) + "</span>";
+            m_tree += *literal == "null" ? "<span class=\"json-null\">" : "<span class=\"json-bool\">";
+            m_tree += *literal;
+            m_tree += "</span>";
         } else {
             auto text = number();
             if (!text.has_value())
@@ -380,11 +380,7 @@ private:
         char close = is_object ? '}' : ']';
 
         m_tree += "<li><details open><summary>";
-        if (key.has_value()) {
-            m_tree += "<span class=\"json-key\">";
-            append_escaped(m_tree, *key);
-            m_tree += "</span>: ";
-        }
+        append_key(key);
         auto index = m_next_container++;
         if (m_options.build_tree && !m_have_counts)
             m_counts.push_back(0);
@@ -393,7 +389,10 @@ private:
         m_tree += "</span><span class=\"json-count\">";
         if (m_options.build_tree && m_have_counts) {
             auto known = m_counts[index];
-            m_tree += std::to_string(known) + (is_object ? (known == 1 ? " key" : " keys") : (known == 1 ? " item" : " items"));
+            m_tree += std::to_string(known);
+            m_tree += is_object ? " key" : " item";
+            if (known != 1)
+                m_tree += 's';
         }
         m_tree += "</span></summary><ul>";
         m_pretty += open;
