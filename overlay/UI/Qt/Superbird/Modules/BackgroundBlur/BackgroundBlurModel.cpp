@@ -11,10 +11,10 @@ namespace Superbird::BackgroundBlur {
 u8 chrome_opacity_for_strength(StringView strength)
 {
     if (strength == STRENGTH_SUBTLE)
-        return 220;
+        return 185;
     if (strength == STRENGTH_STRONG)
-        return 150;
-    return 185;
+        return 130;
+    return 150;
 }
 
 bool should_blur(Conditions const& conditions)
