@@ -9,13 +9,15 @@ window next to the toolbar. The page and the pane share a row that a
 hairline in the chrome's divider color splits, and the pane can be
 dragged wider or narrower. The bookmarks bar that shows over the page
 on hover spans the pane too.
+A page that goes full screen takes the side pane's room too, and gives
+it back as it leaves.
 
 A module button that a settings change shows or hides now repaints the
 toolbar once the layout settles; on macOS the buttons after it kept
 showing their old places until something else repainted the toolbar.
 
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index eef622fcb..b604b31b6 100644
+index eef622fcb..a3b6672e5 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -70,6 +70,7 @@
@@ -72,7 +74,7 @@ index eef622fcb..b604b31b6 100644
      m_bookmarks_bar->bar().installEventFilter(this);
      m_notification_bar_column = new QWidget(m_page_column);
      m_notification_bar_column->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-@@ -3689,6 +3720,25 @@ void TabWidget::set_page_host(QWidget* host)
+@@ -3689,6 +3720,26 @@ void TabWidget::set_page_host(QWidget* host)
      }
  }
  
@@ -85,6 +87,7 @@ index eef622fcb..b604b31b6 100644
 +        m_page_side_pane->setParent(nullptr);
 +    }
 +    m_page_side_pane = pane;
++    m_page_side_pane_hidden_with_tab_bar = false;
 +    if (!pane)
 +        return;
 +    m_page_row->addWidget(pane);
@@ -98,7 +101,23 @@ index eef622fcb..b604b31b6 100644
  void TabWidget::lend_page(Tab& page)
  {
      m_stacked_widget->removeWidget(&page);
-@@ -5408,7 +5458,7 @@ void TabWidget::add_page_to_page_column()
+@@ -3723,6 +3774,15 @@ void TabWidget::set_tab_bar_visible(bool visible)
+     if (!m_tab_bar_visible)
+         set_vertical_tabs_hover_expanded(false);
+     m_notification_bar_column->setVisible(m_tab_bar_visible);
++    // Superbird: a page that goes full screen takes the side pane's room too, and gives it back as it leaves.
++    if (m_page_side_pane) {
++        if (!m_tab_bar_visible && !m_page_side_pane->isHidden()) {
++            m_page_side_pane_hidden_with_tab_bar = true;
++            m_page_side_pane->hide();
++        } else if (m_tab_bar_visible && exchange(m_page_side_pane_hidden_with_tab_bar, false)) {
++            m_page_side_pane->show();
++        }
++    }
+ 
+     update_tab_chrome_visibility();
+     update_tab_layout();
+@@ -5408,7 +5468,7 @@ void TabWidget::add_page_to_page_column()
      m_page_column_layout->addWidget(m_notification_bar_column);
      if (!m_bookmarks_bar->shows_over_page())
          m_page_column_layout->addWidget(m_bookmarks_bar);
@@ -107,7 +126,7 @@ index eef622fcb..b604b31b6 100644
      m_page_column_layout->addWidget(&m_toolbar->performance_monitor_row());
  }
  
-@@ -5420,7 +5470,7 @@ void TabWidget::update_bookmarks_bar_visibility()
+@@ -5420,7 +5480,7 @@ void TabWidget::update_bookmarks_bar_visibility()
      if (m_bookmarks_bar->shows_over_page() && index != -1)
          m_page_column_layout->removeWidget(m_bookmarks_bar);
      else if (!m_bookmarks_bar->shows_over_page() && index == -1)
@@ -117,7 +136,7 @@ index eef622fcb..b604b31b6 100644
      m_bookmarks_bar->update_geometry();
  }
 diff --git a/UI/Qt/TabBar.h b/UI/Qt/TabBar.h
-index 5bd7669ba..1fe202926 100644
+index 5bd7669ba..2c0054160 100644
 --- a/UI/Qt/TabBar.h
 +++ b/UI/Qt/TabBar.h
 @@ -36,6 +36,7 @@
@@ -139,12 +158,13 @@ index 5bd7669ba..1fe202926 100644
      // Superbird Compact Chrome: a widget that holds the toolbar over the top of the page, instead of in a row that takes
      // room above it. The toolbar moves into the host, which place_host() is to place from the rect the toolbar's row
      // would take, in this widget, each time it may change, or an empty rect while the toolbar is in the sidebar or the
-@@ -505,6 +510,8 @@ private:
+@@ -505,6 +510,9 @@ private:
      void size_hidden_pages_like_the_current_one();
  
      QStackedWidget* m_stacked_widget { nullptr };
 +    QSplitter* m_page_row { nullptr };
 +    QPointer<QWidget> m_page_side_pane;
++    bool m_page_side_pane_hidden_with_tab_bar { false };
      // The tabs in tab bar order. The page stack holds their pages in no particular order, minus any lent out.
      Vector<Tab*> m_tabs;
      QPointer<QWidget> m_page_host;
