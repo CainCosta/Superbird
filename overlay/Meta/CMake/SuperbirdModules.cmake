@@ -13,6 +13,7 @@ option(SUPERBIRD_MODULE_GLANCE "Build the Superbird Glance module" ON)
 option(SUPERBIRD_MODULE_COMPACT_CHROME "Build the Superbird Compact Chrome (auto-hide toolbar) module" ON)
 option(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE "Build the Superbird Inline Autocomplete (address bar completion switch) module" ON)
 option(SUPERBIRD_MODULE_SWIPE_NAVIGATION "Build the Superbird Swipe Navigation (touchpad back/forward) module" ON)
+option(SUPERBIRD_MODULE_BACKGROUND_BLUR "Build the Superbird Background Blur (see-through chrome on Wayland) module" ON)
 option(SUPERBIRD_MODULE_CONTENT_BLOCKING "Build the Superbird uBO-compatible Content Blocking module" ON)
 option(SUPERBIRD_MODULE_PASSWORDS "Build the Superbird Multi-Provider Password Manager module" ON)
 

@@ -165,6 +165,42 @@ if (SUPERBIRD_MODULE_SWIPE_NAVIGATION)
     endif()
 endif()
 
+if (SUPERBIRD_MODULE_BACKGROUND_BLUR AND LINUX AND NOT ANDROID AND WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER_FOUND)
+    target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_BACKGROUND_BLUR=1)
+    target_sources(ladybird_impl PRIVATE
+        Superbird/Modules/BackgroundBlur/BackgroundBlurModel.cpp
+        Superbird/Modules/BackgroundBlur/BackgroundBlurModel.h
+        Superbird/Modules/BackgroundBlur/BackgroundBlurModule.cpp
+        Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h
+        Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.cpp
+        Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.h
+    )
+
+    # ext-background-effect-v1.xml comes from wayland-protocols 1.50:
+    # https://github.com/wayland-mirror/wayland-protocols/blob/1.50/staging/ext-background-effect/ext-background-effect-v1.xml
+    pkg_get_variable(SUPERBIRD_WAYLAND_SCANNER wayland-scanner wayland_scanner)
+    set(background_effect_xml "${CMAKE_CURRENT_SOURCE_DIR}/Superbird/Modules/BackgroundBlur/Protocols/ext-background-effect-v1.xml")
+    set(background_effect_dir "${CMAKE_CURRENT_BINARY_DIR}/Superbird/Protocols")
+    set(background_effect_header "${background_effect_dir}/ext-background-effect-v1-client-protocol.h")
+    set(background_effect_code "${background_effect_dir}/ext-background-effect-v1-protocol.c")
+    file(MAKE_DIRECTORY "${background_effect_dir}")
+    add_custom_command(
+        OUTPUT "${background_effect_header}"
+        COMMAND "${SUPERBIRD_WAYLAND_SCANNER}" client-header "${background_effect_xml}" "${background_effect_header}"
+        DEPENDS "${background_effect_xml}"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${background_effect_code}"
+        COMMAND "${SUPERBIRD_WAYLAND_SCANNER}" private-code "${background_effect_xml}" "${background_effect_code}"
+        DEPENDS "${background_effect_xml}"
+        VERBATIM
+    )
+    target_sources(ladybird_impl PRIVATE "${background_effect_header}" "${background_effect_code}")
+    target_include_directories(ladybird_impl PRIVATE "${background_effect_dir}")
+    target_link_libraries(ladybird_impl PRIVATE PkgConfig::WAYLAND_CLIENT)
+endif()
+
 if (SUPERBIRD_MODULE_CONTENT_BLOCKING)
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_CONTENT_BLOCKING=1)
     target_sources(ladybird_impl PRIVATE

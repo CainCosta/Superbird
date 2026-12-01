@@ -33,6 +33,9 @@
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
 #    include <UI/Qt/Superbird/Modules/CompactChrome/CompactChromeModule.h>
 #endif
+#if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
+#    include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h>
+#endif
 #if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
 #    include <UI/Qt/Superbird/Modules/InlineAutocomplete/InlineAutocompleteModule.h>
 #endif
@@ -105,6 +108,9 @@ void WindowHost::register_compiled_modules()
 #endif
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
     register_compiled_module(CompactChromeModule::module_info(), CompactChromeModule::register_actions);
+#endif
+#if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
+    register_compiled_module(BackgroundBlurModule::module_info(), BackgroundBlurModule::register_actions);
 #endif
 #if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
     register_compiled_module(InlineAutocompleteModule::module_info(), InlineAutocompleteModule::register_actions);
@@ -363,6 +369,9 @@ WindowHost::WindowHost(Ladybird::BrowserWindow& window)
 #endif
 #if defined(SUPERBIRD_MODULE_COMPACT_CHROME)
     m_modules.append(make<CompactChromeModule>(m_window));
+#endif
+#if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
+    m_modules.append(make<BackgroundBlurModule>(m_window));
 #endif
 #if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
     m_modules.append(make<InlineAutocompleteModule>(m_window));

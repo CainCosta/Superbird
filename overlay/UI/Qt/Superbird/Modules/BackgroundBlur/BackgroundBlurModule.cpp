@@ -1,0 +1,329 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/Array.h>
+#include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModel.h>
+#include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h>
+#include <UI/Qt/Superbird/Modules/BackgroundBlur/WaylandBackgroundEffect.h>
+#include <UI/Qt/Tab.h>
+#include <UI/Qt/Theme.h>
+#include <UI/Qt/WebContentView.h>
+
+#include <QEvent>
+#include <QPlatformSurfaceEvent>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QTimer>
+#include <QWidget>
+#include <QWindow>
+
+namespace Superbird {
+
+using namespace BackgroundBlur;
+
+// Lies over the whole window, above the chrome, and takes no input. As it paints, it fades what the chrome under it
+// painted in the same frame, so the frame's chrome comes out equally see-through everywhere.
+class ChromeFadeLayer final : public QWidget {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    ChromeFadeLayer(BackgroundBlurModule& module, Ladybird::BrowserWindow& window)
+        : QWidget(&window)
+        , m_module(module)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAutoFillBackground(false);
+        setFocusPolicy(Qt::NoFocus);
+        setGeometry(window.rect());
+    }
+
+protected:
+    virtual void paintEvent(QPaintEvent* event) override
+    {
+        auto chrome = m_module.chrome_region();
+        m_module.chrome_painted(chrome);
+
+        QPainter painter(this);
+        painter.setClipRegion(chrome & event->region());
+        // NB: The window's surface holds premultiplied alpha, so this scales the color and alpha of every pixel alike.
+        painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        painter.fillRect(rect(), QColor(0, 0, 0, m_module.chrome_opacity()));
+    }
+
+private:
+    BackgroundBlurModule& m_module;
+};
+
+// Watches the window, its native window and its pages for what changes the shape of the chrome or the window's surface.
+// It lives as long as the module is on, also while the chrome is solid, so it notices when blur becomes possible.
+class BackgroundBlurEventFilter final : public QObject {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    BackgroundBlurEventFilter(Ladybird::BrowserWindow& window, BackgroundBlurModule& module)
+        : QObject(&window)
+        , m_window(window)
+        , m_module(module)
+    {
+    }
+
+protected:
+    virtual bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == &m_window) {
+            switch (event->type()) {
+            case QEvent::Resize:
+                m_module.window_resized();
+                break;
+            // A window's decorations, and so where its contents lie in its surface, are known once it shows.
+            case QEvent::Show:
+                m_module.window_shown();
+                break;
+            // Qt destroys the window's surface when the window hides, and makes a new one when its flags change.
+            case QEvent::Hide:
+            case QEvent::WinIdChange:
+                m_module.surface_lost();
+                break;
+            case QEvent::WindowStateChange:
+                m_module.chrome_changed();
+                break;
+            default:
+                break;
+            }
+            return false;
+        }
+
+        if (watched == m_window.windowHandle()) {
+            if (event->type() == QEvent::PlatformSurface
+                && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+                m_module.surface_lost();
+            return false;
+        }
+
+        // A page moved, or came or went, and the chrome around it changed shape.
+        switch (event->type()) {
+        case QEvent::Move:
+        case QEvent::Resize:
+        case QEvent::Show:
+        case QEvent::Hide:
+            m_module.chrome_changed();
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    Ladybird::BrowserWindow& m_window;
+    BackgroundBlurModule& m_module;
+};
+
+static constexpr Array<ModuleChoice, 3> STRENGTH_CHOICES { {
+    { .value = STRENGTH_SUBTLE, .label = "Subtle"sv },
+    { .value = STRENGTH_MEDIUM, .label = "Medium"sv },
+    { .value = STRENGTH_STRONG, .label = "Strong"sv },
+} };
+
+static constexpr Array<ModuleOption, 1> OPTIONS { {
+    { .id = STRENGTH_OPTION, .label = "See-through"sv, .description = "How much of the blurred desktop shows through the tab strip, toolbar and sidebar."sv, .kind = ModuleOption::Kind::Choice, .default_value = DEFAULT_STRENGTH, .choices = STRENGTH_CHOICES.span() },
+} };
+
+ModuleInfo BackgroundBlurModule::module_info()
+{
+    return {
+        .id = MODULE_ID,
+        .name = "Background Blur"sv,
+        .description = "Make the tab strip, toolbar and sidebar see-through, with the desktop blurred behind them. Needs a Wayland compositor that supports background effects (ext-background-effect-v1), such as Hyprland. Elsewhere the chrome stays solid."sv,
+        .enabled_by_default = false,
+        .options = OPTIONS.span(),
+    };
+}
+
+void BackgroundBlurModule::register_actions(ModuleRegistry&)
+{
+}
+
+BackgroundBlurModule::BackgroundBlurModule(Ladybird::BrowserWindow& window)
+    : m_window(window)
+{
+    // NB: The window is still being made when its modules are, and decides whether its surface has alpha after them.
+    QTimer::singleShot(0, &m_window, [this] { update_state(); });
+}
+
+BackgroundBlurModule::~BackgroundBlurModule()
+{
+    if (m_capabilities_observer != 0) {
+        if (auto* manager = WaylandBackgroundEffectManager::the())
+            manager->remove_capabilities_observer(m_capabilities_observer);
+    }
+    // NB: The window is going away too, so it doesn't repaint.
+    uninstall(RepaintWindow::No);
+    delete m_event_filter.data();
+}
+
+void BackgroundBlurModule::on_enabled_changed(bool)
+{
+    update_state();
+}
+
+void BackgroundBlurModule::on_settings_changed()
+{
+    update_state();
+}
+
+void BackgroundBlurModule::on_chrome_style_changed()
+{
+    // The interface theme may have turned increased contrast on or off.
+    update_state();
+}
+
+void BackgroundBlurModule::on_active_tab_changed(Ladybird::Tab*)
+{
+    chrome_changed();
+}
+
+bool BackgroundBlurModule::decorations_are_in_surface() const
+{
+    // NB: Without a frame of our own, and with a compositor that draws no frame either, Qt draws its own frame into the
+    //     window's surface, and the window's contents lie inset in it. Such compositors don't blur, but a compositor
+    //     that blurs and draws no frame would get the blur in the wrong place, so the chrome stays solid there.
+    if (m_window.windowFlags().testFlag(Qt::FramelessWindowHint))
+        return false;
+    auto* window_handle = m_window.windowHandle();
+    return window_handle && !window_handle->frameMargins().isNull();
+}
+
+void BackgroundBlurModule::update_state()
+{
+    auto enabled = ModuleRegistry::the().is_enabled(MODULE_ID);
+
+    // NB: The compositor is asked for its globals only once someone wants the blur.
+    auto* manager = enabled ? WaylandBackgroundEffectManager::the() : nullptr;
+    if (manager && m_capabilities_observer == 0)
+        m_capabilities_observer = manager->on_capabilities_changed([this] { update_state(); });
+
+    if (enabled && manager && !m_event_filter) {
+        auto* filter = new BackgroundBlurEventFilter(m_window, *this);
+        m_event_filter = filter;
+        m_window.installEventFilter(filter);
+        watch_native_window();
+    } else if (!enabled && m_event_filter) {
+        delete m_event_filter.data();
+        m_event_filter = nullptr;
+    }
+
+    m_chrome_opacity = chrome_opacity_for_strength(WindowHost::module_option(MODULE_ID, STRENGTH_OPTION));
+
+    auto blurs = should_blur({
+        .module_enabled = enabled,
+        .window_is_translucent = m_window.testAttribute(Qt::WA_TranslucentBackground),
+        .compositor_blurs = manager && manager->can_blur(),
+        .increased_contrast = Ladybird::Theme::has_increased_contrast(),
+        .decorations_in_surface = decorations_are_in_surface(),
+    });
+    if (blurs)
+        install();
+    else
+        uninstall();
+}
+
+void BackgroundBlurModule::install()
+{
+    if (m_layer) {
+        m_layer->update();
+        return;
+    }
+
+    m_blur = make<WaylandWindowBlur>();
+    auto* layer = new ChromeFadeLayer(*this, m_window);
+    m_layer = layer;
+
+    // NB: The layer goes over the chrome the window has now. What the window gets later over that, such as the Command
+    //     Palette or Glance, floats over the chrome and stays solid.
+    layer->raise();
+    layer->show();
+}
+
+void BackgroundBlurModule::uninstall(RepaintWindow repaint_window)
+{
+    if (!m_layer)
+        return;
+
+    delete m_layer.data();
+    m_layer = nullptr;
+
+    // Without its effect object, the surface loses its blur on the next commit, which this repaint makes.
+    m_blur = nullptr;
+    if (repaint_window == RepaintWindow::Yes)
+        m_window.update();
+}
+
+void BackgroundBlurModule::watch_native_window()
+{
+    auto* window_handle = m_window.windowHandle();
+    if (m_event_filter && window_handle)
+        window_handle->installEventFilter(m_event_filter);
+}
+
+void BackgroundBlurModule::window_resized()
+{
+    if (m_layer)
+        m_layer->setGeometry(m_window.rect());
+}
+
+void BackgroundBlurModule::window_shown()
+{
+    watch_native_window();
+    update_state();
+}
+
+void BackgroundBlurModule::chrome_changed()
+{
+    if (m_layer)
+        m_layer->update();
+}
+
+void BackgroundBlurModule::surface_lost()
+{
+    if (m_blur)
+        m_blur->surface_lost();
+    watch_native_window();
+    // NB: A new surface comes with new window flags, which may give the window a frame drawn into its surface.
+    QTimer::singleShot(0, &m_window, [this] { update_state(); });
+}
+
+QRegion BackgroundBlurModule::chrome_region()
+{
+    QRegion chrome(m_window.rect());
+    // Outside the rounded corners of a window that draws its own frame, there is nothing to blur behind.
+    if (auto mask = m_window.mask(); !mask.isEmpty())
+        chrome &= mask;
+
+    for (auto* view : m_window.findChildren<Ladybird::WebContentView*>()) {
+        if (view->window() != &m_window || !view->isVisible())
+            continue;
+        chrome -= QRect(view->mapTo(&m_window, QPoint(0, 0)), view->size());
+        // NB: Tabs make their pages as they first load, and Glance and Reader View have pages of their own, so every
+        //     page met here is watched for moving. Installing a filter twice keeps a single copy of it.
+        if (m_event_filter)
+            view->installEventFilter(m_event_filter);
+    }
+    return chrome;
+}
+
+void BackgroundBlurModule::chrome_painted(QRegion const& chrome)
+{
+    auto* window_handle = m_window.windowHandle();
+    if (m_blur && window_handle)
+        m_blur->set_region(*window_handle, chrome);
+}
+
+}
