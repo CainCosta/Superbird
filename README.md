@@ -42,6 +42,9 @@ Swipe sideways on a Mac trackpad to go back or forward, the way **System Setting
 ### Background Blur
 On Linux, turn on **Background Blur** in `about:settings#superbird` and the tab strip, toolbar and sidebar turn see-through, with the desktop blurred behind them. It uses the standard `ext-background-effect-v1` Wayland protocol, so it works on any compositor that supports it, such as Hyprland. On X11, or on a compositor without it, the chrome simply stays solid. Pages always stay opaque.
 
+### Inline Autocomplete switch
+The address bar fills in the rest of an address you've been to as you type. Don't want that? Turn off **Inline Autocomplete** and the address bar keeps exactly what you type. Return goes there, and the sites you've been to still show in the suggestions list underneath.
+
 ### uBO-Compatible Content Blocking
 Built on `adblock-rust` with 9 filter lists enabled out of the box (uBO's default lists plus EasyList and EasyPrivacy), auto-refreshing subscriptions, scriptlets, cosmetic filtering, and a live switch between the uBO-compatible blocker and Ladybird's default engine.
 

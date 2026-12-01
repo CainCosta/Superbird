@@ -36,6 +36,9 @@
 #if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
 #    include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModule.h>
 #endif
+#if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
+#    include <UI/Qt/Superbird/Modules/InlineAutocomplete/InlineAutocompleteModule.h>
+#endif
 #if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
 #    include <UI/Qt/Superbird/Modules/SwipeNavigation/SwipeNavigationModule.h>
 #endif
@@ -108,6 +111,9 @@ void WindowHost::register_compiled_modules()
 #endif
 #if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
     register_compiled_module(BackgroundBlurModule::module_info(), BackgroundBlurModule::register_actions);
+#endif
+#if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
+    register_compiled_module(InlineAutocompleteModule::module_info(), InlineAutocompleteModule::register_actions);
 #endif
 #if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
     register_compiled_module(SwipeNavigationModule::module_info(), SwipeNavigationModule::register_actions);
@@ -366,6 +372,9 @@ WindowHost::WindowHost(Ladybird::BrowserWindow& window)
 #endif
 #if defined(SUPERBIRD_MODULE_BACKGROUND_BLUR)
     m_modules.append(make<BackgroundBlurModule>(m_window));
+#endif
+#if defined(SUPERBIRD_MODULE_INLINE_AUTOCOMPLETE)
+    m_modules.append(make<InlineAutocompleteModule>(m_window));
 #endif
 #if defined(SUPERBIRD_MODULE_SWIPE_NAVIGATION)
     m_modules.append(make<SwipeNavigationModule>(m_window));
