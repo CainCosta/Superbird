@@ -216,6 +216,8 @@ function submitSearch({ text = input().value, engine = currentEngine(), inNewTab
     if (!query) return;
     const address = engine === currentEngine() && !state.oneOffEngine ? addressFor(query) : null;
     if (address) {
+        // NB: The browser opens only web, about: and file: addresses in a new tab for the page.
+        if (inNewTab && !/^(https?|about|file):/i.test(address)) inNewTab = false;
         go(address, inNewTab);
     } else if (engine) {
         go(searchUrl(engine, query), inNewTab);
@@ -535,8 +537,9 @@ function openTileMenu(tile, button, index) {
         items.push(item("Unpin", () => send("unpinSite", { url: tile.url })));
     } else {
         items.push(item("Pin to the New Tab", () => send("pinSite", { url: tile.url, title: tile.title })));
+        // NB: A pinned site is taken off with Unpin, which a removed site couldn't bring back.
+        items.push(item("Don't show this site", () => send("hideSite", { url: tile.url })));
     }
-    items.push(item("Don't show this site", () => send("hideSite", { url: tile.url })));
 
     const menu = element("div", { className: "menu", role: "menu", "aria-label": `${tile.title} options` }, items);
     const tileNode = button.closest(".tile");
@@ -582,10 +585,16 @@ function renderTiles() {
                     href: tile.url,
                     title: `${tile.title}${tile.pinned ? ", pinned" : ""}${shortcut}`,
                     onClick: event => {
-                        if (event.metaKey || event.ctrlKey || event.button === 1) {
+                        if (event.metaKey || event.ctrlKey) {
                             event.preventDefault();
                             go(tile.url, true);
                         }
+                    },
+                    // A middle click fires auxclick, not click.
+                    onAuxclick: event => {
+                        if (event.button !== 1) return;
+                        event.preventDefault();
+                        go(tile.url, true);
                     },
                 },
                 [
@@ -786,7 +795,10 @@ function render() {
     renderPopup();
 }
 
-document.addEventListener("WebUILoaded", () => send("load"));
+document.addEventListener("WebUILoaded", () => {
+    lastLoad = Date.now();
+    send("load");
+});
 
 document.addEventListener("WebUIMessage", event => {
     const { name, data } = event.detail;
@@ -834,6 +846,11 @@ document.addEventListener("keydown", event => {
 });
 
 // What the page shows can change while it waits in a background tab: tabs close, sites get visited.
+// NB: Reading history takes a moment, so switching back and forth between tabs reads it at most every half minute.
+const REFRESH_INTERVAL_MS = 30000;
+let lastLoad = 0;
 document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.loaded) send("load");
+    if (document.visibilityState !== "visible" || !state.loaded || Date.now() - lastLoad < REFRESH_INTERVAL_MS) return;
+    lastLoad = Date.now();
+    send("load");
 });

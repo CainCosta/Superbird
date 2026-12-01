@@ -34,7 +34,7 @@
 namespace Superbird {
 
 // How much history the frequently visited sites are picked from: the pages visited most recently.
-static constexpr size_t HISTORY_PAGES_FOR_TILES = 1000;
+static constexpr size_t HISTORY_PAGES_FOR_TILES = 500;
 static constexpr size_t RECENTLY_CLOSED_LIMIT = 5;
 static constexpr size_t REMOTE_SUGGESTION_LIMIT = 6;
 static constexpr size_t LOCAL_SUGGESTION_LIMIT = 4;
@@ -305,11 +305,11 @@ void NewTabPage::send_suggestions(JsonValue const& data)
     auto query = string_field(data, "query"sv).value_or(String {});
     auto engine_name = string_field(data, "engine"sv).value_or(String {});
     auto request_id = data.is_object() ? data.as_object().get_integer<i64>("requestId"sv).value_or(0) : 0;
-    if (query.bytes().size() > MAXIMUM_QUERY_LENGTH)
-        return;
+    // NB: A query too long to look up still gets an answer, so the page drops the rows for the text before it.
+    auto can_look_up = !query.is_empty() && query.bytes().size() <= MAXIMUM_QUERY_LENGTH;
 
     JsonArray local;
-    if (m_is_private == WebView::IsPrivate::No && !query.is_empty()) {
+    if (m_is_private == WebView::IsPrivate::No && can_look_up) {
         for (auto const& entry : Ladybird::Application::history_store().autocomplete_entries(query, LOCAL_SUGGESTION_LIMIT)) {
             auto url = URL::Parser::basic_parse(entry.url);
             JsonObject object;
@@ -337,7 +337,7 @@ void NewTabPage::send_suggestions(JsonValue const& data)
     auto const& settings = Ladybird::Application::settings();
     auto engine = settings.find_search_engine_by_name(engine_name);
     auto wants_remote = settings.search_engine_settings().suggestions && m_is_private == WebView::IsPrivate::No;
-    if (query.is_empty() || !wants_remote || !engine.has_value() || !engine->suggestions_url.has_value()) {
+    if (!can_look_up || !wants_remote || !engine.has_value() || !engine->suggestions_url.has_value()) {
         reply(move(local), {});
         return;
     }
@@ -361,7 +361,7 @@ void NewTabPage::open_in_new_tab(JsonValue const& data)
     auto parsed = URL::Parser::basic_parse(*url);
     if (!parsed.has_value())
         return;
-    if (auto const& scheme = parsed->scheme(); scheme != "http"sv && scheme != "https"sv && scheme != "about"sv)
+    if (auto const& scheme = parsed->scheme(); scheme != "http"sv && scheme != "https"sv && scheme != "about"sv && scheme != "file"sv)
         return;
     if (auto* window = Ladybird::Application::the().active_window_if_any())
         window->new_tab_from_url(*parsed, Web::HTML::ActivateTab::No, Ladybird::BrowserWindow::TabLocation::after_current_tab());
@@ -373,11 +373,15 @@ void NewTabPage::pin_site(JsonValue const& data)
     if (!url.has_value() || m_is_private == WebView::IsPrivate::Yes)
         return;
     auto title = string_field(data, "title"sv).value_or(String {});
+    if (title.bytes().size() > NewTabStore::MAXIMUM_TITLE_BYTES)
+        title = {};
 
     auto& store = NewTabStore::the();
     auto pinned = store.pinned_sites();
     auto serialized = url->serialize();
     auto url_text = to_std_string(serialized);
+    if (url_text.size() > NewTabStore::MAXIMUM_URL_BYTES)
+        return;
     for (auto const& pin : pinned) {
         if (pin.url == url_text)
             return;

@@ -112,6 +112,7 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
         double best_page_score { -1 };
         HistoryPage const* best_page { nullptr };
         HistoryPage const* root_page { nullptr };
+        double root_page_score { -1 };
         std::optional<size_t> favicon_index;
     };
     std::map<std::string, SiteScore> sites;
@@ -132,8 +133,11 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
         auto path_start = page.url.find("://");
         auto rest = std::string_view(page.url).substr(path_start + 3);
         auto slash = rest.find('/');
-        if (slash == std::string_view::npos || rest.substr(slash) == "/")
+        // NB: Of several front pages (http and https, with and without www), the one visited most wins.
+        if ((slash == std::string_view::npos || rest.substr(slash) == "/") && score > entry.root_page_score) {
             entry.root_page = &page;
+            entry.root_page_score = score;
+        }
     }
 
     std::vector<std::pair<std::string, SiteScore>> ranked(sites.begin(), sites.end());

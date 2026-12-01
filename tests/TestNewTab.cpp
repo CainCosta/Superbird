@@ -94,6 +94,18 @@ static void test_site_appears_once_as_front_page()
     EXPECT(tiles[0].title == "example.com");
 }
 
+static void test_picks_the_front_page_visited_most()
+{
+    // History lists the newest first; an old http://www front page must not win over the one visited today.
+    std::vector<HistoryPage> history {
+        page("https://example.com/", "Example", 6, 2),
+        page("http://www.example.com/", "Example (old)", 1, 0, 365),
+    };
+    auto tiles = rank_tiles(history, {}, {}, NOW_MS);
+    EXPECT(tiles.size() == 1);
+    EXPECT(tiles[0].url == "https://example.com/");
+}
+
 static void test_pins_come_first_and_hidden_sites_stay_out()
 {
     std::vector<HistoryPage> history {
@@ -133,6 +145,7 @@ int main()
     test_decay();
     test_ranks_sites_by_frecency();
     test_site_appears_once_as_front_page();
+    test_picks_the_front_page_visited_most();
     test_pins_come_first_and_hidden_sites_stay_out();
     test_limit_and_non_web_pages();
     std::printf("TestNewTab: all tests passed\n");

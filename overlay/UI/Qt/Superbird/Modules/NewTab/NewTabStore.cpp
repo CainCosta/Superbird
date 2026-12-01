@@ -16,8 +16,6 @@
 namespace Superbird {
 
 static constexpr auto NEW_TAB_STORE_NAME = "NewTab"sv;
-static constexpr size_t MAXIMUM_URL_BYTES = 8192;
-static constexpr size_t MAXIMUM_TITLE_BYTES = 1024;
 static constexpr size_t MAXIMUM_SITE_BYTES = 512;
 
 static std::string to_std_string(StringView text)
@@ -104,9 +102,12 @@ void NewTabStore::load()
         m_statements.select_pins,
         [](auto&) -> ErrorOr<void> { return {}; },
         [&](Database::ResultRow& row) -> ErrorOr<void> {
-            auto url = TRY(row.read_text("url"sv, MAXIMUM_URL_BYTES));
-            auto title = TRY(row.read_text("title"sv, MAXIMUM_TITLE_BYTES));
-            m_pinned.push_back({ .url = to_std_string(url), .title = to_std_string(title) });
+            // NB: A row that can't be read is skipped, so that it never costs the user the pins after it.
+            auto url = row.read_text("url"sv, MAXIMUM_URL_BYTES);
+            if (url.is_error())
+                return {};
+            auto title = row.read_text("title"sv, MAXIMUM_TITLE_BYTES);
+            m_pinned.push_back({ .url = to_std_string(url.value()), .title = title.is_error() ? std::string {} : to_std_string(title.value()) });
             return {};
         });
     if (result.is_error())
@@ -116,7 +117,8 @@ void NewTabStore::load()
         m_statements.select_hidden,
         [](auto&) -> ErrorOr<void> { return {}; },
         [&](Database::ResultRow& row) -> ErrorOr<void> {
-            m_hidden.push_back(to_std_string(TRY(row.read_text("site"sv, MAXIMUM_SITE_BYTES))));
+            if (auto site = row.read_text("site"sv, MAXIMUM_SITE_BYTES); !site.is_error())
+                m_hidden.push_back(to_std_string(site.value()));
             return {};
         });
     if (result.is_error())
@@ -129,7 +131,8 @@ void NewTabStore::set_pinned_sites(std::vector<NewTab::PinnedSite> pinned)
     if (!m_database)
         return;
 
-    auto result = [&]() -> ErrorOr<void> {
+    // NB: One transaction, so that a failed write leaves the pins as they were rather than cut short.
+    auto result = m_database->transaction([&]() -> ErrorOr<void> {
         TRY(m_database->try_execute_bound_statement(m_statements.delete_pins, [](auto&) -> ErrorOr<void> { return {}; }));
         for (size_t position = 0; position < m_pinned.size(); ++position) {
             auto const& pin = m_pinned[position];
@@ -141,7 +144,7 @@ void NewTabStore::set_pinned_sites(std::vector<NewTab::PinnedSite> pinned)
             }));
         }
         return {};
-    }();
+    });
     if (result.is_error())
         dbgln("NewTabStore: failed to save the pinned sites: {}", result.error());
 }

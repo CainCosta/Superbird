@@ -22,6 +22,12 @@ namespace Superbird {
 // Sidecar SQLite store (NewTab.db) for what the user changed on the New Tab page: the sites they pinned, in their order,
 // and the sites they took off it.
 class NewTabStore {
+public:
+    // What a pin may hold. Longer addresses aren't pinned, and longer titles aren't kept.
+    static constexpr size_t MAXIMUM_URL_BYTES = 8192;
+    static constexpr size_t MAXIMUM_TITLE_BYTES = 1024;
+
+private:
     AK_MAKE_NONCOPYABLE(NewTabStore);
     AK_MAKE_NONMOVABLE(NewTabStore);
 
