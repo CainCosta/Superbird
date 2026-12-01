@@ -538,6 +538,59 @@ static void test_identify_app()
     EXPECT(terminal->id == "/System/Applications/Utilities/Terminal.app" && terminal->name == "Terminal");
 }
 
+#define EXPECT_EQ_TEXT(actual, expected)                                                         \
+    do {                                                                                         \
+        std::string actual_text_ = (actual);                                                     \
+        std::string_view expected_text_ = (expected);                                            \
+        if (actual_text_ != expected_text_) {                                                    \
+            std::fprintf(stderr, "FAIL at %s:%d:\n  got:  %s\n  want: %s\n", __FILE__, __LINE__, \
+                std::string(actual_text_).c_str(), std::string(expected_text_).c_str());         \
+            std::exit(1);                                                                        \
+        }                                                                                        \
+    } while (0)
+
+// Characterization: the exact bytes the connection sends, so the shared JSON-RPC and content builders stay the same.
+static void test_exact_messages()
+{
+    WireResponse response { 7, ToolResult::text("hi") };
+    response.result.content.push_back({ ToolContent::Kind::Image, "QUJD", "image/png" });
+    EXPECT_EQ_TEXT(serialize_wire_response(response), R"({"id":7,"content":[{"type":"text","text":"hi"},{"type":"image","data":"QUJD","mimeType":"image/png"}],"isError":false})");
+    EXPECT_EQ_TEXT(serialize_wire_request({ 3, "list_tabs", Json::object() }), R"({"id":3,"tool":"list_tabs","arguments":{}})");
+
+    RecordingBackend backend;
+    McpSession session(backend);
+    EXPECT_EQ_TEXT(send_message(session, R"({"jsonrpc":"2.0","id":1,"method":"ping"})")[0], R"({"jsonrpc":"2.0","id":1,"result":{}})");
+    EXPECT_EQ_TEXT(send_message(session, R"({"jsonrpc":"2.0","id":"x","method":"nope"})")[0], R"({"jsonrpc":"2.0","id":"x","error":{"code":-32601,"message":"Method not found"}})");
+    EXPECT_EQ_TEXT(send_message(session, "{nope")[0], R"({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})");
+    EXPECT_EQ_TEXT(send_message(session, R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"click","arguments":{"ref":"e1"}}})")[0], R"({"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"done"}],"isError":false}})");
+    EXPECT_EQ_TEXT(send_message(session, R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"click","arguments":{}}})")[0], R"({"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Missing argument \"ref\"."}],"isError":true}})");
+    EXPECT_EQ_TEXT(send_message(session, R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"zap"}})")[0], R"({"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Unknown tool zap"}})");
+}
+
+// Characterization: wrappers that only start another program (env, nohup, login) are passed over like shells.
+static void test_identify_app_passes_over_wrappers()
+{
+    auto claude = process("/Applications/Claude.app/Contents/MacOS/Claude");
+    EXPECT(identify_app({ process("/usr/bin/env", { "env", "FOO=1", "superbird" }), claude })->id == "/Applications/Claude.app");
+    EXPECT(identify_app({ process("/usr/bin/nohup", { "nohup", "superbird" }), claude })->id == "/Applications/Claude.app");
+    EXPECT(identify_app({ process("/usr/bin/env"), process("/bin/sh"), process("/usr/bin/login") })->id == "/usr/bin/login");
+    // A shell running a file is the file; env never is.
+    EXPECT(identify_app({ process("/usr/bin/env", { "env", "/tmp/x.sh" }), claude })->id == "/Applications/Claude.app");
+    EXPECT(identify_app({ process("/usr/bin/fish", { "fish", "/tmp/x.fish" }), claude })->id == "/usr/bin/fish /tmp/x.fish");
+}
+
+// Characterization: classes split on any whitespace, at most six are shown, and a class past the sixth still matches.
+static void test_page_inspector_classes()
+{
+    PageInspector inspector("<html><body><div class=\" a\tb\n c d  e f g h \" id=\"x\">T</div><p class=\"\">P</p></body></html>");
+    EXPECT_EQ_TEXT(inspector.outline("div", 1).text, "div#x.a.b.c.d.e.f \"T\"\n");
+    EXPECT_EQ_TEXT(inspector.outline(".h", 1).text, "div#x.a.b.c.d.e.f \"T\"\n");
+    EXPECT_EQ_TEXT(inspector.outline("div.c.g", 1).text, "div#x.a.b.c.d.e.f \"T\"\n");
+    EXPECT_EQ_TEXT(inspector.outline("p", 1).text, "p \"P\"\n");
+    EXPECT(inspector.outline(".a.zz", 1).error == "Nothing on the page matches .a.zz.");
+    EXPECT_EQ_TEXT(inspector.declared_style("div", "").text.substr(0, 17), "div#x.a.b.c.d.e.f");
+}
+
 // SUPE-3: a page nested deeper than the stack has room for, or a tree whose ids point back up, ends the outline early
 // instead of the browser.
 static void test_snapshot_survives_deep_and_looping_trees()
@@ -726,6 +779,9 @@ int main()
     test_ai_theme_css();
     test_ai_theme_sites();
     test_public_web_addresses();
+    test_exact_messages();
+    test_identify_app_passes_over_wrappers();
+    test_page_inspector_classes();
     std::puts("TestAi: all passed");
     return 0;
 }

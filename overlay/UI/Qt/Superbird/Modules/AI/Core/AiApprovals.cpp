@@ -7,15 +7,13 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 
+#include <algorithm>
+
 namespace Superbird::Ai {
 
 bool ApprovedApps::is_approved(std::string_view id) const
 {
-    for (auto const& app : m_apps) {
-        if (app.id == id)
-            return true;
-    }
-    return false;
+    return std::any_of(m_apps.begin(), m_apps.end(), [&](auto const& app) { return app.id == id; });
 }
 
 void ApprovedApps::approve(std::string id, std::string name, int64_t now)
@@ -32,13 +30,11 @@ void ApprovedApps::approve(std::string id, std::string name, int64_t now)
 
 bool ApprovedApps::remove(std::string_view id)
 {
-    for (auto it = m_apps.begin(); it != m_apps.end(); ++it) {
-        if (it->id == id) {
-            m_apps.erase(it);
-            return true;
-        }
-    }
-    return false;
+    auto it = std::find_if(m_apps.begin(), m_apps.end(), [&](auto const& app) { return app.id == id; });
+    if (it == m_apps.end())
+        return false;
+    m_apps.erase(it);
+    return true;
 }
 
 bool ApprovedApps::note_use(std::string_view id, int64_t now)
@@ -99,14 +95,19 @@ static std::string base_name(std::string_view path)
     return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
 }
 
-// A program that only starts another one, so the app is further up.
-static bool is_wrapper(std::string_view name)
+static bool is_shell(std::string_view name)
 {
-    for (std::string_view wrapper : { "sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh", "env", "login", "nohup" }) {
-        if (name == wrapper)
+    for (std::string_view shell : { "sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh" }) {
+        if (name == shell)
             return true;
     }
     return false;
+}
+
+// A program that only starts another one, so the app is further up.
+static bool is_wrapper(std::string_view name)
+{
+    return is_shell(name) || name == "env" || name == "login" || name == "nohup";
 }
 
 // A program that runs the script it is given, so the script is the app.
@@ -132,15 +133,6 @@ static std::string bundle_name(std::string_view bundle)
 {
     auto name = base_name(bundle);
     return name.size() > 4 ? name.substr(0, name.size() - 4) : name;
-}
-
-static bool is_shell(std::string_view name)
-{
-    for (std::string_view shell : { "sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh" }) {
-        if (name == shell)
-            return true;
-    }
-    return false;
 }
 
 // The script an interpreter or shell runs, made absolute, or nothing (for code given inline, or none).
@@ -198,18 +190,23 @@ std::optional<AppIdentity> identify_app(std::vector<LaunchingProcess> const& pro
         return std::nullopt;
     size_t nearest = 0;
     // NB: A shell running a script file is that script; one running a command (-c) or a session is passed over.
-    while (nearest + 1 < processes.size() && is_wrapper(base_name(processes[nearest].executable)) && !(is_shell(base_name(processes[nearest].executable)) && script_of(processes[nearest])))
+    while (nearest + 1 < processes.size()) {
+        auto name = base_name(processes[nearest].executable);
+        if (!is_wrapper(name) || (is_shell(name) && script_of(processes[nearest])))
+            break;
         ++nearest;
+    }
     auto const& process = processes[nearest];
+    auto name = base_name(process.executable);
 
     AppIdentity identity;
     std::optional<std::string> own_bundle = bundle_of(process.executable);
     if (own_bundle) {
         identity = { *own_bundle, bundle_name(*own_bundle) };
-    } else if (auto script = (is_interpreter(base_name(process.executable)) || is_shell(base_name(process.executable))) ? script_of(process) : std::nullopt) {
+    } else if (auto script = (is_interpreter(name) || is_shell(name)) ? script_of(process) : std::nullopt) {
         identity = { process.executable + " " + *script, script_name(*script) };
     } else {
-        identity = { process.executable, base_name(process.executable) };
+        identity = { process.executable, name };
     }
 
     // The app it runs under, so the person can tell a script started from a terminal from one an app started.

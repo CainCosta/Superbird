@@ -21,6 +21,21 @@ namespace Superbird::Ai {
 
 namespace {
 
+// Writes all of the data, or returns false when the other end is gone.
+bool write_all(int fd, std::string_view data)
+{
+    size_t written = 0;
+    while (written < data.size()) {
+        auto count = ::write(fd, data.data() + written, data.size() - written);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return false;
+        written += static_cast<size_t>(count);
+    }
+    return true;
+}
+
 // Where a tool call goes: the browser, over a socket the bridge opens when it needs one and again after the browser
 // closes it.
 class BrowserBackend final : public McpBackend {
@@ -38,7 +53,7 @@ public:
         }
         auto id = m_next_id++;
         auto line = serialize_wire_request({ id, std::string(name), arguments }) + "\n";
-        if (!write_all(line)) {
+        if (!write_all(m_fd, line)) {
             disconnect();
             done(ToolResult::error(std::string(AI_IS_OFF)));
             return;
@@ -97,20 +112,6 @@ private:
         return true;
     }
 
-    bool write_all(std::string const& data)
-    {
-        size_t written = 0;
-        while (written < data.size()) {
-            auto count = ::write(m_fd, data.data() + written, data.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                return false;
-            written += static_cast<size_t>(count);
-        }
-        return true;
-    }
-
     void disconnect()
     {
         if (m_fd >= 0)
@@ -142,15 +143,7 @@ int run_mcp_bridge()
 
     auto send = [](std::string message) {
         message += '\n';
-        size_t written = 0;
-        while (written < message.size()) {
-            auto count = ::write(STDOUT_FILENO, message.data() + written, message.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                return;
-            written += static_cast<size_t>(count);
-        }
+        write_all(STDOUT_FILENO, message);
     };
 
     // The app closing the bridge's input ends it once the calls it made are answered.

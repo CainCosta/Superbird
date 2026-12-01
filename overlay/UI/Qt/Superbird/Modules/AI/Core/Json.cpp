@@ -484,4 +484,42 @@ std::optional<Json> Json::parse(std::string_view text)
     return Parser(text).parse_document();
 }
 
+static Json jsonrpc_message()
+{
+    return Json::object({ { "jsonrpc", Json::string("2.0") } });
+}
+
+Json jsonrpc_request(Json id, std::string method, Json params)
+{
+    auto message = jsonrpc_message();
+    message.set("id", std::move(id));
+    message.set("method", Json::string(std::move(method)));
+    message.set("params", std::move(params));
+    return message;
+}
+
+Json jsonrpc_notification(std::string method, Json params)
+{
+    auto message = jsonrpc_message();
+    message.set("method", Json::string(std::move(method)));
+    message.set("params", std::move(params));
+    return message;
+}
+
+Json jsonrpc_result(Json id, Json result)
+{
+    auto message = jsonrpc_message();
+    message.set("id", std::move(id));
+    message.set("result", std::move(result));
+    return message;
+}
+
+Json jsonrpc_error(Json id, int64_t code, std::string text)
+{
+    auto message = jsonrpc_message();
+    message.set("id", std::move(id));
+    message.set("error", Json::object({ { "code", Json::integer(code) }, { "message", Json::string(std::move(text)) } }));
+    return message;
+}
+
 }

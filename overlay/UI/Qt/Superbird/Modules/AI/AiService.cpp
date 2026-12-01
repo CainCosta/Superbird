@@ -16,6 +16,7 @@
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
+#include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/ProcessIdentity.h>
@@ -38,6 +39,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <chrono>
@@ -64,21 +66,6 @@ static constexpr int APPROVAL_TIMEOUT_MS = 60'000;
 static constexpr size_t MAX_WAITING_REQUESTS = 64;
 static constexpr size_t MAX_INCOMING_BYTES = 4 * 1024 * 1024;
 static constexpr size_t MAX_OUTGOING_BYTES = 64 * 1024 * 1024;
-
-static std::string to_std(QString const& text)
-{
-    return text.toStdString();
-}
-
-static std::string to_std(String const& text)
-{
-    return std::string(text.bytes_as_string_view().characters_without_null_termination(), text.bytes().size());
-}
-
-static QString to_qt(std::string const& text)
-{
-    return QString::fromStdString(text);
-}
 
 static int64_t now_seconds()
 {
@@ -210,20 +197,27 @@ void AiService::forget_app(std::string const& id)
     }
 }
 
-void AiService::remove_driven_entries()
+void AiService::remove_driven_if(std::function<bool(Driven const&)> const& should_remove)
 {
     std::vector<QPointer<Ladybird::Tab>> tabs;
-    for (auto& entry : m_driven) {
+    std::erase_if(m_driven, [&](auto const& entry) {
+        if (!should_remove(*entry))
+            return false;
         // NB: Later, as Stop on the bar is what may have called this.
         if (entry->bar)
             entry->bar->deleteLater();
         tabs.push_back(entry->tab);
-    }
-    m_driven.clear();
+        return true;
+    });
     for (auto const& tab : tabs) {
         if (tab)
             tab_markers_changed(*tab);
     }
+}
+
+void AiService::remove_driven_entries()
+{
+    remove_driven_if([](auto const&) { return true; });
 }
 
 void AiService::stop()
@@ -233,15 +227,14 @@ void AiService::stop()
     // The apps that are doing something now and those that did something in a tab still marked, whether or not a call
     // is running at this moment.
     std::vector<std::string> apps;
+    std::vector<uint64_t> calls;
     for (auto const& [call_id, flight] : m_in_flight) {
+        calls.push_back(call_id);
         if (auto it = m_clients.find(flight.client_id); it != m_clients.end())
             apps.push_back(it->second->app.id);
     }
     for (auto const& entry : m_driven)
         apps.insert(apps.end(), entry->app_ids.begin(), entry->app_ids.end());
-    std::vector<uint64_t> calls;
-    for (auto const& [call_id, flight] : m_in_flight)
-        calls.push_back(call_id);
     for (auto call_id : calls)
         finish(call_id, ToolResult::error(std::string(STOPPED_BY_USER)));
     for (auto const& app : apps)
@@ -299,10 +292,8 @@ void AiService::resolve_approval(uint64_t client_id, bool allowed)
     if (!allowed) {
         // NB: Asking again on the next call is deliberate: a closed or ignored question is not a no.
         client.state = Client::State::Unknown;
-        for (auto& request : waiting) {
-            m_in_flight.emplace(m_next_call_id, InFlight { client_id, request.id });
-            finish(m_next_call_id++, ToolResult::error(std::string(APP_NOT_ALLOWED)));
-        }
+        for (auto& request : waiting)
+            answer_now(client_id, request.id, ToolResult::error(std::string(APP_NOT_ALLOWED)));
         return;
     }
     load_approvals();
@@ -384,11 +375,8 @@ void AiService::stop_listening()
     ::close(m_listen_fd);
     m_listen_fd = -1;
     ::unlink(m_listening_path.c_str());
-    std::vector<uint64_t> ids;
-    for (auto const& [id, client] : m_clients)
-        ids.push_back(id);
-    for (auto id : ids)
-        drop_client(id);
+    while (!m_clients.empty())
+        drop_client(m_clients.begin()->first);
     remove_driven_entries();
     if (m_sweep_timer) {
         m_sweep_timer->stop();
@@ -440,12 +428,7 @@ void AiService::drop_client(uint64_t client_id)
     delete client->read_notifier;
     delete client->write_notifier;
     ::close(client->fd);
-    for (auto flight = m_in_flight.begin(); flight != m_in_flight.end();) {
-        if (flight->second.client_id == client_id)
-            flight = m_in_flight.erase(flight);
-        else
-            ++flight;
-    }
+    std::erase_if(m_in_flight, [&](auto const& flight) { return flight.second.client_id == client_id; });
 }
 
 void AiService::read_from(uint64_t client_id)
@@ -529,11 +512,17 @@ void AiService::finish(uint64_t call_id, ToolResult result)
     }
 }
 
+void AiService::answer_now(uint64_t client_id, int64_t request_id, ToolResult result)
+{
+    auto call_id = m_next_call_id++;
+    m_in_flight.emplace(call_id, InFlight { client_id, request_id });
+    finish(call_id, std::move(result));
+}
+
 void AiService::handle_request(Client& client, WireRequest request)
 {
     if (!client.identified) {
-        m_in_flight.emplace(m_next_call_id, InFlight { client.id, request.id });
-        finish(m_next_call_id++, ToolResult::error(std::string(APP_NOT_ALLOWED)));
+        answer_now(client.id, request.id, ToolResult::error(std::string(APP_NOT_ALLOWED)));
         return;
     }
     load_approvals();
@@ -544,8 +533,7 @@ void AiService::handle_request(Client& client, WireRequest request)
         return;
     }
     if (client.waiting.size() >= MAX_WAITING_REQUESTS) {
-        m_in_flight.emplace(m_next_call_id, InFlight { client.id, request.id });
-        finish(m_next_call_id++, ToolResult::error("Too many calls are waiting for the person to allow this app."));
+        answer_now(client.id, request.id, ToolResult::error("Too many calls are waiting for the person to allow this app."));
         return;
     }
     client.waiting.push_back(std::move(request));
@@ -651,6 +639,15 @@ Optional<AiService::Target> AiService::resolve_tab(Json const& arguments, std::s
     return {};
 }
 
+Optional<AiService::Target> AiService::resolve_tab(Json const& arguments, Done const& done)
+{
+    std::string problem;
+    auto target = resolve_tab(arguments, problem);
+    if (!target.has_value())
+        done(ToolResult::error(problem));
+    return target;
+}
+
 void AiService::list_tabs(Done done)
 {
     auto* front = front_window();
@@ -702,36 +699,27 @@ void AiService::open_tab(Json const& arguments, Done done)
 
 void AiService::select_tab(Json const& arguments, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     target->window->tab_widget().set_current_tab(target->tab);
     done(ToolResult::text("Showing tab " + arguments.string_at("tab_id").value_or("") + "."));
 }
 
 void AiService::close_tab(Json const& arguments, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     target->tab->request_close();
     done(ToolResult::text("Closed tab " + arguments.string_at("tab_id").value_or("") + "."));
 }
 
 void AiService::navigate(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     auto action = arguments.string_at("action").value_or("url");
     target->tab->ensure_loaded();
@@ -864,24 +852,16 @@ bool AiService::is_tab_usable(Ladybird::Tab& tab)
     return false;
 }
 
-static std::string page_did_not_answer()
-{
-    return "The page did not answer. It may still be loading; try again in a moment.";
-}
-
 void AiService::read_tree(Json const& arguments, std::string const& app_name, std::string const& tool, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     auto needle = arguments.string_at("text").value_or("");
     fetch_tree(*target->tab, [tool, needle, done](std::optional<PageTree> page) {
         if (!page) {
-            done(ToolResult::error(page_did_not_answer()));
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
         }
         if (tool == "read_page") {
@@ -899,12 +879,9 @@ void AiService::read_tree(Json const& arguments, std::string const& app_name, st
 
 void AiService::screenshot(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     target->tab->ensure_loaded();
     target->tab->view().take_frame_snapshot([done](Optional<Gfx::ShareableBitmap> snapshot) {
@@ -924,12 +901,9 @@ void AiService::screenshot(Json const& arguments, std::string const& app_name, D
 
 void AiService::wait_for(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     auto seconds = std::min<double>(arguments.number_at("seconds").value_or(0), WAIT_FOR_LIMIT_SECONDS);
     auto text = arguments.string_at("text");
@@ -986,14 +960,23 @@ void AiService::wait_for(Json const& arguments, std::string const& app_name, Don
 
 // MARK: Acting
 
+static std::string no_element_text(std::string const& ref)
+{
+    return "There is no element " + ref + " on the page now. Read the page again for current refs.";
+}
+
+// A pointer event of the page's own kind at a point of the view, in device pixels.
+static Web::MouseEvent page_mouse_event(Web::MouseEvent::Type type, Web::DevicePixelPoint position, double delta_x = 0, double delta_y = 0, Web::WheelDeltaPrecision precision = Web::WheelDeltaPrecision::Discrete)
+{
+    auto ticks = [precision](double pixels) { return precision == Web::WheelDeltaPrecision::Precise ? Web::wheel_tick_120ths_from_pixel_delta(pixels, precision) : 0; };
+    return Web::MouseEvent { type, position, Gfx::IntPoint { position.x().value(), position.y().value() }.to_type<Web::DevicePixels>(), Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, Web::UIEvents::KeyModifier::Mod_None, delta_x, delta_y, ticks(delta_x), ticks(delta_y), precision, Web::ScrollGesturePhase::None, 0, nullptr };
+}
+
 void AiService::act_on_element(std::string const& tool, Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     auto ref = arguments.string_at("ref").value_or("");
     QPointer<Ladybird::Tab> tab = target->tab;
@@ -1003,12 +986,12 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
             return;
         }
         if (!page) {
-            done(ToolResult::error(page_did_not_answer()));
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
         }
         auto const* node = page->find_ref(ref);
         if (!node) {
-            done(ToolResult::error("There is no element " + ref + " on the page now. Read the page again for current refs."));
+            done(ToolResult::error(no_element_text(ref)));
             return;
         }
         auto& view = tab->view();
@@ -1081,7 +1064,7 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
             // hover
             auto scale = view.device_pixel_ratio() * view.zoom_level();
             Web::DevicePixelPoint center { static_cast<int>((node->x + node->width / 2.0) * scale), static_cast<int>((node->y + node->height / 2.0) * scale) };
-            view.enqueue_input_event(Web::MouseEvent { Web::MouseEvent::Type::MouseMove, center, Gfx::IntPoint { center.x().value(), center.y().value() }.to_type<Web::DevicePixels>(), Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, Web::UIEvents::KeyModifier::Mod_None, 0, 0, 0, 0, Web::WheelDeltaPrecision::Discrete, Web::ScrollGesturePhase::None, 0, nullptr });
+            view.enqueue_input_event(page_mouse_event(Web::MouseEvent::Type::MouseMove, center));
             done(ToolResult::text("Moved the pointer over " + ref + "."));
         }
     });
@@ -1123,12 +1106,9 @@ void AiService::send_key(Ladybird::Tab& tab, KeyPress const& press)
 
 void AiService::press_key(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     auto press = parse_key_press(arguments.string_at("key").value_or(""));
     if (!press) {
         done(ToolResult::error("That is not a key Superbird presses. Use a name such as Enter, Tab, Escape, ArrowDown or PageDown, or a single character, with Shift+ in front if needed."));
@@ -1144,7 +1124,7 @@ void AiService::press_key(Json const& arguments, std::string const& app_name, Do
         }
         // A key goes to whatever has the focus, so the focus decides: no key reaches a password field.
         if (!page) {
-            done(ToolResult::error(page_did_not_answer()));
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
         }
         if (auto const* focused = page->focused(); focused && focused->is_password) {
@@ -1158,12 +1138,9 @@ void AiService::press_key(Json const& arguments, std::string const& app_name, Do
 
 void AiService::scroll(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     target->window->tab_widget().set_current_tab(target->tab);
     auto& view = target->tab->view();
@@ -1172,7 +1149,7 @@ void AiService::scroll(Json const& arguments, std::string const& app_name, Done 
         fetch_tree(*target->tab, [tab, ref = *ref, done](std::optional<PageTree> page) {
             auto const* node = page && tab ? page->find_ref(ref) : nullptr;
             if (!node) {
-                done(ToolResult::error("There is no element " + ref + " on the page now. Read the page again for current refs."));
+                done(ToolResult::error(no_element_text(ref)));
                 return;
             }
             tab->view().perform_accessibility_action(node->id, "scroll_into_view"_string);
@@ -1190,19 +1167,15 @@ void AiService::scroll(Json const& arguments, std::string const& app_name, Done 
     //     against AppKit's momentum scrolling, which an event made here does not have.
     double dx = vertical ? 0 : sign * amount;
     double dy = vertical ? sign * amount : 0;
-    auto ticks = [](double pixels) { return Web::wheel_tick_120ths_from_pixel_delta(pixels, Web::WheelDeltaPrecision::Precise); };
-    view.enqueue_input_event(Web::MouseEvent { Web::MouseEvent::Type::MouseWheel, position, Gfx::IntPoint { position.x().value(), position.y().value() }.to_type<Web::DevicePixels>(), Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, Web::UIEvents::KeyModifier::Mod_None, dx, dy, ticks(dx), ticks(dy), Web::WheelDeltaPrecision::Precise, Web::ScrollGesturePhase::None, 0, nullptr });
+    view.enqueue_input_event(page_mouse_event(Web::MouseEvent::Type::MouseWheel, position, dx, dy, Web::WheelDeltaPrecision::Precise));
     done(ToolResult::text("Scrolled " + direction + "."));
 }
 
 void AiService::handle_dialog(Json const& arguments, std::string const& app_name, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     QPointer<Ladybird::Tab> tab = target->tab;
     auto accept = arguments.string_at("action") == "accept";
@@ -1285,10 +1258,8 @@ void AiService::run_tool(std::string const& name, Json const& arguments, std::st
 
 Optional<u32> AiService::marker_for(Ladybird::Tab& tab) const
 {
-    for (auto const& entry : m_driven) {
-        if (entry->tab == &tab)
-            return DRIVEN_MARKER_RGB;
-    }
+    if (std::any_of(m_driven.begin(), m_driven.end(), [&](auto const& entry) { return entry->tab == &tab; }))
+        return DRIVEN_MARKER_RGB;
     return {};
 }
 
@@ -1306,12 +1277,10 @@ void AiService::mark_driven(Ladybird::Tab& tab, std::string const& app_name)
         if (!m_current_app_id.empty() && std::find(entry.app_ids.begin(), entry.app_ids.end(), m_current_app_id) == entry.app_ids.end())
             entry.app_ids.push_back(m_current_app_id);
     };
-    for (auto& entry : m_driven) {
-        if (entry->tab == &tab) {
-            entry->since_last_use.restart();
-            note_app(*entry);
-            return;
-        }
+    if (auto it = std::find_if(m_driven.begin(), m_driven.end(), [&](auto const& entry) { return entry->tab == &tab; }); it != m_driven.end()) {
+        (*it)->since_last_use.restart();
+        note_app(**it);
+        return;
     }
     auto entry = std::make_unique<Driven>();
     entry->tab = &tab;
@@ -1333,21 +1302,11 @@ void AiService::mark_driven(Ladybird::Tab& tab, std::string const& app_name)
 
 void AiService::sweep_driven()
 {
-    for (auto it = m_driven.begin(); it != m_driven.end();) {
-        auto& entry = **it;
+    remove_driven_if([this](Driven const& entry) {
         // A call still running keeps its tab marked, however long it takes.
         bool idle = entry.since_last_use.elapsed() > DRIVEN_LINGER_MS && m_in_flight.empty();
-        if (!entry.tab || idle) {
-            auto tab = entry.tab;
-            if (entry.bar)
-                entry.bar->deleteLater();
-            it = m_driven.erase(it);
-            if (tab)
-                tab_markers_changed(*tab);
-        } else {
-            ++it;
-        }
-    }
+        return !entry.tab || idle;
+    });
 }
 
 }

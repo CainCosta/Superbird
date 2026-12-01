@@ -17,6 +17,7 @@
 #    include <UI/Qt/RemoteView.h>
 #    include <UI/Qt/Superbird/Core/Confirm.h>
 #    include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#    include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
@@ -68,9 +69,14 @@ static constexpr int TRIAL_LIMIT_MS = 10 * 60'000;
 static constexpr int SAVE_QUESTION_TIMEOUT_MS = 60'000;
 static constexpr int PROBE_TIMEOUT_MS = 8000;
 
-static std::string to_std(String const& text)
+static char const* kind_word(Sc::Kind kind)
 {
-    return std::string(text.bytes_as_string_view().characters_without_null_termination(), text.bytes().size());
+    return kind == Sc::Kind::Theme ? "theme" : "script";
+}
+
+static std::string already_named_text(Sc::Kind kind, std::string const& name, int64_t id)
+{
+    return std::string("There is already a ") + kind_word(kind) + " named “" + name + "” with id " + std::to_string(id) + ". Pass its id to change it, or give the new one another @name.";
 }
 
 static bool is_web_address(std::string const& address)
@@ -173,12 +179,9 @@ static std::optional<std::string> site_module_problem()
 // serializes for Reader View. No script of an AI, or of Superbird's, runs in the page for this.
 void AiService::with_page_inspector(Json const& arguments, std::string const& app_name, std::function<void(PageInspector&, Done)> use, Done done)
 {
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     mark_driven(*target->tab, app_name);
     target->tab->ensure_loaded();
     auto answered = std::make_shared<bool>(false);
@@ -201,10 +204,10 @@ void AiService::with_page_inspector(Json const& arguments, std::string const& ap
         use(inspector, finish_once);
     });
     promise->when_rejected([finish_once](Error const&) {
-        finish_once(ToolResult::error("The page did not answer. It may still be loading; try again in a moment."));
+        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
     });
     QTimer::singleShot(PROBE_TIMEOUT_MS, this, [finish_once] {
-        finish_once(ToolResult::error("The page did not answer. It may still be loading; try again in a moment."));
+        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
     });
 }
 
@@ -261,7 +264,7 @@ void AiService::list_customizations(Json const& arguments, Done done)
             continue;
         auto entry = Json::object();
         entry.set("id", Json::integer(item.id));
-        entry.set("kind", Json::string(item.kind == Sc::Kind::Theme ? "theme" : "script"));
+        entry.set("kind", Json::string(kind_word(item.kind)));
         entry.set("name", Json::string(parsed.error.empty() ? parsed.name : "(unreadable)"));
         entry.set("enabled", Json::boolean(item.enabled));
         entry.set("made_by", Json::string(item.made_by));
@@ -296,7 +299,7 @@ void AiService::get_customization(Json const& arguments, Done done)
     }
     auto result = Json::object();
     result.set("id", Json::integer(item->id));
-    result.set("kind", Json::string(item->kind == Sc::Kind::Theme ? "theme" : "script"));
+    result.set("kind", Json::string(kind_word(item->kind)));
     result.set("name", Json::string(parsed.name));
     result.set("enabled", Json::boolean(item->enabled));
     result.set("made_by", Json::string(item->made_by));
@@ -343,12 +346,9 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
         done(ToolResult::error("The person is trying a theme or script of their own right now. Wait for them to finish."));
         return;
     }
-    std::string problem;
-    auto target = resolve_tab(arguments, problem);
-    if (!target.has_value()) {
-        done(ToolResult::error(problem));
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
         return;
-    }
     auto address = to_std(target->tab->url().serialize());
     if (!is_web_address(address)) {
         done(ToolResult::error("Themes and scripts apply only to web pages (http and https), and this tab is not one."));
@@ -362,7 +362,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
         return;
     }
     if (!applies_to(parsed, address)) {
-        done(ToolResult::error("This " + std::string(is_script ? "script" : "theme") + " does not apply to the tab's address, " + address + ". Check its " + (is_script ? "@match and @include lines." : "@-moz-document rules.")));
+        done(ToolResult::error("This " + std::string(kind_word(kind)) + " does not apply to the tab's address, " + address + ". Check its " + (is_script ? "@match and @include lines." : "@-moz-document rules.")));
         return;
     }
     if (!is_script) {
@@ -418,7 +418,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
     // A script is never run on a page that has a password field, since page script can read it.
     fetch_tree(*target->tab, [tab, parsed, done, start](std::optional<PageTree> page) {
         if (!page) {
-            done(ToolResult::error("The page did not answer. It may still be loading; try again in a moment."));
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
         }
         for (auto const& node : page->nodes()) {
@@ -583,13 +583,13 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
     if (id) {
         auto const* item = Store::the().model().find(*id);
         if (!item || item->kind != kind) {
-            done(ToolResult::error(std::string("There is no ") + (is_script ? "script" : "theme") + " with that id."));
+            done(ToolResult::error(std::string("There is no ") + kind_word(kind) + " with that id."));
             return;
         }
         held = item->libraries;
     } else if (auto const* existing = Store::the().model().find_by_identity(kind, parsed.name, parsed.name_space)) {
         // NB: Saving a new file with the name of one the person keeps would replace it; that takes its id, on purpose.
-        done(ToolResult::error(std::string("There is already a ") + (is_script ? "script" : "theme") + " named “" + parsed.name + "” with id " + std::to_string(existing->id) + ". Pass its id to change it, or give the new one another @name."));
+        done(ToolResult::error(already_named_text(kind, parsed.name, existing->id)));
         return;
     }
     auto author = made_by(app_name);
@@ -609,7 +609,7 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             //     libraries were read.
             if (!id) {
                 if (auto const* existing = store.model().find_by_identity(kind, name, name_space)) {
-                    done(ToolResult::error(std::string("There is already a ") + (kind == Sc::Kind::Script ? "script" : "theme") + " named “" + name + "” with id " + std::to_string(existing->id) + ". Pass its id to change it, or give the new one another @name."));
+                    done(ToolResult::error(already_named_text(kind, name, existing->id)));
                     return;
                 }
             }
@@ -620,7 +620,7 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             }
             auto stored = store.set_libraries(outcome.id, std::move(libraries));
             auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
-            done(ToolResult::text("Saved " + std::string(kind == Sc::Kind::Theme ? "theme" : "script") + " “" + name + "” with id " + std::to_string(outcome.id) + ". The person can switch it off or restore an earlier version in Themes and Scripts." + (warning.empty() ? "" : " Note: " + warning)));
+            done(ToolResult::text("Saved " + std::string(kind_word(kind)) + " “" + name + "” with id " + std::to_string(outcome.id) + ". The person can switch it off or restore an earlier version in Themes and Scripts." + (warning.empty() ? "" : " Note: " + warning)));
         };
         gather_libraries(parsed.requires_, held, std::move(keep));
     };
