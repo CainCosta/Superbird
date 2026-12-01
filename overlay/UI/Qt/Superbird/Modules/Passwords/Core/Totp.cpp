@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Totp.h>
 
@@ -45,15 +46,6 @@ std::string percent_decode(std::string_view s)
         }
         out.push_back(s[i] == '+' ? ' ' : s[i]);
     }
-    return out;
-}
-
-std::string ascii_upper(std::string_view s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s)
-        out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
     return out;
 }
 
@@ -100,10 +92,7 @@ std::optional<std::vector<uint8_t>> Totp::base32_decode(std::string_view input)
 
 std::optional<TotpConfig> Totp::parse(std::string_view uri_or_secret)
 {
-    while (!uri_or_secret.empty() && std::isspace(static_cast<unsigned char>(uri_or_secret.front())))
-        uri_or_secret.remove_prefix(1);
-    while (!uri_or_secret.empty() && std::isspace(static_cast<unsigned char>(uri_or_secret.back())))
-        uri_or_secret.remove_suffix(1);
+    uri_or_secret = trim_whitespace(uri_or_secret);
     if (uri_or_secret.empty())
         return std::nullopt;
 

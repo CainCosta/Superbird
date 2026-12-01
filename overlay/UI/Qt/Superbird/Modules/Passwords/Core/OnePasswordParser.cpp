@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/MiniJson.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/OnePasswordParser.h>
 
@@ -12,19 +13,6 @@
 #include <cstdlib>
 
 namespace Superbird::Passwords {
-
-namespace {
-
-std::string ascii_upper(std::string_view s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s)
-        out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-    return out;
-}
-
-} // namespace
 
 std::optional<std::vector<CredentialSummary>> OnePasswordParser::parse_item_list(
     std::string_view json,
@@ -113,10 +101,7 @@ std::optional<CredentialSecret> OnePasswordParser::parse_item_detail(std::string
 
 std::optional<std::string> OnePasswordParser::parse_otp_output(std::string_view output)
 {
-    while (!output.empty() && std::isspace(static_cast<unsigned char>(output.front())))
-        output.remove_prefix(1);
-    while (!output.empty() && std::isspace(static_cast<unsigned char>(output.back())))
-        output.remove_suffix(1);
+    output = trim_whitespace(output);
     if (output.size() < 6 || output.size() > 8)
         return std::nullopt;
     for (char c : output) {

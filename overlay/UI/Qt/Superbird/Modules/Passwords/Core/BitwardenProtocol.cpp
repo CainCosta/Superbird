@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenProtocol.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/MiniJson.h>
 
@@ -23,15 +24,6 @@ namespace Superbird::Passwords {
 namespace {
 
 using BwJson = MiniJson::Value;
-
-std::string ascii_lower(std::string_view text)
-{
-    std::string out;
-    out.reserve(text.size());
-    for (unsigned char c : text)
-        out.push_back(static_cast<char>(std::tolower(c)));
-    return out;
-}
 
 std::string trim_trailing_slash(std::string_view url)
 {
@@ -1008,7 +1000,7 @@ BwJson& member(BwJson::Object& object, std::string const& key)
     if (auto it = object.find(key); it != object.end())
         return it->second;
     for (auto& [k, v] : object) {
-        if (MiniJson::equals_ignoring_ascii_case(k, key))
+        if (equals_ignoring_ascii_case(k, key))
             return v;
     }
     return object[key];
@@ -1265,7 +1257,7 @@ std::optional<BitwardenHttpRequest> BitwardenProtocol::build_edit_cipher_request
 
     // NB: The server's copy carries the whole cipher again as `data`. The server takes a request's `data` over its
     //     other fields, so sending it back would quietly undo every change below.
-    std::erase_if(object, [](auto const& entry) { return MiniJson::equals_ignoring_ascii_case(entry.first, "data"); });
+    std::erase_if(object, [](auto const& entry) { return equals_ignoring_ascii_case(entry.first, "data"); });
 
     // Only an object that we can change in place keeps what we do not model.
     auto& login_node = member(object, "login");

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/CsvTransfer.h>
 
 #include <algorithm>
@@ -51,11 +52,7 @@ std::string escape_csv_field(std::string_view field)
 
 std::string trim_copy(std::string_view s)
 {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return std::string(s);
+    return std::string(trim_whitespace(s));
 }
 
 // Normalized header name -> column. Of repeated names the last column wins.

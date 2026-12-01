@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/SharedCredentials.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 
@@ -21,24 +22,6 @@ UriMatcher::RegistrableDomainResolver& custom_resolver()
 {
     static UriMatcher::RegistrableDomainResolver resolver;
     return resolver;
-}
-
-std::string ascii_lower(std::string_view input)
-{
-    std::string out;
-    out.reserve(input.size());
-    for (char c : input)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    return out;
-}
-
-std::string_view trim(std::string_view s)
-{
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return s;
 }
 
 // Common multi-label public suffixes used as fallback when no libpsl resolver is registered (e.g., standalone unit tests).
@@ -70,7 +53,7 @@ std::string rule_host(std::string_view uri)
 {
     if (auto parsed = UriMatcher::parse_url(uri))
         return parsed->host;
-    return ascii_lower(trim(uri));
+    return ascii_lower(trim_whitespace(uri));
 }
 
 int base_rank_for_type(UriMatchType type)
@@ -161,7 +144,7 @@ bool UriMatcher::is_ip_address(std::string_view host)
 
 std::optional<ParsedUrl> UriMatcher::parse_url(std::string_view raw_url)
 {
-    auto s = trim(raw_url);
+    auto s = trim_whitespace(raw_url);
     if (s.empty())
         return std::nullopt;
 
@@ -325,8 +308,8 @@ UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& 
 
     case UriMatchType::StartsWith: {
         auto rule_parsed = parse_url(rule.uri);
-        std::string prefix = rule_parsed ? rule_parsed->normalized : std::string(trim(rule.uri));
-        auto raw_trimmed = trim(rule.uri);
+        std::string prefix = rule_parsed ? rule_parsed->normalized : std::string(trim_whitespace(rule.uri));
+        auto raw_trimmed = trim_whitespace(rule.uri);
         if (page->normalized.starts_with(prefix) || page_url.starts_with(raw_trimmed))
             return { true, base_rank_for_type(UriMatchType::StartsWith), UriMatchType::StartsWith };
         return {};
@@ -336,7 +319,7 @@ UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& 
         auto rule_parsed = parse_url(rule.uri);
         if (rule_parsed && page->normalized == rule_parsed->normalized)
             return { true, base_rank_for_type(UriMatchType::Exact), UriMatchType::Exact };
-        if (trim(page_url) == trim(rule.uri))
+        if (trim_whitespace(page_url) == trim_whitespace(rule.uri))
             return { true, base_rank_for_type(UriMatchType::Exact), UriMatchType::Exact };
         return {};
     }
@@ -439,7 +422,7 @@ std::vector<CredentialSummary> UriMatcher::search(
     std::string_view query,
     std::vector<CredentialSummary> const& credentials)
 {
-    auto q = ascii_lower(trim(query));
+    auto q = ascii_lower(trim_whitespace(query));
     if (q.empty()) {
         std::vector<Scored> all;
         all.reserve(credentials.size());

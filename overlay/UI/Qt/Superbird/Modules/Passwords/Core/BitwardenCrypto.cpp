@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
 
 #include <openssl/core_names.h>
@@ -728,18 +729,7 @@ SecureBytes BitwardenSymmetricKey::to_bytes() const
 
 std::string BitwardenCrypto::normalize_email(std::string_view email)
 {
-    size_t start = 0;
-    while (start < email.size() && std::isspace(static_cast<unsigned char>(email[start])))
-        ++start;
-    size_t end = email.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(email[end - 1])))
-        --end;
-
-    std::string out;
-    out.reserve(end - start);
-    for (size_t i = start; i < end; ++i)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(email[i]))));
-    return out;
+    return ascii_lower(trim_whitespace(email));
 }
 
 std::string BitwardenCrypto::auth_email_header(std::string_view email)

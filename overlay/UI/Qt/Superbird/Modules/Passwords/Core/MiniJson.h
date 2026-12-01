@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
+
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -18,17 +20,6 @@
 
 // A small Qt-free JSON reader for the password providers' server and CLI answers.
 namespace Superbird::Passwords::MiniJson {
-
-inline bool equals_ignoring_ascii_case(std::string_view a, std::string_view b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-            return false;
-    }
-    return true;
-}
 
 struct Value {
     using Object = std::map<std::string, Value, std::less<>>;

@@ -10,6 +10,7 @@
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
@@ -456,8 +457,7 @@ bool PasswordsStore::clear_bitwarden_ciphers(std::string_view account_id)
 
 bool PasswordsStore::is_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (!m_database)
         return m_mem_never_hosts.contains(lower);
 
@@ -476,8 +476,7 @@ bool PasswordsStore::is_never_save_host(std::string_view host)
 
 bool PasswordsStore::add_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (lower.empty())
         return false;
     if (!m_database) {
@@ -494,8 +493,7 @@ bool PasswordsStore::add_never_save_host(std::string_view host)
 
 bool PasswordsStore::remove_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (!m_database) {
         m_mem_never_hosts.erase(lower);
         return true;
