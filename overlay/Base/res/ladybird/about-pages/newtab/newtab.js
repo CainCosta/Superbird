@@ -70,17 +70,21 @@ function element(tag, properties = {}, children = []) {
     return node;
 }
 
+const SVG_ATTRIBUTES = {
+    width: "18",
+    height: "18",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+};
+
 function svg(path) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    node.setAttribute("width", "18");
-    node.setAttribute("height", "18");
-    node.setAttribute("viewBox", "0 0 24 24");
-    node.setAttribute("fill", "none");
-    node.setAttribute("stroke", "currentColor");
-    node.setAttribute("stroke-width", "2");
-    node.setAttribute("stroke-linecap", "round");
-    node.setAttribute("stroke-linejoin", "round");
-    node.setAttribute("aria-hidden", "true");
+    for (const [name, value] of Object.entries(SVG_ATTRIBUTES)) node.setAttribute(name, value);
     const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
     shape.setAttribute("d", path);
     node.append(shape);
@@ -95,6 +99,16 @@ const ICONS = {
     search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4",
     page: "M6 3h9l4 4v14H6zM14 3v5h5",
 };
+
+// A page's favicon, or what stands in for it.
+function favicon(base64Png, makeFallback) {
+    return base64Png ? element("img", { src: `data:image/png;base64,${base64Png}`, alt: "" }) : makeFallback();
+}
+
+// Cmd or Ctrl opens a link in a new tab.
+function wantsNewTab(event) {
+    return event.metaKey || event.ctrlKey;
+}
 
 function colorFor(text) {
     let hash = 0;
@@ -337,7 +351,7 @@ function oneOffEngineRow() {
                     onClick: event => {
                         event.preventDefault();
                         if (query) {
-                            submitSearch({ engine, inNewTab: event.metaKey || event.ctrlKey });
+                            submitSearch({ engine, inNewTab: wantsNewTab(event) });
                         } else {
                             setOneOffEngine(engine);
                             input().focus();
@@ -436,7 +450,7 @@ function renderPopup() {
                     id: `suggestion-${rowIndex}`,
                     className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
                     "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                    onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
+                    onClick: event => activateRow(row, wantsNewTab(event)),
                 },
                 [
                     element("span", { className: "row-icon" }, svg(ICONS.page)),
@@ -459,7 +473,7 @@ function renderPopup() {
                         id: `suggestion-${rowIndex}`,
                         className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
                         "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
+                        onClick: event => activateRow(row, wantsNewTab(event)),
                     },
                     [element("span", { className: "row-icon" }, svg(ICONS.search)), element("span", { className: "row-text", text: row.text })]
                 )
@@ -470,9 +484,7 @@ function renderPopup() {
         popup.append(element("div", { className: "popup-label", text: "From your history" }));
         for (const row of pageRows) {
             const rowIndex = index++;
-            const icon = row.entry.faviconBase64Png
-                ? element("img", { src: `data:image/png;base64,${row.entry.faviconBase64Png}`, alt: "" })
-                : svg(ICONS.page);
+            const icon = favicon(row.entry.faviconBase64Png, () => svg(ICONS.page));
             popup.append(
                 element(
                     "button",
@@ -482,7 +494,7 @@ function renderPopup() {
                         id: `suggestion-${rowIndex}`,
                         className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
                         "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
+                        onClick: event => activateRow(row, wantsNewTab(event)),
                     },
                     [
                         element("span", { className: "row-icon" }, icon),
@@ -501,7 +513,7 @@ function renderPopup() {
 
 function onSearchKeyDown(event) {
     const rows = state.popup === "suggestions" ? suggestionRows() : [];
-    const inNewTab = event.metaKey || event.ctrlKey;
+    const inNewTab = wantsNewTab(event);
     switch (event.key) {
         case "Enter":
             event.preventDefault();
@@ -611,9 +623,10 @@ function renderTiles() {
                 else openTileMenu(tile, menuButton, index);
             },
         });
-        const icon = tile.faviconBase64Png
-            ? element("img", { src: `data:image/png;base64,${tile.faviconBase64Png}`, alt: "" })
-            : element("span", { className: "tile-letter", style: `background-color: ${colorFor(tile.site || tile.url)}`, text: firstLetter(tile.title || tile.site) });
+        const icon = favicon(
+            tile.faviconBase64Png,
+            () => element("span", { className: "tile-letter", style: `background-color: ${colorFor(tile.site || tile.url)}`, text: firstLetter(tile.title || tile.site) })
+        );
         const shortcut = index < TILE_SHORTCUT_COUNT ? ` (Alt+${index + 1})` : "";
         container.append(
             element(
@@ -623,7 +636,7 @@ function renderTiles() {
                     href: tile.url,
                     title: `${tile.title}${tile.pinned ? ", pinned" : ""}${shortcut}`,
                     onClick: event => {
-                        if (event.metaKey || event.ctrlKey) {
+                        if (wantsNewTab(event)) {
                             event.preventDefault();
                             go(tile.url, true);
                         }
@@ -698,9 +711,7 @@ function renderPickUp() {
             element("div", { className: "card" }, [
                 element("h3", { text: "Recently closed" }),
                 ...closed.map(unit => {
-                    const icon = unit.faviconBase64Png
-                        ? element("img", { src: `data:image/png;base64,${unit.faviconBase64Png}`, alt: "" })
-                        : svg(ICONS.page);
+                    const icon = favicon(unit.faviconBase64Png, () => svg(ICONS.page));
                     const label = unit.wasWindow ? `Window with ${unit.tabCount} tab${unit.tabCount === 1 ? "" : "s"}: ${unit.title}` : unit.title;
                     return element(
                         "button",
