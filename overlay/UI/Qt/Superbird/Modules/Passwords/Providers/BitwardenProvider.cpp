@@ -37,6 +37,20 @@ constexpr std::string_view DEVICE_NS = "bitwarden_device";
 constexpr int64_t PENDING_LOGIN_TTL_SECONDS = 15 * 60;
 constexpr std::string_view SESSION_EXPIRED_MESSAGE = "Your Bitwarden session ended. Unlock with your master password to reconnect and sync.";
 
+// Reports a request whose answer is only a yes or a no: a network error, or `failure` with the HTTP status.
+std::function<void(int, std::string, std::string)> ok_or_error_reply(StatusCallback callback, std::string failure)
+{
+    return [callback = std::move(callback), failure = std::move(failure)](int status, std::string, std::string net_err) {
+        if (!callback)
+            return;
+        if (!net_err.empty())
+            return callback(false, net_err);
+        if (status < 200 || status >= 300)
+            return callback(false, failure + " (HTTP " + std::to_string(status) + ").");
+        callback(true, {});
+    };
+}
+
 } // namespace
 
 BitwardenProvider::BitwardenProvider(PasswordsStore& store, QObject* parent)
@@ -349,15 +363,7 @@ void BitwardenProvider::send_email_code(StatusCallback callback)
     std::string sso_token = m_pending_challenge ? m_pending_challenge->sso_email_2fa_session_token : std::string {};
     auto req = BitwardenProtocol::build_send_email_login_request(
         m_pending_login->endpoints, m_pending_login->email, m_pending_login->master_password_hash, ensure_device_identifier(), sso_token);
-    send_http(req, [callback = std::move(callback)](int status, std::string, std::string net_err) {
-        if (!callback)
-            return;
-        if (!net_err.empty())
-            return callback(false, net_err);
-        if (status < 200 || status >= 300)
-            return callback(false, "Bitwarden couldn't send the code (HTTP " + std::to_string(status) + ").");
-        callback(true, {});
-    });
+    send_http(req, ok_or_error_reply(std::move(callback), "Bitwarden couldn't send the code"));
 }
 
 void BitwardenProvider::resend_new_device_code(StatusCallback callback)
@@ -370,15 +376,7 @@ void BitwardenProvider::resend_new_device_code(StatusCallback callback)
     }
     auto req = BitwardenProtocol::build_resend_new_device_otp_request(
         m_pending_login->endpoints, m_pending_login->email, m_pending_login->master_password_hash, ensure_device_identifier());
-    send_http(req, [callback = std::move(callback)](int status, std::string, std::string net_err) {
-        if (!callback)
-            return;
-        if (!net_err.empty())
-            return callback(false, net_err);
-        if (status < 200 || status >= 300)
-            return callback(false, "Bitwarden couldn't send a new code (HTTP " + std::to_string(status) + ").");
-        callback(true, {});
-    });
+    send_http(req, ok_or_error_reply(std::move(callback), "Bitwarden couldn't send a new code"));
 }
 
 void BitwardenProvider::mark_session_expired(std::string message)
