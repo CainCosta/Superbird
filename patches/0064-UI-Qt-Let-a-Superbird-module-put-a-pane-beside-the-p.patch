@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:15:56 +0000
+Subject: [PATCH] UI/Qt: Let a Superbird module put a pane beside the page
+
+Superbird's AI pane sits beside the page, under the toolbar and the
+bookmarks bar, rather than in a dock that runs the full height of the
+window next to the toolbar. The page and the pane share a row that a
+hairline in the chrome's divider color splits, and the pane can be
+dragged wider or narrower. The bookmarks bar that shows over the page
+on hover spans the pane too.
+
+diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
+index eef622fcb..b604b31b6 100644
+--- a/UI/Qt/TabBar.cpp
++++ b/UI/Qt/TabBar.cpp
+@@ -70,6 +70,7 @@
+ #include <QPainter>
+ #include <QPainterPath>
+ #include <QPixmap>
++#include <QSplitter>
+ #include <QStaticText>
+ #include <QStyle>
+ #include <QStyleOptionButton>
+@@ -306,6 +307,33 @@ static bool target_can_accept_tab_drop(QWidget& target, QDropEvent& event)
+     return source_window->is_private() == target_window->is_private();
+ }
+ 
++// Superbird: the row that holds the page and a pane beside it. Its handle is a hairline in the chrome's divider color,
++// so the window's see-through background never shows between the two.
++class PageRowHandle final : public QSplitterHandle {
++public:
++    using QSplitterHandle::QSplitterHandle;
++
++private:
++    virtual void paintEvent(QPaintEvent*) override
++    {
++        QPainter painter(this);
++        painter.fillRect(rect(), Theme::chrome(*this).divider);
++    }
++};
++
++class PageRow final : public QSplitter {
++public:
++    explicit PageRow(QWidget* parent)
++        : QSplitter(Qt::Horizontal, parent)
++    {
++        setChildrenCollapsible(false);
++        setHandleWidth(1);
++    }
++
++private:
++    virtual QSplitterHandle* createHandle() override { return new PageRowHandle(orientation(), this); }
++};
++
+ static void clear_layout(QLayout& layout)
+ {
+     while (auto* item = layout.takeAt(0))
+@@ -3266,7 +3294,10 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
+     m_page_column_layout = new QVBoxLayout(m_page_column);
+     m_page_column_layout->setSpacing(0);
+     m_page_column_layout->setContentsMargins(0, 0, 0, 0);
+-    m_bookmarks_bar = new BookmarksBarContainer(*m_toolbar, *m_stacked_widget, m_page_column);
++    m_page_row = new PageRow(m_page_column);
++    m_page_row->addWidget(m_stacked_widget);
++    // NB: The bookmarks bar that shows over the page spans the side pane too, as it does when it takes a row.
++    m_bookmarks_bar = new BookmarksBarContainer(*m_toolbar, *m_page_row, m_page_column);
+     m_bookmarks_bar->bar().installEventFilter(this);
+     m_notification_bar_column = new QWidget(m_page_column);
+     m_notification_bar_column->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+@@ -3689,6 +3720,25 @@ void TabWidget::set_page_host(QWidget* host)
+     }
+ }
+ 
++void TabWidget::set_page_side_pane(QWidget* pane, int width)
++{
++    if (m_page_side_pane == pane)
++        return;
++    if (m_page_side_pane && m_page_side_pane->parentWidget() == m_page_row) {
++        m_page_side_pane->hide();
++        m_page_side_pane->setParent(nullptr);
++    }
++    m_page_side_pane = pane;
++    if (!pane)
++        return;
++    m_page_row->addWidget(pane);
++    m_page_row->setStretchFactor(0, 1);
++    m_page_row->setStretchFactor(1, 0);
++    auto page_width = max(m_page_row->width() - width - m_page_row->handleWidth(), 0);
++    m_page_row->setSizes({ page_width, width });
++    pane->show();
++}
++
+ void TabWidget::lend_page(Tab& page)
+ {
+     m_stacked_widget->removeWidget(&page);
+@@ -5408,7 +5458,7 @@ void TabWidget::add_page_to_page_column()
+     m_page_column_layout->addWidget(m_notification_bar_column);
+     if (!m_bookmarks_bar->shows_over_page())
+         m_page_column_layout->addWidget(m_bookmarks_bar);
+-    m_page_column_layout->addWidget(m_stacked_widget, 1);
++    m_page_column_layout->addWidget(m_page_row, 1);
+     m_page_column_layout->addWidget(&m_toolbar->performance_monitor_row());
+ }
+ 
+@@ -5420,7 +5470,7 @@ void TabWidget::update_bookmarks_bar_visibility()
+     if (m_bookmarks_bar->shows_over_page() && index != -1)
+         m_page_column_layout->removeWidget(m_bookmarks_bar);
+     else if (!m_bookmarks_bar->shows_over_page() && index == -1)
+-        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_stacked_widget), m_bookmarks_bar);
++        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_page_row), m_bookmarks_bar);
+ 
+     m_bookmarks_bar->update_geometry();
+ }
+diff --git a/UI/Qt/TabBar.h b/UI/Qt/TabBar.h
+index 5bd7669ba..1fe202926 100644
+--- a/UI/Qt/TabBar.h
++++ b/UI/Qt/TabBar.h
+@@ -36,6 +36,7 @@
+ #include <QWidget>
+ 
+ class QAction;
++class QSplitter;
+ class QBoxLayout;
+ class QContextMenuEvent;
+ class QDragEnterEvent;
+@@ -357,6 +358,10 @@ public:
+     void lend_page(Tab&);
+     void return_page(Tab&);
+ 
++    // Superbird: a pane beside the page, on its right, under the toolbar and the bookmarks bar, such as the AI pane. It
++    // can be dragged wider or narrower. Passing nothing takes the pane out again; the caller keeps it.
++    void set_page_side_pane(QWidget*, int width);
++
+     // Superbird Compact Chrome: a widget that holds the toolbar over the top of the page, instead of in a row that takes
+     // room above it. The toolbar moves into the host, which place_host() is to place from the rect the toolbar's row
+     // would take, in this widget, each time it may change, or an empty rect while the toolbar is in the sidebar or the
+@@ -505,6 +510,8 @@ private:
+     void size_hidden_pages_like_the_current_one();
+ 
+     QStackedWidget* m_stacked_widget { nullptr };
++    QSplitter* m_page_row { nullptr };
++    QPointer<QWidget> m_page_side_pane;
+     // The tabs in tab bar order. The page stack holds their pages in no particular order, minus any lent out.
+     Vector<Tab*> m_tabs;
+     QPointer<QWidget> m_page_host;

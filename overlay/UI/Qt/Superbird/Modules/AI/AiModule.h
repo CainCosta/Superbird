@@ -9,7 +9,10 @@
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Core/Module.h>
 
-class QDockWidget;
+#include <QPointer>
+
+class QAction;
+class QToolButton;
 
 namespace Ladybird {
 class BrowserWindow;
@@ -34,18 +37,27 @@ public:
 
     virtual StringView id() const override { return MODULE_ID; }
     virtual void on_enabled_changed(bool) override;
+    virtual void on_settings_changed() override;
+    virtual void on_chrome_style_changed() override;
     virtual Optional<u32> tab_marker_rgb(Ladybird::Tab&) const override;
 
     Ladybird::BrowserWindow& window() { return m_window; }
     // Shows which apps may use the tabs, takes an approval back, and tells how to connect an app.
     void show_connections();
-    // Shows the AI pane on the right of the window, or hides it. Normal windows only, and only while AI is on.
+    // Shows the AI pane beside the page, under the toolbar, or hides it. Normal windows only, and only while AI is on.
+    // The brain button on the toolbar does the same.
     bool can_show_pane() const;
     void toggle_pane();
 
 private:
+    void update_pane_button();
+    void remove_pane();
+    bool pane_is_shown() const;
+
     Ladybird::BrowserWindow& m_window;
-    QDockWidget* m_pane_dock { nullptr };
+    QPointer<QWidget> m_pane;
+    QPointer<QAction> m_pane_action;
+    QPointer<QToolButton> m_pane_button;
 };
 
 }
