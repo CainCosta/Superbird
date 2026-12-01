@@ -502,6 +502,9 @@ void test_shared_credentials()
     assert(ranked.size() == 2);
     assert(ranked[0].id == "outlook-site" && ranked[0].shared_from_site.empty());
     assert(ranked[1].id == "ms" && ranked[1].shared_from_site == "live.com");
+    // Never across sites on plain http
+    ranked = UriMatcher::filter_and_rank("http://outlook.com/mail/", creds);
+    assert(ranked.size() == 1 && ranked[0].id == "outlook-site");
     ranked = UriMatcher::filter_and_rank("https://mail.google.com/", creds);
     assert(ranked.size() == 1 && ranked[0].id == "google" && ranked[0].shared_from_site.empty());
     ranked = UriMatcher::filter_and_rank("https://www.youtube.com/", creds);

@@ -379,8 +379,10 @@ UriMatchResult UriMatcher::match_credential(std::string_view page_url, Credentia
     // No rule matches the page's own site. A login saved for a site that signs in with the same account (live.com
     // for outlook.com) is still offered, for the default "base domain" rules only: a host, prefix, exact or regex
     // rule says the login belongs to that one place.
+    // Only on https pages: on plain http a network attacker could pose as outlook.com and be offered the live.com
+    // login, which widens the http risk from one site to a whole account family.
     auto page = parse_url(page_url);
-    if (!page || !is_web_scheme(page->scheme) || is_ip_address(page->host))
+    if (!page || page->scheme != "https" || is_ip_address(page->host))
         return best;
     for (auto const& rule : credential.uris) {
         if (rule.match_type != UriMatchType::BaseDomain)
