@@ -183,10 +183,19 @@ function addressFor(text) {
     return null;
 }
 
+// The address the text opens on Enter: only while searching the default engine, since picking another engine for
+// this search says the text is meant as a search.
+function typedAddress(text, engine = currentEngine()) {
+    return engine === currentEngine() && !state.oneOffEngine ? addressFor(text) : null;
+}
+
 function setOneOffEngine(engine) {
     const fallback = defaultEngine();
     state.oneOffEngine = engine && fallback && engine.name === fallback.name ? null : engine;
     renderEngineChip();
+    // NB: Another engine changes the rows (a typed address opens only on the default one), so none stays picked.
+    state.selectedIndex = -1;
+    if (state.popup === "suggestions") renderPopup();
 }
 
 function cycleEngine(step) {
@@ -213,10 +222,10 @@ function go(url, inNewTab) {
     window.location.href = url;
 }
 
-function submitSearch({ text = input().value, engine = currentEngine(), inNewTab = false } = {}) {
+function submitSearch({ text = input().value, engine = currentEngine(), inNewTab = false, forceSearch = false, address = null } = {}) {
     const query = text.trim();
     if (!query) return;
-    const address = engine === currentEngine() && !state.oneOffEngine ? addressFor(query) : null;
+    address ??= !forceSearch ? typedAddress(query, engine) : null;
     if (address) {
         // NB: The browser opens only web, about: and file: addresses in a new tab for the page.
         if (inNewTab && !/^(https?|about|file):/i.test(address)) inNewTab = false;
@@ -262,6 +271,9 @@ function suggestionRows() {
     const rows = [];
     const query = input().value.trim();
     const engine = currentEngine();
+    // NB: Enter opens a typed address, so the row for it comes first, and searching for the text comes second.
+    const address = query ? typedAddress(query) : null;
+    if (address) rows.push({ kind: "address", text: query, url: address });
     if (query && engine) {
         rows.push({ kind: "search", text: query, engine });
         for (const text of state.suggestions.remote) {
@@ -273,7 +285,8 @@ function suggestionRows() {
 }
 
 function activateRow(row, inNewTab) {
-    if (row.kind === "search") submitSearch({ text: row.text, engine: row.engine, inNewTab });
+    if (row.kind === "address") submitSearch({ text: row.text, inNewTab, address: row.url });
+    else if (row.kind === "search") submitSearch({ text: row.text, engine: row.engine, inNewTab, forceSearch: true });
     else go(row.entry.url, inNewTab);
 }
 
@@ -409,8 +422,30 @@ function renderPopup() {
 
     const engine = currentEngine();
     let index = 0;
+    const addressRows = rows.filter(row => row.kind === "address");
     const searchRows = rows.filter(row => row.kind === "search");
     const pageRows = rows.filter(row => row.kind === "page");
+    for (const row of addressRows) {
+        const rowIndex = index++;
+        popup.append(
+            element(
+                "button",
+                {
+                    type: "button",
+                    role: "option",
+                    id: `suggestion-${rowIndex}`,
+                    className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
+                    "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
+                    onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
+                },
+                [
+                    element("span", { className: "row-icon" }, svg(ICONS.page)),
+                    element("span", { className: "row-text", text: row.text }),
+                    element("span", { className: "row-note", text: "Open site" }),
+                ]
+            )
+        );
+    }
     if (searchRows.length > 0) {
         popup.append(element("div", { className: "popup-label", text: state.page.suggestions ? `${engine?.name ?? "Search"} suggestions` : `Search with ${engine?.name ?? "the web"}` }));
         for (const row of searchRows) {
