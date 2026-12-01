@@ -1,0 +1,3104 @@
+## blank before load
+<body>
+sent: [{"name":"load","data":{}}]
+href: 
+
+## disabled
+<body>
+sent: []
+href: 
+
+## loaded
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: 
+
+## typing
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="true" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <button class="row" type="button" role="option" id="suggestion-0" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "example.com"
+          <span class="row-note">
+            "Open site"
+        <div class="popup-label">
+          "Google suggestions"
+        <button class="row" type="button" role="option" id="suggestion-1" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example.com"
+        <button class="row" type="button" role="option" id="suggestion-2" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example co"
+        <div class="popup-label">
+          "From your history"
+        <button class="row" type="button" role="option" id="suggestion-3" aria-selected="false" on:click>
+          <span class="row-icon">
+            <img src="data:image/png;base64,CCCC" alt>
+          <span class="row-text">
+            "A"
+          <span class="row-note">
+            "Bookmark"
+        <button class="row" type="button" role="option" id="suggestion-4" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "https://example.com/b"
+          <span class="row-note">
+            ""
+        <div class="one-off-engines">
+          <span class="label">
+            "This search only:"
+          <button class="pill" type="button" title="Search DuckDuckGo just this once" on:click>
+            <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+              "D"
+            "DuckDuckGo"
+            <span class="keyword">
+              "@d"
+          <button class="pill current" type="button" title="Google (your default)" on:click>
+            <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+              "G"
+            "Google"
+            <span class="keyword">
+              "default"
+          <button class="pill" type="button" title="Search Kagi just this once" on:click>
+            <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+              "K"
+            "Kagi"
+            <span class="keyword">
+              "@k"
+          <button class="pill" type="button" title="Search My Engine just this once" on:click>
+            <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+              "M"
+            "My Engine"
+            <span class="keyword">
+              "@my"
+          <button class="pill" type="button" title="Search Mojo Search just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "M"
+            "Mojo Search"
+            <span class="keyword">
+              "@mo"
+          <button class="pill" type="button" title="Search Mymy just this once" on:click>
+            <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+              "M"
+            "Mymy"
+            <span class="keyword">
+              "@mym"
+          <button class="pill" type="button" title="Search !!! just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "!"
+            "!!!"
+            <span class="keyword">
+              "@!"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"suggest","data":{"requestId":1,"engine":"Google","query":"example.com"}}]
+href: 
+
+## arrow down twice
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="true" aria-activedescendant="suggestion-1" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <button class="row" type="button" role="option" id="suggestion-0" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "example.com"
+          <span class="row-note">
+            "Open site"
+        <div class="popup-label">
+          "Google suggestions"
+        <button class="row selected" type="button" role="option" id="suggestion-1" aria-selected="true" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example.com"
+        <button class="row" type="button" role="option" id="suggestion-2" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example co"
+        <div class="popup-label">
+          "From your history"
+        <button class="row" type="button" role="option" id="suggestion-3" aria-selected="false" on:click>
+          <span class="row-icon">
+            <img src="data:image/png;base64,CCCC" alt>
+          <span class="row-text">
+            "A"
+          <span class="row-note">
+            "Bookmark"
+        <button class="row" type="button" role="option" id="suggestion-4" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "https://example.com/b"
+          <span class="row-note">
+            ""
+        <div class="one-off-engines">
+          <span class="label">
+            "This search only:"
+          <button class="pill" type="button" title="Search DuckDuckGo just this once" on:click>
+            <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+              "D"
+            "DuckDuckGo"
+            <span class="keyword">
+              "@d"
+          <button class="pill current" type="button" title="Google (your default)" on:click>
+            <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+              "G"
+            "Google"
+            <span class="keyword">
+              "default"
+          <button class="pill" type="button" title="Search Kagi just this once" on:click>
+            <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+              "K"
+            "Kagi"
+            <span class="keyword">
+              "@k"
+          <button class="pill" type="button" title="Search My Engine just this once" on:click>
+            <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+              "M"
+            "My Engine"
+            <span class="keyword">
+              "@my"
+          <button class="pill" type="button" title="Search Mojo Search just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "M"
+            "Mojo Search"
+            <span class="keyword">
+              "@mo"
+          <button class="pill" type="button" title="Search Mymy just this once" on:click>
+            <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+              "M"
+            "Mymy"
+            <span class="keyword">
+              "@mym"
+          <button class="pill" type="button" title="Search !!! just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "!"
+            "!!!"
+            <span class="keyword">
+              "@!"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: 
+
+## tab to the next engine
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip one-off" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Kagi for this search only. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          "Kagi"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="true" placeholder="Search Kagi just this once" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <div class="popup-label">
+          "Kagi suggestions"
+        <button class="row" type="button" role="option" id="suggestion-0" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example.com"
+        <button class="row" type="button" role="option" id="suggestion-1" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example co"
+        <div class="popup-label">
+          "From your history"
+        <button class="row" type="button" role="option" id="suggestion-2" aria-selected="false" on:click>
+          <span class="row-icon">
+            <img src="data:image/png;base64,CCCC" alt>
+          <span class="row-text">
+            "A"
+          <span class="row-note">
+            "Bookmark"
+        <button class="row" type="button" role="option" id="suggestion-3" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "https://example.com/b"
+          <span class="row-note">
+            ""
+        <div class="one-off-engines">
+          <span class="label">
+            "This search only:"
+          <button class="pill" type="button" title="Search DuckDuckGo just this once" on:click>
+            <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+              "D"
+            "DuckDuckGo"
+            <span class="keyword">
+              "@d"
+          <button class="pill" type="button" title="Google (your default)" on:click>
+            <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+              "G"
+            "Google"
+            <span class="keyword">
+              "default"
+          <button class="pill current" type="button" title="Search Kagi just this once" on:click>
+            <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+              "K"
+            "Kagi"
+            <span class="keyword">
+              "@k"
+          <button class="pill" type="button" title="Search My Engine just this once" on:click>
+            <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+              "M"
+            "My Engine"
+            <span class="keyword">
+              "@my"
+          <button class="pill" type="button" title="Search Mojo Search just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "M"
+            "Mojo Search"
+            <span class="keyword">
+              "@mo"
+          <button class="pill" type="button" title="Search Mymy just this once" on:click>
+            <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+              "M"
+            "Mymy"
+            <span class="keyword">
+              "@mym"
+          <button class="pill" type="button" title="Search !!! just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "!"
+            "!!!"
+            <span class="keyword">
+              "@!"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"suggest","data":{"requestId":2,"engine":"Kagi","query":"example.com"}}]
+href: 
+
+## enter
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip one-off" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Kagi for this search only. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          "Kagi"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="true" placeholder="Search Kagi just this once" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <div class="popup-label">
+          "Kagi suggestions"
+        <button class="row" type="button" role="option" id="suggestion-0" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example.com"
+        <button class="row" type="button" role="option" id="suggestion-1" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "example co"
+        <div class="popup-label">
+          "From your history"
+        <button class="row" type="button" role="option" id="suggestion-2" aria-selected="false" on:click>
+          <span class="row-icon">
+            <img src="data:image/png;base64,CCCC" alt>
+          <span class="row-text">
+            "A"
+          <span class="row-note">
+            "Bookmark"
+        <button class="row" type="button" role="option" id="suggestion-3" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+          <span class="row-text">
+            "https://example.com/b"
+          <span class="row-note">
+            ""
+        <div class="one-off-engines">
+          <span class="label">
+            "This search only:"
+          <button class="pill" type="button" title="Search DuckDuckGo just this once" on:click>
+            <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+              "D"
+            "DuckDuckGo"
+            <span class="keyword">
+              "@d"
+          <button class="pill" type="button" title="Google (your default)" on:click>
+            <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+              "G"
+            "Google"
+            <span class="keyword">
+              "default"
+          <button class="pill current" type="button" title="Search Kagi just this once" on:click>
+            <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+              "K"
+            "Kagi"
+            <span class="keyword">
+              "@k"
+          <button class="pill" type="button" title="Search My Engine just this once" on:click>
+            <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+              "M"
+            "My Engine"
+            <span class="keyword">
+              "@my"
+          <button class="pill" type="button" title="Search Mojo Search just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "M"
+            "Mojo Search"
+            <span class="keyword">
+              "@mo"
+          <button class="pill" type="button" title="Search Mymy just this once" on:click>
+            <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+              "M"
+            "Mymy"
+            <span class="keyword">
+              "@mym"
+          <button class="pill" type="button" title="Search !!! just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "!"
+            "!!!"
+            <span class="keyword">
+              "@!"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## engines popup
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip one-off" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="true" aria-label="Searching Kagi for this search only. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          "Kagi"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Kagi just this once" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <div class="popup-label">
+          "Search with"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+            "D"
+          <span class="row-text">
+            "DuckDuckGo"
+          <span class="row-note">
+            "@d"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          <span class="row-text">
+            "Google"
+          <span class="row-note">
+            "Default"
+        <button class="row selected" type="button" role="option" aria-selected="true" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          <span class="row-text">
+            "Kagi"
+          <span class="row-note">
+            "@k"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+            "M"
+          <span class="row-text">
+            "My Engine"
+          <span class="row-note">
+            "@my"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+            "M"
+          <span class="row-text">
+            "Mojo Search"
+          <span class="row-note">
+            "@mo"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+            "M"
+          <span class="row-text">
+            "Mymy"
+          <span class="row-note">
+            "@mym"
+        <button class="row" type="button" role="option" aria-selected="false" on:click>
+          <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+            "!"
+          <span class="row-text">
+            "!!!"
+          <span class="row-note">
+            "@!"
+        <div class="popup-label" style="text-transform: none; letter-spacing: 0; font-weight: 400">
+          "Picking one here changes only the next search. "
+          <a href="about:settings#search">
+            "Change your default"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## pick an engine
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip one-off" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Kagi for this search only. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          "Kagi"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Kagi just this once" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"suggest","data":{"requestId":3,"engine":"Kagi","query":"example.com"}}]
+href: https://kagi.com/search?q=example.com
+
+## keyword
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip one-off" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Kagi for this search only. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+            "K"
+          "Kagi"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="true" placeholder="Search Kagi just this once" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox">
+        <div class="popup-label">
+          "Kagi suggestions"
+        <button class="row" type="button" role="option" id="suggestion-0" aria-selected="false" on:click>
+          <span class="row-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4">
+          <span class="row-text">
+            "@"
+        <div class="one-off-engines">
+          <span class="label">
+            "This search only:"
+          <button class="pill" type="button" title="Search DuckDuckGo just this once" on:click>
+            <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+              "D"
+            "DuckDuckGo"
+            <span class="keyword">
+              "@d"
+          <button class="pill" type="button" title="Google (your default)" on:click>
+            <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+              "G"
+            "Google"
+            <span class="keyword">
+              "default"
+          <button class="pill current" type="button" title="Search Kagi just this once" on:click>
+            <span class="engine-mark" style="background-color: #e8a317" aria-hidden="true">
+              "K"
+            "Kagi"
+            <span class="keyword">
+              "@k"
+          <button class="pill" type="button" title="Search My Engine just this once" on:click>
+            <span class="engine-mark" style="background-color: #c03a7a" aria-hidden="true">
+              "M"
+            "My Engine"
+            <span class="keyword">
+              "@my"
+          <button class="pill" type="button" title="Search Mojo Search just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "M"
+            "Mojo Search"
+            <span class="keyword">
+              "@mo"
+          <button class="pill" type="button" title="Search Mymy just this once" on:click>
+            <span class="engine-mark" style="background-color: #4a77d4" aria-hidden="true">
+              "M"
+            "Mymy"
+            <span class="keyword">
+              "@mym"
+          <button class="pill" type="button" title="Search !!! just this once" on:click>
+            <span class="engine-mark" style="background-color: #2a9d6e" aria-hidden="true">
+              "!"
+            "!!!"
+            <span class="keyword">
+              "@!"
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## escape
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## tile menu (pinned)
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="true" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+    <div class="menu" role="menu" aria-label="Second options" style.top="44px" style.left="0px">
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Open in new tab"
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Move left"
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Unpin"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## move left
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"movePinnedSite","data":{"url":"https://second.example/x","index":0}}]
+href: https://kagi.com/search?q=example.com
+
+## tile menu (frequent)
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="true" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+    <div class="menu" role="menu" aria-label="GitHub options" style.top="44px" style.left="0px">
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Open in new tab"
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Pin to the New Tab"
+      <button class="row" type="button" role="menuitem" on:click>
+        <span class="row-text">
+          "Don't show this site"
+sent: []
+href: https://kagi.com/search?q=example.com
+
+## hide site
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"hideSite","data":{"url":"https://github.com/"}}]
+href: https://kagi.com/search?q=example.com
+
+## alt+3
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"openInNewTab","data":{"url":"https://github.com/"}}]
+href: https://kagi.com/search?q=example.com
+
+## passwords, reopen, switch
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching Google. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #4285f4" aria-hidden="true">
+            "G"
+          "Google"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search Google or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint">
+      "Searching Google. Start with "
+      <b>
+        "@k"
+      ", "
+      <b>
+        "@d"
+      ", "
+      <b>
+        "@my"
+      " or press "
+      <span class="key">
+        "Tab"
+      " as you type to search somewhere else just this once."
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites">
+      <a class="tile" href="https://pinned.example/" title="Pinned, pinned (Alt+1)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "P"
+        <span class="tile-title">
+          "Pinned"
+        <button class="tile-menu-button" type="button" aria-label="Options for Pinned" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://second.example/x" title="Second, pinned (Alt+2)" on:click on:auxclick>
+        <span class="tile-pin" aria-label="Pinned">
+        <span class="tile-icon">
+          <img src="data:image/png;base64,AAAA" alt>
+        <span class="tile-title">
+          "Second"
+        <button class="tile-menu-button" type="button" aria-label="Options for Second" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://github.com/" title="GitHub (Alt+3)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "G"
+        <span class="tile-title">
+          "GitHub"
+        <button class="tile-menu-button" type="button" aria-label="Options for GitHub" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s0.example/" title="S0 (Alt+4)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #2a9d6e">
+            "S"
+        <span class="tile-title">
+          "S0"
+        <button class="tile-menu-button" type="button" aria-label="Options for S0" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s1.example/" title="S1 (Alt+5)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #d24b3e">
+            "S"
+        <span class="tile-title">
+          "S1"
+        <button class="tile-menu-button" type="button" aria-label="Options for S1" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s2.example/" title="S2 (Alt+6)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #e07b24">
+            "S"
+        <span class="tile-title">
+          "S2"
+        <button class="tile-menu-button" type="button" aria-label="Options for S2" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s3.example/" title="S3 (Alt+7)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #6b4fc8">
+            "S"
+        <span class="tile-title">
+          "S3"
+        <button class="tile-menu-button" type="button" aria-label="Options for S3" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s4.example/" title="S4 (Alt+8)" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #3d8fb0">
+            "S"
+        <span class="tile-title">
+          "S4"
+        <button class="tile-menu-button" type="button" aria-label="Options for S4" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s5.example/" title="S5" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #c03a7a">
+            "S"
+        <span class="tile-title">
+          "S5"
+        <button class="tile-menu-button" type="button" aria-label="Options for S5" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+      <a class="tile" href="https://s6.example/" title="S6" on:click on:auxclick>
+        <span class="tile-icon">
+          <span class="tile-letter" style="background-color: #5f6b7a">
+            "S"
+        <span class="tile-title">
+          "S6"
+        <button class="tile-menu-button" type="button" aria-label="Options for S6" aria-haspopup="menu" aria-expanded="false" on:click>
+          "⋯"
+    <button class="restore-sites" id="restore-sites" type="button" on:click>
+      "Show the 2 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title">
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+        <div class="card">
+          <h3>
+            "Recently closed"
+          <button class="row" type="button" title="Reopen https://closed.example/" on:click>
+            <span class="row-icon">
+              <img src="data:image/png;base64,BBBB" alt>
+            <span class="row-text">
+              "Closed"
+            <span class="row-note">
+              "5m"
+          <button class="row" type="button" title="Reopen https://win.example/" on:click>
+            <span class="row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3h9l4 4v14H6zM14 3v5h5">
+            <span class="row-text">
+              "Window with 3 tabs: Win"
+            <span class="row-note">
+              "3h"
+        <div class="card">
+          <h3>
+            "Other workspaces (you're in Home)"
+          <button class="row" type="button" on:click>
+            <span class="workspace-dot" style="background-color: #2a9d6e">
+            <span class="row-text">
+              "Work"
+            <span class="row-note">
+              "Switch"
+    <p class="private-note" id="private-note" hidden>
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: [{"name":"openPasswords","data":{}},{"name":"reopenClosed","data":{"id":5}},{"name":"switchWorkspace","data":{"slot":1}}]
+href: https://kagi.com/search?q=example.com
+
+## private
+<body>
+  <main id="newtab">
+    <h1 class="visually-hidden">
+      "New Tab"
+    <div class="search" role="search">
+      <div class="search-box">
+        <button class="engine-chip" type="button" id="engine-chip" aria-haspopup="listbox" aria-expanded="false" aria-label="Searching DuckDuckGo. Choose an engine" on:click>
+          <span class="engine-mark" style="background-color: #de5833" aria-hidden="true">
+            "D"
+          "DuckDuckGo"
+          <span class="caret" aria-hidden="true">
+            "▾"
+        <input class="search-input" id="search-input" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-label="Search or type an address" aria-autocomplete="list" aria-controls="search-popup" aria-expanded="false" placeholder="Search DuckDuckGo or type an address" on:keydown on:input on:focus>
+        <span class="key" aria-hidden="true">
+          "Tab ⇥ engine"
+      <div class="popup" id="search-popup" role="listbox" hidden>
+    <p class="search-hint" id="search-hint" hidden>
+    <nav class="tiles" id="tiles" aria-label="Frequently visited sites" hidden>
+    <button class="restore-sites" id="restore-sites" type="button" hidden on:click>
+      "Show the 0 sites you removed"
+    <section id="jump-to-section" aria-labelledby="jump-to-title">
+      <h2 class="section-title" id="jump-to-title">
+        "Jump to"
+      <nav class="jump-to" id="jump-to">
+        <a class="jump-button" href="about:bookmarks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z">
+          "Bookmarks"
+        <a class="jump-button" href="about:history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2">
+          "History"
+        <a class="jump-button" href="about:downloads">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 11l5 5 5-5M5 20h14">
+          "Downloads"
+        <button class="jump-button" type="button" on:click>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l8-8M16 8l2 2">
+          "Passwords"
+    <section id="pick-up-section" aria-labelledby="pick-up-title" hidden>
+      <h2 class="section-title" id="pick-up-title">
+        "Pick up where you left off"
+      <div class="pick-up" id="pick-up">
+    <p class="private-note" id="private-note">
+      "This is a private window. Nothing you do here is kept in your history."
+    <a class="customize" href="about:settings#superbird">
+      "Customize"
+sent: []
+href: https://kagi.com/search?q=example.com

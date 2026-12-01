@@ -76,6 +76,31 @@ static double frecency(HistoryPage const& page, int64_t now_ms)
     return 2.0 * direct_score + visit_score + 0.5 * recent;
 }
 
+// Whether a web address is its site's front page: nothing after the host but "/", a query or a fragment.
+static bool is_front_page(std::string_view url)
+{
+    auto rest = url.substr(url.find("://") + 3);
+    auto slash = rest.find('/');
+    return slash == std::string_view::npos || rest.substr(slash) == "/";
+}
+
+// A pinned page shows the favicon history has for it, or else for its site.
+static std::optional<size_t> favicon_for_pin(PinnedSite const& pin, std::string const& site, std::vector<HistoryPage> const& history,
+    std::vector<std::optional<std::string>> const& history_sites)
+{
+    std::optional<size_t> site_favicon;
+    for (size_t index = 0; index < history.size(); ++index) {
+        auto const& page = history[index];
+        if (!page.favicon_index.has_value())
+            continue;
+        if (page.url == pin.url)
+            return page.favicon_index;
+        if (!site_favicon.has_value() && !site.empty() && history_sites[index] == site)
+            site_favicon = page.favicon_index;
+    }
+    return site_favicon;
+}
+
 std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vector<PinnedSite> const& pinned,
     std::vector<std::string> const& hidden_sites, int64_t now_ms, size_t limit)
 {
@@ -83,25 +108,24 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
     std::set<std::string> taken_sites(hidden_sites.begin(), hidden_sites.end());
     std::set<std::string> taken_urls;
 
+    std::vector<std::optional<std::string>> history_sites;
+    history_sites.reserve(history.size());
+    for (auto const& page : history)
+        history_sites.push_back(site_for_url(page.url));
+
     for (auto const& pin : pinned) {
         if (tiles.size() >= limit)
             return tiles;
-        if (taken_urls.contains(pin.url))
+        if (!taken_urls.insert(pin.url).second)
             continue;
         auto site = site_for_url(pin.url).value_or(std::string {});
-        Tile tile { .url = pin.url, .title = pin.title, .site = site, .pinned = true, .favicon_index = {} };
-        // A pinned page shows the favicon history has for it, or for its site.
-        for (auto const& page : history) {
-            if (page.url == pin.url && page.favicon_index.has_value()) {
-                tile.favicon_index = page.favicon_index;
-                break;
-            }
-            if (!tile.favicon_index.has_value() && !site.empty() && page.favicon_index.has_value() && site_for_url(page.url) == site)
-                tile.favicon_index = page.favicon_index;
-        }
-        if (tile.title.empty())
-            tile.title = display_name_for_site(site.empty() ? std::string_view { pin.url } : std::string_view { site });
-        taken_urls.insert(pin.url);
+        Tile tile {
+            .url = pin.url,
+            .title = pin.title.empty() ? display_name_for_site(site.empty() ? pin.url : site) : pin.title,
+            .site = site,
+            .pinned = true,
+            .favicon_index = favicon_for_pin(pin, site, history, history_sites),
+        };
         if (!site.empty())
             taken_sites.insert(site);
         tiles.push_back(std::move(tile));
@@ -116,10 +140,11 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
         std::optional<size_t> favicon_index;
     };
     std::map<std::string, SiteScore> sites;
-    for (auto const& page : history) {
-        auto site = site_for_url(page.url);
+    for (size_t index = 0; index < history.size(); ++index) {
+        auto const& site = history_sites[index];
         if (!site.has_value() || taken_sites.contains(*site))
             continue;
+        auto const& page = history[index];
         auto score = frecency(page, now_ms);
         auto& entry = sites[*site];
         entry.score += score;
@@ -130,11 +155,8 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
         if (!entry.favicon_index.has_value())
             entry.favicon_index = page.favicon_index;
         // The site's front page, when it was visited, is what the tile opens.
-        auto path_start = page.url.find("://");
-        auto rest = std::string_view(page.url).substr(path_start + 3);
-        auto slash = rest.find('/');
         // NB: Of several front pages (http and https, with and without www), the one visited most wins.
-        if ((slash == std::string_view::npos || rest.substr(slash) == "/") && score > entry.root_page_score) {
+        if (score > entry.root_page_score && is_front_page(page.url)) {
             entry.root_page = &page;
             entry.root_page_score = score;
         }

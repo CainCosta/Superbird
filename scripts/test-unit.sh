@@ -293,4 +293,5 @@ fi
 
 if command -v node >/dev/null 2>&1; then
     node "$ROOT_DIR/tests/test-build-ubo-resources.mjs"
+    node "$ROOT_DIR/tests/test-newtab.mjs"
 fi

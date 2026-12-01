@@ -70,17 +70,21 @@ function element(tag, properties = {}, children = []) {
     return node;
 }
 
+const SVG_ATTRIBUTES = {
+    width: "18",
+    height: "18",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+};
+
 function svg(path) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    node.setAttribute("width", "18");
-    node.setAttribute("height", "18");
-    node.setAttribute("viewBox", "0 0 24 24");
-    node.setAttribute("fill", "none");
-    node.setAttribute("stroke", "currentColor");
-    node.setAttribute("stroke-width", "2");
-    node.setAttribute("stroke-linecap", "round");
-    node.setAttribute("stroke-linejoin", "round");
-    node.setAttribute("aria-hidden", "true");
+    for (const [name, value] of Object.entries(SVG_ATTRIBUTES)) node.setAttribute(name, value);
     const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
     shape.setAttribute("d", path);
     node.append(shape);
@@ -95,6 +99,16 @@ const ICONS = {
     search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4",
     page: "M6 3h9l4 4v14H6zM14 3v5h5",
 };
+
+// A page's favicon, or what stands in for it.
+function favicon(base64Png, makeFallback) {
+    return base64Png ? element("img", { src: `data:image/png;base64,${base64Png}`, alt: "" }) : makeFallback();
+}
+
+// Cmd or Ctrl opens a link in a new tab.
+function wantsNewTab(event) {
+    return event.metaKey || event.ctrlKey;
+}
 
 function colorFor(text) {
     let hash = 0;
@@ -131,20 +145,35 @@ function compactName(engine) {
     return engine.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-// A built-in engine has its own keyword. Any other gets the shortest start of its name that no engine before it has.
-function keywordFor(engine) {
-    if (ENGINE_KEYWORDS[engine.name]) return ENGINE_KEYWORDS[engine.name];
-    const taken = new Set(Object.values(ENGINE_KEYWORDS));
-    for (const other of engines()) {
-        if (other.name === engine.name) break;
-        if (!ENGINE_KEYWORDS[other.name]) taken.add(keywordFor(other));
-    }
+function shortestFreeKeyword(engine, taken) {
     const name = compactName(engine) || engine.name.toLowerCase();
     for (let length = 1; length <= name.length; ++length) {
         const candidate = name.slice(0, length);
         if (!taken.has(candidate)) return candidate;
     }
     return name;
+}
+
+// The keywords of the engine list, worked out once per list: list order decides who gets a shorter one.
+let keywordCache = { engines: null, byName: new Map(), taken: new Set() };
+
+// A built-in engine has its own keyword. Any other gets the shortest start of its name that no engine before it has.
+function keywordFor(engine) {
+    if (ENGINE_KEYWORDS[engine.name]) return ENGINE_KEYWORDS[engine.name];
+    const list = engines();
+    if (keywordCache.engines !== list) {
+        const byName = new Map();
+        const taken = new Set(Object.values(ENGINE_KEYWORDS));
+        for (const other of list) {
+            // NB: An engine that shares a name with one before it gets that one's keyword.
+            if (ENGINE_KEYWORDS[other.name] || byName.has(other.name)) continue;
+            const keyword = shortestFreeKeyword(other, taken);
+            byName.set(other.name, keyword);
+            taken.add(keyword);
+        }
+        keywordCache = { engines: list, byName, taken };
+    }
+    return keywordCache.byName.get(engine.name) ?? shortestFreeKeyword(engine, keywordCache.taken);
 }
 
 function engineForKeyword(word) {
@@ -337,7 +366,7 @@ function oneOffEngineRow() {
                     onClick: event => {
                         event.preventDefault();
                         if (query) {
-                            submitSearch({ engine, inNewTab: event.metaKey || event.ctrlKey });
+                            submitSearch({ engine, inNewTab: wantsNewTab(event) });
                         } else {
                             setOneOffEngine(engine);
                             input().focus();
@@ -422,74 +451,48 @@ function renderPopup() {
 
     const engine = currentEngine();
     let index = 0;
+    // NB: The rows come in this order, so the index of each matches the index into suggestionRows().
+    const option = (row, children) => {
+        const rowIndex = index++;
+        return element(
+            "button",
+            {
+                type: "button",
+                role: "option",
+                id: `suggestion-${rowIndex}`,
+                className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
+                "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
+                onClick: event => activateRow(row, wantsNewTab(event)),
+            },
+            children
+        );
+    };
     const addressRows = rows.filter(row => row.kind === "address");
     const searchRows = rows.filter(row => row.kind === "search");
     const pageRows = rows.filter(row => row.kind === "page");
     for (const row of addressRows) {
-        const rowIndex = index++;
         popup.append(
-            element(
-                "button",
-                {
-                    type: "button",
-                    role: "option",
-                    id: `suggestion-${rowIndex}`,
-                    className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                    "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                    onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
-                },
-                [
-                    element("span", { className: "row-icon" }, svg(ICONS.page)),
-                    element("span", { className: "row-text", text: row.text }),
-                    element("span", { className: "row-note", text: "Open site" }),
-                ]
-            )
+            option(row, [
+                element("span", { className: "row-icon" }, svg(ICONS.page)),
+                element("span", { className: "row-text", text: row.text }),
+                element("span", { className: "row-note", text: "Open site" }),
+            ])
         );
     }
     if (searchRows.length > 0) {
         popup.append(element("div", { className: "popup-label", text: state.page.suggestions ? `${engine?.name ?? "Search"} suggestions` : `Search with ${engine?.name ?? "the web"}` }));
-        for (const row of searchRows) {
-            const rowIndex = index++;
-            popup.append(
-                element(
-                    "button",
-                    {
-                        type: "button",
-                        role: "option",
-                        id: `suggestion-${rowIndex}`,
-                        className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                        "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
-                    },
-                    [element("span", { className: "row-icon" }, svg(ICONS.search)), element("span", { className: "row-text", text: row.text })]
-                )
-            );
-        }
+        for (const row of searchRows)
+            popup.append(option(row, [element("span", { className: "row-icon" }, svg(ICONS.search)), element("span", { className: "row-text", text: row.text })]));
     }
     if (pageRows.length > 0) {
         popup.append(element("div", { className: "popup-label", text: "From your history" }));
         for (const row of pageRows) {
-            const rowIndex = index++;
-            const icon = row.entry.faviconBase64Png
-                ? element("img", { src: `data:image/png;base64,${row.entry.faviconBase64Png}`, alt: "" })
-                : svg(ICONS.page);
             popup.append(
-                element(
-                    "button",
-                    {
-                        type: "button",
-                        role: "option",
-                        id: `suggestion-${rowIndex}`,
-                        className: `row${rowIndex === state.selectedIndex ? " selected" : ""}`,
-                        "aria-selected": rowIndex === state.selectedIndex ? "true" : "false",
-                        onClick: event => activateRow(row, event.metaKey || event.ctrlKey),
-                    },
-                    [
-                        element("span", { className: "row-icon" }, icon),
-                        element("span", { className: "row-text", text: row.entry.title || row.entry.url }),
-                        element("span", { className: "row-note", text: row.entry.bookmarked ? "Bookmark" : "" }),
-                    ]
-                )
+                option(row, [
+                    element("span", { className: "row-icon" }, favicon(row.entry.faviconBase64Png, () => svg(ICONS.page))),
+                    element("span", { className: "row-text", text: row.entry.title || row.entry.url }),
+                    element("span", { className: "row-note", text: row.entry.bookmarked ? "Bookmark" : "" }),
+                ])
             );
         }
     }
@@ -501,7 +504,7 @@ function renderPopup() {
 
 function onSearchKeyDown(event) {
     const rows = state.popup === "suggestions" ? suggestionRows() : [];
-    const inNewTab = event.metaKey || event.ctrlKey;
+    const inNewTab = wantsNewTab(event);
     switch (event.key) {
         case "Enter":
             event.preventDefault();
@@ -611,9 +614,10 @@ function renderTiles() {
                 else openTileMenu(tile, menuButton, index);
             },
         });
-        const icon = tile.faviconBase64Png
-            ? element("img", { src: `data:image/png;base64,${tile.faviconBase64Png}`, alt: "" })
-            : element("span", { className: "tile-letter", style: `background-color: ${colorFor(tile.site || tile.url)}`, text: firstLetter(tile.title || tile.site) });
+        const icon = favicon(
+            tile.faviconBase64Png,
+            () => element("span", { className: "tile-letter", style: `background-color: ${colorFor(tile.site || tile.url)}`, text: firstLetter(tile.title || tile.site) })
+        );
         const shortcut = index < TILE_SHORTCUT_COUNT ? ` (Alt+${index + 1})` : "";
         container.append(
             element(
@@ -623,7 +627,7 @@ function renderTiles() {
                     href: tile.url,
                     title: `${tile.title}${tile.pinned ? ", pinned" : ""}${shortcut}`,
                     onClick: event => {
-                        if (event.metaKey || event.ctrlKey) {
+                        if (wantsNewTab(event)) {
                             event.preventDefault();
                             go(tile.url, true);
                         }
@@ -698,9 +702,7 @@ function renderPickUp() {
             element("div", { className: "card" }, [
                 element("h3", { text: "Recently closed" }),
                 ...closed.map(unit => {
-                    const icon = unit.faviconBase64Png
-                        ? element("img", { src: `data:image/png;base64,${unit.faviconBase64Png}`, alt: "" })
-                        : svg(ICONS.page);
+                    const icon = favicon(unit.faviconBase64Png, () => svg(ICONS.page));
                     const label = unit.wasWindow ? `Window with ${unit.tabCount} tab${unit.tabCount === 1 ? "" : "s"}: ${unit.title}` : unit.title;
                     return element(
                         "button",
