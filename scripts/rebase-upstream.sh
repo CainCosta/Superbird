@@ -411,6 +411,7 @@ cmd_finalize() {
     CXX="${CXX:-clang++}" "$ROOT_DIR/scripts/test-unit.sh"
     node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/settings/tabs.js"
     node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/settings/superbird.js"
+    node --check "$UPSTREAM_DIR/Base/res/ladybird/about-pages/newtab/newtab.js"
 
     echo ""
     echo "[superbird] Finalize succeeded! Submodule upstream/ is staged at ${new_sha:0:12}."

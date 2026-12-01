@@ -1,0 +1,91 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/OwnPtr.h>
+#include <AK/StringView.h>
+#include <AK/kmalloc.h>
+#include <UI/Qt/Superbird/Core/Module.h>
+
+#include <QPointer>
+#include <QRegion>
+
+class QObject;
+class QWidget;
+
+namespace Ladybird {
+class BrowserWindow;
+}
+
+namespace Superbird {
+
+class ModuleRegistry;
+
+namespace BackgroundBlur {
+class WaylandWindowBlur;
+}
+
+inline constexpr StringView BACKGROUND_BLUR_MODULE_ID = "background_blur"sv;
+
+// Background Blur: the window's tab strip, toolbar and sidebar turn see-through, and the desktop's compositor blurs
+// what lies behind them, through the ext-background-effect-v1 Wayland protocol. The page stays opaque.
+//
+// The chrome paints as it always does. Over it, a layer that takes no input fades every pixel of the chrome by the same
+// amount, so whatever the chrome draws in whatever order, it all turns equally see-through. Where the compositor can't
+// blur (X11, a compositor without the protocol, or one that withdrew its blur), the chrome stays opaque.
+class BackgroundBlurModule final : public SuperbirdModule {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    static constexpr StringView MODULE_ID = BACKGROUND_BLUR_MODULE_ID;
+    static ModuleInfo module_info();
+    static void register_actions(ModuleRegistry&);
+
+    explicit BackgroundBlurModule(Ladybird::BrowserWindow&);
+    virtual ~BackgroundBlurModule() override;
+
+    virtual StringView id() const override { return MODULE_ID; }
+
+    virtual void on_enabled_changed(bool) override;
+    virtual void on_settings_changed() override;
+    virtual void on_chrome_style_changed() override;
+    virtual void on_active_tab_changed(Ladybird::Tab*) override;
+
+    // The chrome: all of the window but its pages and its rounded corners, in the window's coordinates.
+    QRegion chrome_region();
+
+    // From the fading layer as it paints, so the blur behind the window matches the chrome the frame shows.
+    void chrome_painted(QRegion const& chrome);
+
+    u8 chrome_opacity() const { return m_chrome_opacity; }
+
+    // From the event filter.
+    void window_resized();
+    void window_shown();
+    void chrome_changed();
+    void surface_lost();
+
+private:
+    void update_state();
+    bool decorations_are_in_surface() const;
+    void watch_native_window();
+    void install();
+    enum class RepaintWindow : u8 {
+        No,
+        Yes,
+    };
+    void uninstall(RepaintWindow = RepaintWindow::Yes);
+
+    Ladybird::BrowserWindow& m_window;
+    QPointer<QWidget> m_layer;
+    QPointer<QObject> m_event_filter;
+    OwnPtr<BackgroundBlur::WaylandWindowBlur> m_blur;
+    u64 m_capabilities_observer { 0 };
+    u8 m_chrome_opacity { 255 };
+};
+
+}

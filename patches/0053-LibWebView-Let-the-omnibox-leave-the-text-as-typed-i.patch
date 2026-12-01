@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:07:02 +0000
+Subject: [PATCH] LibWebView: Let the omnibox leave the text as typed instead
+ of completing it
+
+Superbird lets the user turn inline completion off. The text then stays
+as typed and Return goes to it: the other rows are still offered, but
+only as choices, the way a past search is.
+
+diff --git a/Libraries/LibWebView/Omnibox.cpp b/Libraries/LibWebView/Omnibox.cpp
+index bc9d2cbb0..9ae9cc09c 100644
+--- a/Libraries/LibWebView/Omnibox.cpp
++++ b/Libraries/LibWebView/Omnibox.cpp
+@@ -153,6 +153,30 @@ Optional<URL::URL> url_for_omnibox_destination(StringView text, OmniboxDestinati
+     return sanitize_url(text, search_engine, append_tld);
+ }
+ 
++static bool s_inline_completion_enabled = true;
++
++bool Omnibox::inline_completion_enabled()
++{
++    return s_inline_completion_enabled;
++}
++
++void Omnibox::set_inline_completion_enabled(bool enabled)
++{
++    s_inline_completion_enabled = enabled;
++}
++
++// Without inline completion, the text stays as typed, so Return goes to it: every row but the one for the text as typed
++// is still offered, but only as a choice, the way a past search is.
++static void stop_rows_from_completing_the_text(Vector<AutocompleteSuggestion>& suggestions)
++{
++    for (auto& suggestion : suggestions) {
++        if (suggestion.is_verbatim)
++            continue;
++        suggestion.can_be_inline_completed = false;
++        suggestion.can_be_automatically_selected = false;
++    }
++}
++
+ Omnibox::Omnibox(NonnullOwnPtr<OmniboxSuggestionProvider> provider)
+     : m_provider(move(provider))
+ {
+@@ -264,7 +288,7 @@ void Omnibox::text_edited(String text, bool cursor_at_end)
+         m_user_rejected_completion = true;
+ 
+     auto kept_completion = false;
+-    if (!completion_is_suppressed() && !m_is_suspended && previous_completion_suggestion.has_value()) {
++    if (s_inline_completion_enabled && !completion_is_suppressed() && !m_is_suspended && previous_completion_suggestion.has_value()) {
+         if (suggestion_matches_query_exactly(m_query, *previous_completion_suggestion)) {
+             // The user typed out the whole suggestion; there is nothing left to complete.
+         } else if (auto completion = inline_completion_for_suggestion(m_query, *previous_completion_suggestion); !completion.is_empty()) {
+@@ -373,6 +397,8 @@ void Omnibox::received_suggestions(AutocompleteQueryID query_id, Vector<Autocomp
+         previous_selection_origin = m_selection->origin;
+     }
+ 
++    if (!s_inline_completion_enabled)
++        stop_rows_from_completing_the_text(suggestions);
+     stabilize_automatic_default(suggestions, is_same_generation_refresh);
+     move_typed_text_row_to_front(suggestions);
+ 
+diff --git a/Libraries/LibWebView/Omnibox.h b/Libraries/LibWebView/Omnibox.h
+index a0ea41816..2818ade26 100644
+--- a/Libraries/LibWebView/Omnibox.h
++++ b/Libraries/LibWebView/Omnibox.h
+@@ -102,6 +102,12 @@ public:
+ 
+     static String text_for_paste_and_go_action(String const& clipboard_text, bool has_search_engine_enabled);
+ 
++    // Whether the text is completed inline as the user types, for every omnibox in the process. While it is not, the
++    // other rows are still offered, but Return goes to the text as typed unless the user picks one. A completion on
++    // display when it is turned off goes away with the next key press.
++    static bool inline_completion_enabled();
++    static void set_inline_completion_enabled(bool);
++
+     // State for the chrome:
+     String const& query() const { return m_query; }
+     OmniboxDestinationKind destination_kind_for_last_commit() const { return m_destination_kind_for_last_commit; }
+diff --git a/Tests/LibWebView/TestOmnibox.cpp b/Tests/LibWebView/TestOmnibox.cpp
+index fa260e02b..c747dc360 100644
+--- a/Tests/LibWebView/TestOmnibox.cpp
++++ b/Tests/LibWebView/TestOmnibox.cpp
+@@ -942,6 +942,104 @@ TEST_CASE(an_automatic_default_does_not_imply_inline_completion)
+     EXPECT_EQ(harness.commits.last(), "https://www.thev.example/"sv);
+ }
+ 
++// Turns inline completion off for one test, and back on after it, since the setting is for the whole process.
++struct InlineCompletionTurnedOff {
++    InlineCompletionTurnedOff() { Omnibox::set_inline_completion_enabled(false); }
++    ~InlineCompletionTurnedOff() { Omnibox::set_inline_completion_enabled(true); }
++};
++
++TEST_CASE(without_inline_completion_return_goes_to_the_text_as_typed)
++{
++    InlineCompletionTurnedOff turned_off;
++    Harness harness;
++    harness.begin_editing();
++
++    harness.press_key('t');
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("t"sv) });
++    EXPECT_EQ(harness.display_text, "t"sv);
++    EXPECT(!harness.selection_start.has_value());
++    EXPECT(!harness.omnibox.is_inline_completed());
++
++    // The page is still offered, below the row for the text as typed, which is highlighted.
++    EXPECT_EQ(harness.omnibox.suggestions().size(), 2u);
++    EXPECT_EQ(harness.omnibox.suggestions().first().text, "t"sv);
++    EXPECT_EQ(harness.omnibox.suggestions()[1].text, "https://www.thev.example/"sv);
++    EXPECT_EQ(harness.omnibox.selected_suggestion(), 0u);
++
++    harness.press_key('h');
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("th"sv) });
++    EXPECT_EQ(harness.display_text, "th"sv);
++
++    harness.omnibox.return_pressed();
++    EXPECT_EQ(harness.commits.size(), 1u);
++    EXPECT_EQ(harness.commits.last(), "th"sv);
++}
++
++TEST_CASE(without_inline_completion_a_suggested_page_can_still_be_chosen)
++{
++    InlineCompletionTurnedOff turned_off;
++    Harness harness;
++    harness.begin_editing();
++
++    harness.press_key('t');
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("t"sv) });
++    EXPECT(harness.omnibox.select_next_suggestion());
++    EXPECT_EQ(harness.omnibox.selected_suggestion(), 1u);
++
++    harness.omnibox.return_pressed();
++    EXPECT_EQ(harness.commits.size(), 1u);
++    EXPECT_EQ(harness.commits.last(), "https://www.thev.example/"sv);
++}
++
++TEST_CASE(without_inline_completion_an_automatic_default_does_not_take_return)
++{
++    InlineCompletionTurnedOff turned_off;
++    Harness harness;
++    harness.begin_editing();
++
++    harness.press_key('t');
++    harness.provider->deliver({ non_inline_history_row("https://www.thev.example/"sv), search_row("t"sv) });
++    EXPECT_EQ(harness.display_text, "t"sv);
++    EXPECT_EQ(harness.omnibox.suggestions().first().text, "t"sv);
++
++    harness.omnibox.return_pressed();
++    EXPECT_EQ(harness.commits.last(), "t"sv);
++}
++
++TEST_CASE(turning_inline_completion_off_drops_a_completion_on_display)
++{
++    Harness harness;
++    harness.begin_editing();
++
++    harness.press_key('t');
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("t"sv) });
++    EXPECT_EQ(harness.display_text, "thev.example"sv);
++
++    InlineCompletionTurnedOff turned_off;
++    harness.press_key('h');
++    EXPECT_EQ(harness.display_text, "th"sv);
++    EXPECT(!harness.omnibox.is_inline_completed());
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("th"sv) });
++    EXPECT_EQ(harness.display_text, "th"sv);
++
++    harness.omnibox.return_pressed();
++    EXPECT_EQ(harness.commits.last(), "th"sv);
++}
++
++TEST_CASE(turning_inline_completion_back_on_completes_the_text_again)
++{
++    {
++        InlineCompletionTurnedOff turned_off;
++    }
++    Harness harness;
++    harness.begin_editing();
++
++    harness.press_key('t');
++    harness.provider->deliver({ history_row("https://www.thev.example/"sv), search_row("t"sv) });
++    EXPECT_EQ(harness.display_text, "thev.example"sv);
++    EXPECT(harness.omnibox.is_inline_completed());
++}
++
+ TEST_CASE(a_top_row_that_does_not_match_the_prefix_is_not_automatically_selected)
+ {
+     Harness harness;

@@ -35,6 +35,7 @@ test:
 	CXX=$${CXX:-clang++} ./scripts/test-unit.sh
 	node --check upstream/Base/res/ladybird/about-pages/settings/tabs.js
 	node --check upstream/Base/res/ladybird/about-pages/settings/superbird.js
+	node --check upstream/Base/res/ladybird/about-pages/newtab/newtab.js
 
 test-rebase:
 	./scripts/test-rebase.sh --preset $(PRESET)
