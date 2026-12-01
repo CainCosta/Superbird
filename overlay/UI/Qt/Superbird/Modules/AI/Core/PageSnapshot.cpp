@@ -122,15 +122,20 @@ static std::string collapse_whitespace(std::string_view text)
     return out;
 }
 
+// How deep a walk of the tree goes, and how many nodes it visits: a page can nest elements deeper than the stack has room
+// for, and a tree whose ids point back up would never end.
+static constexpr int MAX_WALK_DEPTH = 256;
+
 std::string PageTree::outline(size_t limit) const
 {
     std::string out;
     bool truncated = false;
+    size_t visits = 0;
 
-    auto emit = [&](auto&& self, PageNode const& node, int depth) -> void {
+    auto emit = [&](auto&& self, PageNode const& node, int depth, int nesting) -> void {
         if (truncated)
             return;
-        if (out.size() > limit) {
+        if (out.size() > limit || nesting > MAX_WALK_DEPTH || ++visits > m_nodes.size()) {
             truncated = true;
             return;
         }
@@ -184,12 +189,12 @@ std::string PageTree::outline(size_t limit) const
         }
         for (auto child_id : node.child_ids) {
             if (auto const* child = find(child_id))
-                self(self, *child, child_depth);
+                self(self, *child, child_depth, nesting + 1);
         }
     };
 
     if (auto const* top = root())
-        emit(emit, *top, 0);
+        emit(emit, *top, 0, 0);
     if (truncated)
         out += "[The page is longer than this outline. Use find_text or scroll to reach the rest.]\n";
     return out;
@@ -200,10 +205,15 @@ std::string PageTree::text(size_t limit) const
     std::string out;
     int64_t last_parent = -2;
     bool truncated = false;
+    size_t visits = 0;
 
-    auto walk = [&](auto&& self, PageNode const& node) -> void {
+    auto walk = [&](auto&& self, PageNode const& node, int nesting) -> void {
         if (truncated)
             return;
+        if (nesting > MAX_WALK_DEPTH || ++visits > m_nodes.size()) {
+            truncated = true;
+            return;
+        }
         if (node.role == "text leaf") {
             auto text = collapse_whitespace(node.name);
             if (text.empty())
@@ -220,11 +230,11 @@ std::string PageTree::text(size_t limit) const
         }
         for (auto child_id : node.child_ids) {
             if (auto const* child = find(child_id))
-                self(self, *child);
+                self(self, *child, nesting + 1);
         }
     };
     if (auto const* top = root())
-        walk(walk, *top);
+        walk(walk, *top, 0);
     if (truncated)
         out += "\n[The page has more text than this.]";
     return out;
@@ -260,7 +270,7 @@ std::vector<PageTree::Match> PageTree::find_text(std::string_view needle, size_t
             // The nearest element above with a ref.
             std::string ref;
             PageNode const* walker = &node;
-            while (walker) {
+            for (int steps = 0; walker && steps <= MAX_WALK_DEPTH; ++steps) {
                 if (is_actionable_role(walker->role) || walker->is_editable) {
                     ref = ref_for(walker->id);
                     break;

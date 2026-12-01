@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Core/Confirm.h>
 #include <UI/Qt/Theme.h>
 
+#include <QLabel>
 #include <QScreen>
 #include <QWidget>
 
@@ -15,15 +16,25 @@ namespace Superbird {
 
 static constexpr int CONFIRM_POPOVER_WIDTH = 340;
 
-void ask_to_confirm(QWidget& window, QString const& title, QString const& body, QString const& accept_text, Function<void()> on_accept)
+QWidget* ask_to_confirm(QWidget& window, QString const& title, QString const& body, QString const& accept_text, Function<void()> on_accept, Function<void()> on_dismiss)
 {
     auto* popover = new Ladybird::MessagePopover(&window, CONFIRM_POPOVER_WIDTH, title, body, "Cancel", accept_text);
+    // NB: A label guesses whether its text is markup; names in these questions come from programs and pages, so they are
+    //     shown as written.
+    for (auto* label : popover->findChildren<QLabel*>()) {
+        if (label->objectName() == "LadybirdMessagePopoverTitle" || label->objectName() == "LadybirdMessagePopoverBody")
+            label->setTextFormat(Qt::PlainText);
+    }
     popover->on_accept = [popover, on_accept = AK::move(on_accept)] {
         popover->deleteLater();
         if (on_accept)
             on_accept();
     };
-    popover->on_dismiss = [popover] { popover->deleteLater(); };
+    popover->on_dismiss = [popover, on_dismiss = AK::move(on_dismiss)] {
+        popover->deleteLater();
+        if (on_dismiss)
+            on_dismiss();
+    };
     popover->update_chrome_style(Ladybird::Theme::chrome_palette(window));
     popover->adjustSize();
 
@@ -39,6 +50,7 @@ void ask_to_confirm(QWidget& window, QString const& title, QString const& body, 
     popover->move(top_left);
     popover->set_anchor_point(window.mapToGlobal(QPoint(window.width() / 2, top)));
     popover->show();
+    return popover;
 }
 
 }

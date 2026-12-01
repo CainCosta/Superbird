@@ -55,7 +55,7 @@ public:
     // Listens while AI is on and a window exists, and stops, closing every connection, otherwise.
     void refresh();
 
-    std::vector<Ai::ApprovedApp> const& approved_apps() const { return m_approvals.apps(); }
+    std::vector<Ai::ApprovedApp> const& approved_apps();
     void forget_app(std::string const& id);
 
     // Ends every call in progress and takes back the approval of the apps that made them.
@@ -85,6 +85,12 @@ private:
     void resolve_approval(uint64_t client_id, bool allowed);
     void run_request(uint64_t client_id, Ai::WireRequest);
     void finish(uint64_t call_id, Ai::ToolResult);
+    // Whether the call the tools are working for now is still wanted: it is not once it was answered, which Stop, the
+    // app going away and turning AI off all do. Taken when a tool starts and checked when its page answers.
+    std::function<bool()> call_alive() const;
+    // Whether an AI may still use the tab: it is in a normal window and shows a page an AI may see.
+    bool is_tab_usable(Ladybird::Tab&);
+    void remove_driven_entries();
 
     void load_approvals();
     void save_approvals();
@@ -150,6 +156,9 @@ private:
     };
     std::map<uint64_t, InFlight> m_in_flight;
     uint64_t m_next_call_id { 1 };
+    // The call, and its app, that the tool running now works for; nothing between calls.
+    uint64_t m_current_call { 0 };
+    std::string m_current_app_id;
 
     Ai::ApprovedApps m_approvals;
     bool m_approvals_loaded { false };

@@ -31,10 +31,20 @@ struct AppIdentity {
     std::string name;
 };
 
-// Names the app from the executables of the processes that started superbird-mcp, nearest first. An app that is a
-// macOS bundle ("Claude.app") is the outermost bundle on the way up, so the helpers it starts approve as the app;
-// anything else is the nearest process itself. Nothing when the list is empty.
-std::optional<AppIdentity> identify_app(std::vector<std::string> const& executable_paths);
+// A process on the way up from superbird-mcp, as the operating system tells it.
+struct LaunchingProcess {
+    std::string executable;
+    // Its command line, the program first. Empty when it cannot be read.
+    std::vector<std::string> arguments;
+    std::string working_directory;
+};
+
+// Names the app from the processes that started superbird-mcp, nearest first. The app is the nearest process that is not
+// a shell: a program inside a macOS bundle ("Claude.app") approves as the outermost bundle, so the helpers an app starts
+// approve as the app; a script run by an interpreter such as node or python is that script; anything else is its
+// executable. A program started from inside another app (a terminal, an editor) is not that app, so it cannot use the
+// app's approval; its name says which app it runs under. Nothing when the list is empty.
+std::optional<AppIdentity> identify_app(std::vector<LaunchingProcess> const&);
 
 // The apps the person approved, remembered until they remove them. Kept as a file in the profile.
 class ApprovedApps {
