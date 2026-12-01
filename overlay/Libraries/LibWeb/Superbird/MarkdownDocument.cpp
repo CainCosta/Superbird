@@ -233,7 +233,14 @@ bool is_allowed_url(StringView value, bool allow_file_urls)
 // references like //host/image.png.
 bool is_remote_url(StringView value)
 {
-    auto url = value.trim_whitespace();
+    StringBuilder cleaned;
+    for (auto c : value) {
+        // As in is_allowed_url: URL parsing ignores tabs and newlines inside a URL, so "/<TAB>/host" is "//host".
+        if (c == '\t' || c == '\n' || c == '\r')
+            continue;
+        cleaned.append(c);
+    }
+    auto url = cleaned.string_view().trim_whitespace();
     while (!url.is_empty() && static_cast<u8>(url[0]) <= 0x20)
         url = url.substring_view(1);
     if (url.length() >= 2 && (url[0] == '/' || url[0] == '\\') && (url[1] == '/' || url[1] == '\\'))
@@ -348,7 +355,11 @@ GC::Ref<DOM::Element> remote_image_placeholder(DOM::Element& image)
     }
     auto& document = image.document();
     auto src = image.get_attribute_value("src"_utf16_fly_string);
-    bool links_to_image = !inside_link && !src.is_empty() && is_remote_url(src.to_utf8()) && is_allowed_url(src.to_utf8(), false);
+    auto src_utf8 = src.to_utf8();
+    auto trimmed_src = src_utf8.bytes_as_string_view().trim_whitespace();
+    bool is_web_address = trimmed_src.starts_with("http://"sv, CaseSensitivity::CaseInsensitive) || trimmed_src.starts_with("https://"sv, CaseSensitivity::CaseInsensitive);
+    // Only a plain web address is linked: a network-path reference like //host/x.png would resolve to a local path.
+    bool links_to_image = !inside_link && is_web_address && is_allowed_url(src_utf8, false);
     auto placeholder = MUST(DOM::create_element(document, links_to_image ? "a"_utf16_fly_string : "span"_utf16_fly_string, Namespace::HTML));
     placeholder->set_attribute_value("class"_utf16_fly_string, u"sbmd-remote-image"_utf16);
     if (links_to_image)
@@ -391,7 +402,12 @@ size_t sanitize(DOM::Node& root, bool allow_file_urls)
             sanitize_attributes(*element, allow_file_urls);
             if (is_local_file) {
                 auto const& local_name = element->local_name();
-                if (local_name == "img"sv
+                // An image whose own src is on the disk keeps it and only loses web candidates in its srcset.
+                if (local_name == "img"sv && is_remote_source_attribute(*element, "srcset"_utf16_fly_string)
+                    && !element->get_attribute_value("src"_utf16_fly_string).is_empty() && !is_remote_source_attribute(*element, "src"_utf16_fly_string)) {
+                    element->remove_attribute("srcset"_utf16_fly_string);
+                    ++remote_media_left_out;
+                } else if (local_name == "img"sv
                     && (is_remote_source_attribute(*element, "src"_utf16_fly_string) || is_remote_source_attribute(*element, "srcset"_utf16_fly_string))) {
                     auto placeholder = remote_image_placeholder(*element);
                     auto next = next_node_skipping_children(*element, root);
@@ -477,8 +493,8 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
         auto note = MUST(DOM::create_element(document, "p"_utf16_fly_string, Namespace::HTML));
         note->set_attribute_value("class"_utf16_fly_string, u"sbmd-note"_utf16);
         MUST(note->set_text_content(remote_media_left_out == 1
-                ? u"1 image from the web wasn't loaded, so opening this file doesn't contact other sites."_utf16
-                : Utf16String::formatted("{} images from the web weren't loaded, so opening this file doesn't contact other sites.", remote_media_left_out)));
+                ? u"1 image or media file from the web wasn't loaded, so opening this file doesn't contact other sites."_utf16
+                : Utf16String::formatted("{} images or media files from the web weren't loaded, so opening this file doesn't contact other sites.", remote_media_left_out)));
         preview->insert_before(note, preview->first_child());
     }
 
