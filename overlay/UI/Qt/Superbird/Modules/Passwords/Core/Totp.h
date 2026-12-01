@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/PasswordProvider.h>
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -44,6 +46,10 @@ public:
 
     static std::optional<TotpCode> generate(TotpConfig const& config, int64_t unix_timestamp_seconds);
     static std::optional<TotpCode> generate_from_uri(std::string_view uri_or_secret, int64_t unix_timestamp_seconds);
+
+    // The login's one-time code now: generated from its TOTP secret when it has one, else the code its provider
+    // worked out. Empty when there is neither or the secret doesn't parse.
+    static std::string current_code(CredentialSecret const& secret, int64_t unix_timestamp_seconds);
 };
 
 }

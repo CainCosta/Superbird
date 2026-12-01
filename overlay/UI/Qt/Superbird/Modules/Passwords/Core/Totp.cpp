@@ -248,6 +248,16 @@ std::optional<TotpCode> Totp::generate(TotpConfig const& config, int64_t unix_ti
     return TotpCode { std::move(code), remaining, config.period };
 }
 
+std::string Totp::current_code(CredentialSecret const& secret, int64_t unix_timestamp_seconds)
+{
+    if (secret.totp_uri) {
+        if (auto code = generate_from_uri(*secret.totp_uri, unix_timestamp_seconds))
+            return std::move(code->code);
+        return {};
+    }
+    return secret.precomputed_totp.value_or(std::string {});
+}
+
 std::optional<TotpCode> Totp::generate_from_uri(std::string_view uri_or_secret, int64_t unix_timestamp_seconds)
 {
     auto parsed = parse(uri_or_secret);

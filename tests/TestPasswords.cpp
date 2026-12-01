@@ -381,6 +381,18 @@ void test_totp_rfc6238()
     auto raw_res = Totp::generate_from_uri("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq", 59);
     assert(raw_res.has_value() && raw_res->code == "287082");
 
+    // The code for a login: its own secret first, else what its provider worked out, else nothing.
+    CredentialSecret with_uri;
+    with_uri.totp_uri = "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    with_uri.precomputed_totp = "999999";
+    assert(Totp::current_code(with_uri, 59) == "287082");
+    with_uri.totp_uri = "not base32!";
+    assert(Totp::current_code(with_uri, 59).empty());
+    CredentialSecret precomputed;
+    precomputed.precomputed_totp = "123456";
+    assert(Totp::current_code(precomputed, 59) == "123456");
+    assert(Totp::current_code(CredentialSecret {}, 59).empty());
+
     std::cout << "  [PASS] Totp (RFC 6238 SHA-1/SHA-256/SHA-512 vectors + otpauth:// + Base32)\n";
 }
 

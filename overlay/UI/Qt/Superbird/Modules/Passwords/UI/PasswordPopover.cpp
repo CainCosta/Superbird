@@ -513,13 +513,7 @@ void PasswordPopover::rebuild_logins_content()
                                 m_feedback_label->show();
                                 return;
                             }
-                            std::string code;
-                            if (secret->totp_uri) {
-                                if (auto generated = Totp::generate_from_uri(*secret->totp_uri, now_epoch_seconds()))
-                                    code = generated->code;
-                            } else if (secret->precomputed_totp) {
-                                code = *secret->precomputed_totp;
-                            }
+                            auto code = Totp::current_code(*secret, now_epoch_seconds());
                             if (code.empty()) {
                                 m_feedback_label->setText("Could not generate TOTP code.");
                                 m_feedback_label->show();

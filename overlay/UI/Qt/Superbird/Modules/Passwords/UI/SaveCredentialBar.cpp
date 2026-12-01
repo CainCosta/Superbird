@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/QtText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/UI/SaveCredentialBar.h>
 #include <UI/Qt/Tab.h>
 
@@ -51,7 +52,7 @@ void SaveCredentialBar::mount(
 
 static QString provider_name(ProviderKind kind)
 {
-    return QString::fromUtf8(provider_kind_name(kind).data(), static_cast<qsizetype>(provider_kind_name(kind).size()));
+    return to_qstr(provider_kind_name(kind));
 }
 
 void SaveCredentialBar::show_save_prompt(
