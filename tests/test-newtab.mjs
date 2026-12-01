@@ -2,7 +2,7 @@
 // They run its pure helpers in a sandbox with a stub document, and pin how they behave today.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -30,6 +30,166 @@ function sandbox() {
     vm.runInContext(source, context);
     const run = code => vm.runInContext(code, context);
     return { context, run, sent, field };
+}
+
+
+// A small stand-in for the DOM, enough for the page to render into and to print what it rendered.
+class FakeNode {
+    constructor(tag, ownerDocument, namespace = null) {
+        this.tagName = tag;
+        this.namespace = namespace;
+        this.ownerDocument = ownerDocument;
+        this.attributes = new Map();
+        this.children = [];
+        this.parent = null;
+        this.listeners = [];
+        this.dataset = {};
+        this.style = {};
+        this.className = "";
+        this.value = "";
+        this.placeholder = "";
+        const node = this;
+        this.classList = {
+            toggle(name, force) {
+                const names = new Set(node.className.split(" ").filter(Boolean));
+                if (force ?? !names.has(name)) names.add(name);
+                else names.delete(name);
+                node.className = [...names].join(" ");
+            },
+        };
+    }
+    get hidden() {
+        return this.attributes.has("hidden");
+    }
+    set hidden(value) {
+        if (value) this.attributes.set("hidden", "");
+        else this.attributes.delete("hidden");
+    }
+    get id() {
+        return this.attributes.get("id") ?? "";
+    }
+    set textContent(text) {
+        this.replaceChildren(new FakeText(text));
+    }
+    get textContent() {
+        return this.children.map(child => child.textContent).join("");
+    }
+    get childElementCount() {
+        return this.children.filter(child => child instanceof FakeNode).length;
+    }
+    setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+    }
+    removeAttribute(name) {
+        this.attributes.delete(name);
+    }
+    addEventListener(type, listener) {
+        this.listeners.push({ type, listener });
+    }
+    append(...nodes) {
+        for (let node of nodes) {
+            if (!(node instanceof FakeNode || node instanceof FakeText)) node = new FakeText(String(node));
+            node.remove?.();
+            node.parent = this;
+            this.children.push(node);
+        }
+    }
+    replaceChildren(...nodes) {
+        for (const child of this.children) child.parent = null;
+        this.children = [];
+        this.append(...nodes);
+    }
+    remove() {
+        if (!this.parent) return;
+        this.parent.children = this.parent.children.filter(child => child !== this);
+        this.parent = null;
+    }
+    contains(other) {
+        for (let node = other; node; node = node.parent) if (node === this) return true;
+        return false;
+    }
+    closest(selector) {
+        const name = selector.slice(1);
+        for (let node = this; node; node = node.parent) if (node.className?.split?.(" ").includes(name)) return node;
+        return null;
+    }
+    *walk() {
+        yield this;
+        for (const child of this.children) if (child instanceof FakeNode) yield* child.walk();
+    }
+    querySelector(tag) {
+        for (const node of this.walk()) if (node !== this && node.tagName === tag) return node;
+        return null;
+    }
+    focus() {
+        this.ownerDocument.activeElement = this;
+    }
+    getBoundingClientRect() {
+        return { top: 0, left: 0, bottom: 40, width: 800 };
+    }
+    click(properties = {}) {
+        const event = { target: this, preventDefault() {}, stopPropagation() {}, metaKey: false, ctrlKey: false, ...properties };
+        for (const { type, listener } of this.listeners) if (type === "click") listener(event);
+    }
+    print(indent = "") {
+        const attributes = [...this.attributes].map(([name, value]) => (value === "" ? ` ${name}` : ` ${name}="${value}"`)).join("");
+        const className = this.className ? ` class="${this.className}"` : "";
+        const data = Object.entries(this.dataset).map(([name, value]) => ` data-${name}="${value}"`).join("");
+        const style = Object.entries(this.style).map(([name, value]) => ` style.${name}="${value}"`).join("");
+        const listeners = this.listeners.map(({ type }) => ` on:${type}`).join("");
+        const extra = this.placeholder ? ` placeholder="${this.placeholder}"` : "";
+        const lines = [`${indent}<${this.tagName}${className}${attributes}${data}${style}${extra}${listeners}>`];
+        for (const child of this.children) lines.push(child.print(indent + "  "));
+        return lines.join("\n");
+    }
+}
+
+class FakeText {
+    constructor(text) {
+        this.textContent = text;
+        this.parent = null;
+    }
+    remove() {
+        if (!this.parent) return;
+        this.parent.children = this.parent.children.filter(child => child !== this);
+        this.parent = null;
+    }
+    print(indent) {
+        return `${indent}"${this.textContent}"`;
+    }
+}
+
+function domSandbox() {
+    const sent = [];
+    const listeners = {};
+    const document = {
+        activeElement: null,
+        addEventListener: (type, listener) => (listeners[type] ??= []).push(listener),
+        createElement: tag => new FakeNode(tag, document),
+        createElementNS: (namespace, tag) => new FakeNode(tag, document, namespace),
+        createTextNode: text => new FakeText(text),
+        getElementById: id => {
+            for (const node of document.body.walk()) if (node.id === id) return node;
+            return null;
+        },
+        visibilityState: "visible",
+    };
+    document.body = new FakeNode("body", document);
+    document.activeElement = document.body;
+    const context = {
+        document,
+        Node: FakeNode,
+        window: { location: { href: "" } },
+        ladybird: { sendMessage: (name, data) => sent.push({ name, data: JSON.parse(JSON.stringify(data)) }) },
+        setTimeout: callback => (callback(), 1),
+        clearTimeout() {},
+        Date: { now: () => 1_800_000_000_000 },
+    };
+    vm.createContext(context);
+    vm.runInContext(source, context);
+    const fire = (type, event = {}) => (listeners[type] ?? []).forEach(listener => listener(event));
+    const message = (name, data) => fire("WebUIMessage", { detail: { name, data } });
+    return { context, document, sent, fire, message, run: code => vm.runInContext(code, context) };
 }
 
 const ENGINES = [
@@ -224,6 +384,92 @@ test("submitting", () => {
     assert.equal(sent.at(-1).data.url, "https://p.example/");
     run(`activateRow({ kind: "address", text: "x.example", url: "https://x.example" }, false)`);
     assert.equal(context.window.location.href, "https://x.example");
+});
+
+const NOW = 1_800_000_000_000;
+const STATE = {
+    enabled: true,
+    private: false,
+    engines: ENGINES,
+    defaultEngine: "Google",
+    suggestions: true,
+    showSites: true,
+    showJumpTo: true,
+    showPickUp: true,
+    tiles: [
+        { url: "https://pinned.example/", title: "Pinned", site: "pinned.example", pinned: true, faviconBase64Png: "" },
+        { url: "https://second.example/x", title: "Second", site: "second.example", pinned: true, faviconBase64Png: "AAAA" },
+        { url: "https://github.com/", title: "GitHub", site: "github.com", pinned: false, faviconBase64Png: "" },
+        ...Array.from({ length: 7 }, (_, index) => ({ url: `https://s${index}.example/`, title: `S${index}`, site: `s${index}.example`, pinned: false, faviconBase64Png: "" })),
+    ],
+    hiddenSiteCount: 2,
+    passwordsAvailable: true,
+    recentlyClosed: [
+        { id: 4, url: "https://closed.example/", title: "Closed", tabCount: 1, wasWindow: false, closedAt: NOW - 5 * 60000, faviconBase64Png: "BBBB" },
+        { id: 5, url: "https://win.example/", title: "Win", tabCount: 3, wasWindow: true, closedAt: NOW - 3 * 3600000, faviconBase64Png: "" },
+    ],
+    workspaces: { current: "Home", others: [{ slot: 1, name: "Work" }] },
+};
+
+function snapshot(steps) {
+    const box = domSandbox();
+    const prints = [];
+    for (const [label, step] of steps) {
+        step(box);
+        prints.push(`## ${label}\n${box.document.body.print()}\nsent: ${JSON.stringify(box.sent.splice(0))}\nhref: ${box.context.window.location.href}`);
+    }
+    return prints.join("\n\n");
+}
+
+test("render snapshot", () => {
+    const input = box => box.document.getElementById("search-input");
+    const key = (box, properties) => {
+        const event = { preventDefault() {}, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...properties };
+        input(box).listeners.filter(each => each.type === "keydown").forEach(each => each.listener(event));
+    };
+    const type = (box, text) => {
+        input(box).focus();
+        input(box).value = text;
+        input(box).listeners.filter(each => each.type === "input").forEach(each => each.listener({}));
+    };
+    const output = snapshot([
+        ["blank before load", box => box.fire("WebUILoaded")],
+        ["disabled", box => box.message("state", { enabled: false, private: false })],
+        ["loaded", box => box.message("state", STATE)],
+        [
+            "typing",
+            box => {
+                type(box, "example.com");
+                box.message("suggestions", {
+                    requestId: 1,
+                    query: "example.com",
+                    local: [{ url: "https://example.com/a", title: "A", bookmarked: true, faviconBase64Png: "CCCC" }, { url: "https://example.com/b", title: "", bookmarked: false, faviconBase64Png: "" }],
+                    remote: ["example.com", "example co"],
+                });
+            },
+        ],
+        ["arrow down twice", box => (key(box, { key: "ArrowDown" }), key(box, { key: "ArrowDown" }))],
+        ["tab to the next engine", box => key(box, { key: "Tab" })],
+        ["enter", box => key(box, { key: "Enter" })],
+        ["engines popup", box => box.document.getElementById("engine-chip").click()],
+        ["pick an engine", box => box.document.getElementById("search-popup").children[3].click()],
+        ["keyword", box => type(box, "@")],
+        ["escape", box => (key(box, { key: "Escape" }), key(box, { key: "Escape" }), key(box, { key: "Escape" }))],
+        ["tile menu (pinned)", box => box.document.getElementById("tiles").children[1].children.at(-1).click()],
+        ["move left", box => box.document.getElementById("newtab").children.at(-1).children[1].click()],
+        ["tile menu (frequent)", box => box.document.getElementById("tiles").children[2].children.at(-1).click()],
+        ["hide site", box => box.document.getElementById("newtab").children.at(-1).children.at(-1).click()],
+        ["alt+3", box => box.fire("keydown", { key: "3", code: "Digit3", altKey: true, shiftKey: true, preventDefault() {} })],
+        ["passwords, reopen, switch", box => {
+            box.document.getElementById("jump-to").children[3].click();
+            box.document.getElementById("pick-up").children[0].children[2].click();
+            box.document.getElementById("pick-up").children[1].children[1].click();
+        }],
+        ["private", box => box.message("state", { ...STATE, private: true, showSites: false, recentlyClosed: undefined, workspaces: { others: [] }, engines: [ENGINES[0]], defaultEngine: "DuckDuckGo" })],
+    ]);
+    const expectedPath = join(root, "tests/test-newtab.snapshot");
+    if (process.env.UPDATE_SNAPSHOT) writeFileSync(expectedPath, output);
+    assert.equal(output, readFileSync(expectedPath, "utf8"));
 });
 
 console.log(`test-newtab: ${count} groups passed`);
