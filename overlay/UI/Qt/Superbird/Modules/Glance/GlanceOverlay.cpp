@@ -260,10 +260,11 @@ void GlanceOverlay::keyPressEvent(QKeyEvent* event)
 bool GlanceOverlay::eventFilter(QObject* watched, QEvent* event)
 {
     if (m_tab && m_tab->is_loaded() && watched == &m_tab->view()) {
-        if (event->type() == QEvent::Resize || event->type() == QEvent::Move)
+        auto type = event->type();
+        if (type == QEvent::Resize || type == QEvent::Move)
             sync_geometry();
         // A click on the dimmed page closes the Glance, and the page doesn't see it.
-        if (event->type() == QEvent::MouseButtonPress && isVisible()) {
+        if (type == QEvent::MouseButtonPress && isVisible()) {
             // NB: This lies beside the page view rather than above it, so the click comes over by way of the screen.
             auto position = mapFromGlobal(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
             if (!m_sheet->geometry().contains(position) && on_dismiss) {
@@ -271,7 +272,7 @@ bool GlanceOverlay::eventFilter(QObject* watched, QEvent* event)
                 return true;
             }
         }
-        if ((event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick) && isVisible())
+        if ((type == QEvent::MouseButtonRelease || type == QEvent::MouseButtonDblClick) && isVisible())
             return true;
     }
     return QWidget::eventFilter(watched, event);

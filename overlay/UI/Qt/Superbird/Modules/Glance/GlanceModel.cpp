@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Superbird::Glance {
 
@@ -103,7 +104,7 @@ std::optional<GlanceModel::Promotion> GlanceModel::promote()
 {
     if (m_state != State::Open)
         return {};
-    Promotion promotion { m_url, m_opener };
+    Promotion promotion { std::move(m_url), m_opener };
     dismiss();
     return promotion;
 }
