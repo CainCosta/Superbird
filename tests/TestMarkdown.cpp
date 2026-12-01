@@ -116,6 +116,14 @@ int main()
     EXPECT_HTML("# A\n# A\n# A-1\n", "<h1 id=\"a\">A</h1>\n<h1 id=\"a-1\">A</h1>\n<h1 id=\"a-1-1\">A-1</h1>\n");
     EXPECT_HTML("# !!\n# ++\n", "<h1>!!</h1>\n<h1>++</h1>\n");
 
+    // Link reference definitions only count where a paragraph could start, in any container.
+    EXPECT_HTML("[x]\n\n    [x]: https://evil\n", "<p>[x]</p>\n<pre><code>[x]: https://evil\n</code></pre>\n");
+    EXPECT_HTML("[x]\n\n```\n[x]: https://evil\n```\n", "<p>[x]</p>\n<pre><code>[x]: https://evil\n</code></pre>\n");
+    EXPECT_HTML("text\n[x]: https://evil\n\n[x]\n", "<p>text\n[x]: <a href=\"https://evil\">https://evil</a></p>\n<p>[x]</p>\n");
+    EXPECT_HTML("[x]\n\n> [x]: https://q\n", "<p><a href=\"https://q\">x</a></p>\n<blockquote>\n</blockquote>\n");
+    EXPECT_HTML("- [x]: https://l\n\n[x]\n", "<ul>\n<li></li>\n</ul>\n<p><a href=\"https://l\">x</a></p>\n");
+    EXPECT_HTML("[x]: https://first\n[x]: https://second\n\n[x]\n", "<p><a href=\"https://first\">x</a></p>\n");
+
     // Deep nesting must not blow the stack.
     {
         std::string deep(5000, '>');

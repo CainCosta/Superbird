@@ -26,6 +26,7 @@
 #include <LibWeb/Namespace.h>
 #include <LibWeb/Superbird/JsonDocument.h>
 #include <LibWeb/Superbird/JsonView.h>
+#include <LibWeb/Superbird/ViewerPage.h>
 
 #include <string_view>
 
@@ -48,7 +49,7 @@ constexpr auto page_shell = u""
                             "<!DOCTYPE html>"
                             "<html><head>"
                             "<meta name=\"color-scheme\" content=\"light dark\">"
-                            "<style>"
+                            "<style id=\"superbird-json-style\">"
                             ":root { --sbj-fg: #1f2328; --sbj-muted: #59636e; --sbj-bg: #ffffff; --sbj-subtle: #f6f8fa; --sbj-border: #d1d9e0;"
                             "  --sbj-link: #0969da; --sbj-key: #8250df; --sbj-string: #0a3069; --sbj-number: #0550ae; --sbj-literal: #cf222e; --sbj-error: #d1242f; }"
                             "@media (prefers-color-scheme: dark) {"
@@ -124,6 +125,8 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
 {
     auto parser = HTML::HTMLParser::create_for_decoded_string(document, Utf16View { page_shell }, HTML::ParserScriptingMode::Disabled, u"UTF-8"sv);
     parser->run(url);
+
+    keep_viewer_style(document, u"superbird-json-style"sv);
 
     auto tree = document.get_element_by_id(u"superbird-json-tree"sv);
     auto pretty_section = document.get_element_by_id(u"superbird-json-pretty"sv);

@@ -1318,9 +1318,10 @@ std::string slugify(std::string_view html)
 
 class BlockParser {
 public:
-    BlockParser(References const& references, std::map<std::string, int>& used_ids)
+    BlockParser(References const& references, std::map<std::string, int>& used_ids, References* collected_references = nullptr)
         : m_references(references)
         , m_used_ids(used_ids)
+        , m_collected_references(collected_references)
     {
     }
 
@@ -1429,7 +1430,7 @@ private:
 
     void render_heading(int level, std::string_view content, std::string& out)
     {
-        auto inner = render_inline(content, m_references);
+        auto inner = inline_html(content);
         auto slug = slugify(inner);
         // Like GitHub, a repeated heading gets -1, -2 and so on, skipping any id that is already taken.
         std::string id = slug;
@@ -1539,7 +1540,7 @@ private:
             out += "<" + std::string(tag);
             if (!alignments[column].empty())
                 out += " align=\"" + alignments[column] + "\"";
-            out += ">" + render_inline(content, m_references) + "</" + std::string(tag) + ">";
+            out += ">" + inline_html(content) + "</" + std::string(tag) + ">";
         };
         out += "<table>\n<thead>\n<tr>";
         for (size_t c = 0; c < header.size(); ++c)
@@ -1569,11 +1570,18 @@ private:
 
     size_t render_paragraph(std::vector<std::string> const& lines, size_t i, bool tight, std::string& out)
     {
-        // Link reference definitions at the start of a paragraph were collected up front. Whatever follows them is
-        // looked at afresh, since it may start a heading, list or other block.
+        // Link reference definitions at the start of a paragraph were collected by a first pass over the blocks, so a
+        // definition-like line in code or in the middle of a paragraph isn't one. Whatever follows them is looked at
+        // afresh, since it may start a heading, list or other block.
         if (parse_reference_definition(lines[i]).has_value()) {
-            while (i < lines.size() && parse_reference_definition(lines[i]).has_value())
+            while (i < lines.size()) {
+                auto definition = parse_reference_definition(lines[i]);
+                if (!definition.has_value())
+                    break;
+                if (m_collected_references)
+                    m_collected_references->try_emplace(definition->first, definition->second);
                 ++i;
+            }
             return i;
         }
 
@@ -1593,7 +1601,7 @@ private:
             line.remove_prefix(std::min(indentation(line), line.size()));
             text += line;
         }
-        auto content = render_inline(trim_end(text), m_references);
+        auto content = inline_html(trim_end(text));
         if (tight)
             out += content + "\n";
         else
@@ -1717,8 +1725,17 @@ private:
         return j;
     }
 
+    // The pass that collects definitions only needs the blocks, so it skips the inline work.
+    std::string inline_html(std::string_view text)
+    {
+        if (m_collected_references)
+            return {};
+        return render_inline(text, m_references);
+    }
+
     References const& m_references;
     std::map<std::string, int>& m_used_ids;
+    References* m_collected_references { nullptr };
 };
 
 std::vector<std::string> split_lines(std::string_view text)
@@ -1757,32 +1774,6 @@ std::vector<std::string> split_lines(std::string_view text)
     return lines;
 }
 
-References collect_references(std::vector<std::string> const& lines)
-{
-    References references;
-    std::optional<Fence> fence;
-    for (auto const& raw_line : lines) {
-        // Definitions can sit inside block quotes and list items too; look past their markers.
-        std::string_view line = raw_line;
-        auto stripped = line.substr(indentation(line));
-        while (!stripped.empty() && stripped[0] == '>') {
-            stripped.remove_prefix(1);
-            stripped = stripped.substr(indentation(stripped));
-        }
-        if (fence.has_value()) {
-            if (is_fence_close(stripped, *fence))
-                fence.reset();
-            continue;
-        }
-        if (auto open = parse_fence_open(stripped); open.has_value()) {
-            fence = open;
-            continue;
-        }
-        if (auto definition = parse_reference_definition(stripped); definition.has_value())
-            references.try_emplace(definition->first, definition->second);
-    }
-    return references;
-}
 
 }
 
@@ -1815,7 +1806,14 @@ std::string to_html(std::string_view markdown)
     }
 
     std::vector<std::string> body(lines.begin() + static_cast<std::ptrdiff_t>(first), lines.end());
-    auto references = collect_references(body);
+    // Definitions are found where the block structure puts them (at the start of a paragraph, in any container), and
+    // apply to the whole document, so they're collected in a first pass that renders nothing.
+    References references;
+    {
+        References const no_references;
+        std::map<std::string, int> unused_ids;
+        (void)BlockParser(no_references, unused_ids, &references).render(body, false, 0);
+    }
     std::map<std::string, int> used_ids;
     out += BlockParser(references, used_ids).render(body, false, 0);
     return out;
