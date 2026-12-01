@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 00:12:03 +0000
+Subject: [PATCH] UI/Qt: Open about: URLs from macOS with their fragment
+
+`open -a Superbird 'about:settings#privacy'` hands the browser
+about:settings%23privacy, which names no page.
+
+diff --git a/UI/Qt/Application.cpp b/UI/Qt/Application.cpp
+index 93de4eecd..a7531de05 100644
+--- a/UI/Qt/Application.cpp
++++ b/UI/Qt/Application.cpp
+@@ -326,6 +326,22 @@ public:
+         QLoggingCategory::setFilterRules(QStringLiteral("qt.accessibility.atspi=false"));
+     }
+ 
++    // NB: macOS hands over an about: URL from `open` with its '#' escaped: about:settings#privacy arrives as
++    //     about:settings%23privacy, which names no page. No about: page has a '#' in its name, so the first escaped
++    //     one is taken back as the start of the fragment.
++    static QUrl url_from_file_open_event(QFileOpenEvent const& open_event)
++    {
++        auto url = open_event.url();
++        if (url.scheme() != QStringLiteral("about") || url.hasFragment())
++            return url;
++        auto encoded = url.toEncoded();
++        auto escaped_hash = encoded.indexOf("%23");
++        if (escaped_hash < 0)
++            return url;
++        encoded.replace(escaped_hash, 3, "#");
++        return QUrl::fromEncoded(encoded);
++    }
++
+     virtual bool event(QEvent* event) override
+     {
+         // NB: Events also arrive while the launch asks the user what to do about a browser that is already running.
+@@ -333,7 +349,7 @@ public:
+         if (!s_browser_has_started) {
+             if (event->type() == QEvent::FileOpen) {
+                 auto const& open_event = *static_cast<QFileOpenEvent const*>(event);
+-                auto const qurl = open_event.url();
++                auto const qurl = url_from_file_open_event(open_event);
+                 s_urls_opened_before_browser_started.append(qurl.isEmpty() ? ak_byte_string_from_qstring(open_event.file()) : ByteString { qurl.toEncoded().constData() });
+                 return true;
+             }
+@@ -357,7 +373,7 @@ public:
+                 break;
+ 
+             auto const& open_event = *static_cast<QFileOpenEvent const*>(event);
+-            auto const qurl = open_event.url();
++            auto const qurl = url_from_file_open_event(open_event);
+             if (!qurl.isEmpty()) {
+                 application.on_open_file(ak_url_from_qurl(qurl));
+                 break;

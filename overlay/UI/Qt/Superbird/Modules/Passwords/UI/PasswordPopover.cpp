@@ -539,24 +539,14 @@ void PasswordPopover::rebuild_logins_content()
         }
     }
 
-    // 2. Locked / Unconfigured providers section
-    bool has_locked_or_unconfigured = false;
-    for (auto* p : providers) {
-        if (p->status() != ProviderState::Unlocked) {
-            has_locked_or_unconfigured = true;
-            break;
-        }
-    }
-
-    if (has_locked_or_unconfigured) {
+    // 2. Providers section. Every enabled provider is listed, so one that is unlocked doesn't look missing; only the
+    //    locked and unconfigured ones offer something to do.
+    if (!providers.empty()) {
         auto* pheader = new QLabel("Providers", m_list_container);
         pheader->setObjectName("SuperbirdPwSection");
         m_list_layout->addWidget(pheader);
 
         for (auto* p : providers) {
-            if (p->status() == ProviderState::Unlocked)
-                continue;
-
             auto* box = new QFrame(m_list_container);
             box->setObjectName("SuperbirdPwRow");
             auto* bl = new QVBoxLayout(box);
@@ -571,7 +561,12 @@ void PasswordPopover::rebuild_logins_content()
             name_lbl->setMinimumWidth(0);
             top->addWidget(name_lbl, 1);
 
-            if (p->status() == ProviderState::Unconfigured) {
+            if (p->status() == ProviderState::Unlocked) {
+                auto* state_lbl = new QLabel("Unlocked", box);
+                state_lbl->setObjectName("SuperbirdPwSub");
+                top->addWidget(state_lbl);
+                bl->addLayout(top);
+            } else if (p->status() == ProviderState::Unconfigured) {
                 auto* setup_btn = new QPushButton("Set Up…", box);
                 setup_btn->setObjectName("SuperbirdPwSmallBtn");
                 setup_btn->setCursor(Qt::PointingHandCursor);

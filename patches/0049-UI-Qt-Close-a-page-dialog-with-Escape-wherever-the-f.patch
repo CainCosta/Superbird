@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 00:12:03 +0000
+Subject: [PATCH] UI/Qt: Close a page dialog with Escape wherever the focus is
+ in its tab
+
+The Escape shortcut only fired while a widget of the dialog had the
+focus, and on macOS clicking the dialog's buttons doesn't focus them.
+Escape now closes the dialog when the focus is on the dialog, on the
+page under it, or on nothing, and is left to any other widget.
+
+diff --git a/UI/Qt/JavaScriptDialog.cpp b/UI/Qt/JavaScriptDialog.cpp
+index 2eff0dbc6..1d3c6e73c 100644
+--- a/UI/Qt/JavaScriptDialog.cpp
++++ b/UI/Qt/JavaScriptDialog.cpp
+@@ -35,7 +35,6 @@
+ #include <QPushButton>
+ #include <QResizeEvent>
+ #include <QScrollArea>
+-#include <QShortcut>
+ #include <QShowEvent>
+ #include <QVBoxLayout>
+ #include <QVariantAnimation>
+@@ -150,8 +149,6 @@ JavaScriptDialog::JavaScriptDialog(QWidget* parent)
+         accept();
+     });
+ 
+-    new QShortcut(QKeySequence(Qt::Key_Escape), this, [this] { dismiss(); }, Qt::WidgetWithChildrenShortcut);
+-
+     update_chrome_style();
+     hide();
+ }
+@@ -370,6 +367,20 @@ bool JavaScriptDialog::eventFilter(QObject* object, QEvent* event)
+         }
+     }
+ 
++    // NB: Escape closes the dialog wherever the focus is in its part of the window: on the dialog, on the page under it,
++    //     or on nothing at all (on macOS, clicking the dialog's buttons doesn't focus them). Taking the shortcut override
++    //     keeps window shortcuts on Esc from having the key first; the key press that follows then closes the dialog.
++    //     Esc in another widget, such as the location bar or a page in a split view, is left to that widget.
++    if (m_type.has_value() && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
++        auto& key_event = static_cast<QKeyEvent&>(*event);
++        if (key_event.key() == Qt::Key_Escape && key_event.modifiers() == Qt::NoModifier && is_escape_target(object)) {
++            if (event->type() == QEvent::KeyPress)
++                dismiss();
++            event->accept();
++            return true;
++        }
++    }
++
+     if (m_type.has_value() && event->type() == QEvent::KeyPress) {
+         auto* button = qobject_cast<QPushButton*>(object);
+         if (button && is_dialog_widget(*button) && m_button_box->buttons().contains(button)) {
+@@ -412,6 +423,16 @@ bool JavaScriptDialog::focusNextPrevChild(bool next)
+     return true;
+ }
+ 
++bool JavaScriptDialog::is_escape_target(QObject* object) const
++{
++    if (!isVisible())
++        return false;
++    auto* widget = qobject_cast<QWidget*>(object);
++    if (!widget)
++        return false;
++    return is_dialog_widget(*widget) || is_blocked_content_widget(*widget) || widget == window();
++}
++
+ bool JavaScriptDialog::is_dialog_widget(QWidget const& widget) const
+ {
+     return &widget == this || isAncestorOf(&widget);
+diff --git a/UI/Qt/JavaScriptDialog.h b/UI/Qt/JavaScriptDialog.h
+index 1d9a3b8c3..71d06ac70 100644
+--- a/UI/Qt/JavaScriptDialog.h
++++ b/UI/Qt/JavaScriptDialog.h
+@@ -73,6 +73,7 @@ protected:
+     virtual void hideEvent(QHideEvent*) override;
+ 
+ private:
++    bool is_escape_target(QObject*) const;
+     bool is_dialog_widget(QWidget const&) const;
+     bool is_blocked_content_widget(QWidget const&) const;
+     void open(Type, QString const& title, QString const& message, QString const& default_text = {}, OfferToBlockFurtherDialogs = OfferToBlockFurtherDialogs::No);
