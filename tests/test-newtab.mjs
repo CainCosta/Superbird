@@ -291,6 +291,25 @@ test("engines and keywords", () => {
     assert.equal(run(`searchUrl(engines()[1], "a b&c")`), "https://www.google.com/search?q=a%20b%26c&x=a%20b%26c");
 });
 
+test("keywords for repeated and unlisted engines", () => {
+    const box = sandbox();
+    box.context.page = {
+        engines: [
+            { name: "Alpha", queryUrl: "%s" },
+            { name: "Alpha", queryUrl: "%s?2" },
+            { name: "Alps", queryUrl: "%s" },
+            { name: "Google", queryUrl: "%s" },
+            { name: "Gopher", queryUrl: "%s" },
+        ],
+    };
+    box.run("state.page = page");
+    const keywords = box.run("engines().map(keywordFor).join(' ')");
+    assert.equal(keywords, "a a al g go");
+    // An engine the list doesn't have avoids every listed engine's keyword.
+    assert.equal(box.run(`keywordFor({ name: "Alpine" })`), "alp");
+    assert.equal(box.run(`keywordFor({ name: "Zed" })`), "z");
+});
+
 test("default engine fallbacks", () => {
     let box = withEngines("Missing");
     assert.equal(box.run("defaultEngine().name"), "DuckDuckGo");
