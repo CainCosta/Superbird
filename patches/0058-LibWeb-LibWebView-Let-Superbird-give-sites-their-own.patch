@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 05:51:15 +0000
+Subject: [PATCH] LibWeb+LibWebView: Let Superbird give sites their own user
+ style
+
+Boosts keeps CSS the user saved for sites. The UI hands every page a map
+from host (or *.domain) to CSS, and each document adds what matches its
+own URL to its user style sheet, so a site's style is there from the
+first style update and follows the tab across processes.
+
+diff --git a/Libraries/LibWeb/CSS/StyleScope.cpp b/Libraries/LibWeb/CSS/StyleScope.cpp
+index 50e0518d2..8e894761b 100644
+--- a/Libraries/LibWeb/CSS/StyleScope.cpp
++++ b/Libraries/LibWeb/CSS/StyleScope.cpp
+@@ -292,12 +292,18 @@ void StyleScope::build_user_style_sheet_if_needed()
+ 
+     auto user_style_source = document().page().user_style();
+     auto const& content_blocker_style_source = document().content_blocker_style_sheet();
+-    if (!user_style_source.has_value() && content_blocker_style_source.is_empty())
++    auto site_style_source = document().page().site_user_style_for(document().url());
++    if (!user_style_source.has_value() && content_blocker_style_source.is_empty() && !site_style_source.has_value())
+         return;
+ 
+     Utf16StringBuilder source;
+     if (user_style_source.has_value())
+         source.append(user_style_source->utf16_view());
++    if (site_style_source.has_value()) {
++        if (!source.is_empty())
++            source.append_ascii('\n');
++        source.append(Utf16String::from_utf8(*site_style_source).utf16_view());
++    }
+     if (!content_blocker_style_source.is_empty()) {
+         if (!source.is_empty())
+             source.append_ascii('\n');
+diff --git a/Libraries/LibWeb/Page/Page.cpp b/Libraries/LibWeb/Page/Page.cpp
+index ee1536a33..0862bd792 100644
+--- a/Libraries/LibWeb/Page/Page.cpp
++++ b/Libraries/LibWeb/Page/Page.cpp
+@@ -2418,6 +2418,51 @@ bool Page::content_blocking_enabled_for_url(Optional<URL::URL> const& url) const
+     return !host.has_value() || !m_content_blocking_disabled_sites.contains(*host);
+ }
+ 
++void Page::set_site_user_styles(HashMap<String, String> styles)
++{
++    if (styles.is_empty() && m_site_user_styles.is_empty())
++        return;
++    m_site_user_styles = move(styles);
++    invalidate_user_style();
++}
++
++Optional<String> Page::site_user_style_for(URL::URL const& url) const
++{
++    if (m_site_user_styles.is_empty() || !url.host().has_value())
++        return {};
++    if (url.scheme() != "http"sv && url.scheme() != "https"sv)
++        return {};
++
++    auto host = url.serialized_host().to_ascii_lowercase();
++    StringBuilder builder;
++    auto append_style_for = [&](StringView key) {
++        auto style = m_site_user_styles.get(key);
++        if (!style.has_value())
++            return;
++        if (!builder.is_empty())
++            builder.append('\n');
++        builder.append(*style);
++    };
++
++    // The broadest domain's styles come first and the host's own last, so the more specific ones win a tie.
++    Vector<StringView> domains;
++    StringView remaining = host;
++    while (true) {
++        domains.append(remaining);
++        auto dot = remaining.find('.');
++        if (!dot.has_value())
++            break;
++        remaining = remaining.substring_view(*dot + 1);
++    }
++    for (size_t i = domains.size(); i > 0; --i)
++        append_style_for(ByteString::formatted("*.{}", domains[i - 1]));
++    append_style_for(host);
++
++    if (builder.is_empty())
++        return {};
++    return MUST(builder.to_string());
++}
++
+ void Page::set_content_blocking_policy(bool enabled, ReadonlySpan<String> disabled_sites)
+ {
+     HashTable<String> sites;
+diff --git a/Libraries/LibWeb/Page/Page.h b/Libraries/LibWeb/Page/Page.h
+index a300ced02..999b2d667 100644
+--- a/Libraries/LibWeb/Page/Page.h
++++ b/Libraries/LibWeb/Page/Page.h
+@@ -549,6 +549,11 @@ public:
+     bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const;
+     void set_content_blocking_policy(bool enabled, ReadonlySpan<String> disabled_sites);
+ 
++    // Superbird: CSS the user saved for sites, keyed by host ("example.com") or by a domain and its subdomains
++    // ("*.example.com"). Each document adds what matches its own URL to its user style sheet.
++    void set_site_user_styles(HashMap<String, String>);
++    Optional<String> site_user_style_for(URL::URL const&) const;
++
+     bool pdf_viewer_supported() const { return m_pdf_viewer_supported; }
+ 
+     void clear_selection();
+@@ -779,6 +784,7 @@ private:
+     size_t m_active_screen_wake_lock_count { 0 };
+ 
+     Optional<Utf16String> m_user_style_sheet_source;
++    HashMap<String, String> m_site_user_styles;
+ 
+     bool m_content_blocking_enabled { true };
+     HashTable<String> m_content_blocking_disabled_sites;
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index f7e4c2d30..44da06403 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -3183,6 +3183,8 @@ void Application::apply_view_options(Badge<ViewImplementation>, ViewImplementati
+     view.set_preferred_motion(m_motion);
+ 
+     apply_content_blocking_policy(page);
++    if (!m_site_user_styles.is_empty())
++        page.async_set_site_user_styles(m_site_user_styles);
+ 
+     page.async_debug_request("set-line-box-borders"sv, m_shows_line_box_borders ? "on"sv : "off"sv);
+     page.async_debug_request("set-caret-hit-test-debug-overlay"sv, m_shows_caret_hit_test_debug_overlay ? "on"sv : "off"sv);
+@@ -3386,6 +3388,18 @@ void Application::apply_content_blocking_policy(WebContentPage& page)
+     page.async_set_content_blocking_policy(content_blocking_enabled(), disabled_sites);
+ }
+ 
++void Application::set_site_user_styles(HashMap<String, String> styles)
++{
++    m_site_user_styles = move(styles);
++    WebContentClient::for_each_client([&](WebContentClient& client) {
++        client.for_each_page([&](WebContentPage& page) {
++            client.async_set_site_user_styles(page.id(), m_site_user_styles);
++            return IterationDecision::Continue;
++        });
++        return IterationDecision::Continue;
++    });
++}
++
+ void Application::content_blocker_settings_changed(Badge<ApplicationSettingsObserver>)
+ {
+     apply_content_blocker_settings();
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index 988f12502..13089d5a9 100644
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -203,6 +203,9 @@ public:
+     bool content_blocking_enabled() const;
+     bool has_content_blocking_rules() const;
+     void apply_content_blocking_policy(WebContentPage&);
++
++    // Superbird: the CSS saved for sites (see Web::Page::set_site_user_styles), sent to every page now and later.
++    void set_site_user_styles(HashMap<String, String>);
+     void content_blocker_settings_changed(Badge<ApplicationSettingsObserver>);
+     void superbird_settings_changed(Badge<ApplicationSettingsObserver>);
+ 
+@@ -767,6 +770,7 @@ private:
+     OwnPtr<DevTools::FirefoxClient> m_devtools_client;
+ 
+     mutable HashMap<u64, u64> m_navigation_listener_ids;
++    HashMap<String, String> m_site_user_styles;
+ };
+ 
+ }
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 07c7f8de3..5958e2566 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -3511,6 +3511,12 @@ void ConnectionFromClient::set_content_blockers(Core::AnonymousBuffer patterns_b
+         m_page_host->invalidate_user_style();
+ }
+ 
++void ConnectionFromClient::set_site_user_styles(Web::PageId page_id, HashMap<String, String> styles)
++{
++    if (auto page = this->page(page_id); page.has_value())
++        page->page().set_site_user_styles(move(styles));
++}
++
+ void ConnectionFromClient::set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host)
+ {
+     if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index 9fb9279a8..7fd6d51d9 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -257,6 +257,7 @@ private:
+     virtual void set_content_blockers(Core::AnonymousBuffer patterns) override;
+ 
+     virtual void set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host) override;
++    virtual void set_site_user_styles(Web::PageId page_id, HashMap<String, String> styles) override;
+     virtual void set_force_dark_for_local_roots(Web::PageId page_id, bool enabled) override;
+     virtual void set_autoplay_settings(Web::PageId page_id, Web::HTML::AutoplayPolicy policy, OrderedHashMap<String, Web::HTML::AutoplayPolicy> site_policies) override;
+     virtual void set_preferred_color_scheme(Web::PageId page_id, Web::CSS::PreferredColorScheme) override;
+diff --git a/Services/WebContent/WebContentServer.ipc b/Services/WebContent/WebContentServer.ipc
+index 7f831d323..6d862d23b 100644
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -270,6 +270,7 @@ endpoint WebContentServer routed by Web::PageId page_id
+     set_content_blockers(Core::AnonymousBuffer patterns) =|
+ 
+     set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host) =|
++    set_site_user_styles(Web::PageId page_id, HashMap<String, String> styles) =|
+     set_force_dark_for_local_roots(Web::PageId page_id, bool enabled) =|
+     set_autoplay_settings(Web::PageId page_id, Web::HTML::AutoplayPolicy policy, OrderedHashMap<String, Web::HTML::AutoplayPolicy> site_policies) =|
+     set_preferred_color_scheme(Web::PageId page_id, Web::CSS::PreferredColorScheme color_scheme) =|
