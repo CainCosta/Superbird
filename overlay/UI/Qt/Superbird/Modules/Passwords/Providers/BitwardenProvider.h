@@ -162,6 +162,8 @@ private:
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
     void decrypt_cached_ciphers();
     void remember_cipher(BitwardenRawCipher const& raw);
+    // Takes the server's answer to a create or update: keeps the cipher it sends back and reports the login.
+    void finish_login_write(int status, std::string const& body, std::string const& net_err, std::string_view action, std::string_view done, WriteCallback const& callback);
     void clear_passkeys();
     std::optional<std::string> login_for_new_passkey(BitwardenPasskey const& passkey) const;
     PasskeyWriteFailure token_failure(std::string const& error) const;

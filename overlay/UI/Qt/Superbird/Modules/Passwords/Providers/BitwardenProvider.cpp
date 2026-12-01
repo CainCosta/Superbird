@@ -1521,30 +1521,7 @@ void BitwardenProvider::create_login(NewLogin const& login, WriteCallback callba
             return;
         }
         send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
-            if (!net_err.empty()) {
-                if (callback)
-                    callback(std::nullopt, net_err);
-                return;
-            }
-            auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
-            if (!raw) {
-                if (callback)
-                    callback(std::nullopt, "Bitwarden rejected creating login (HTTP " + std::to_string(status) + ").");
-                return;
-            }
-            remember_cipher(*raw);
-            auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
-            if (!dec) {
-                if (callback)
-                    callback(std::nullopt, "Saved remotely, but failed to decrypt response.");
-                return;
-            }
-            auto summary = dec->summary;
-            m_logins[summary.id] = std::move(*dec);
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback(std::move(summary), {});
+            finish_login_write(status, body, net_err, "creating", "Saved", callback);
         });
     });
 }
@@ -1599,32 +1576,32 @@ void BitwardenProvider::update_login(std::string_view id, UpdatedLogin const& up
             return;
         }
         send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
-            if (!net_err.empty()) {
-                if (callback)
-                    callback(std::nullopt, net_err);
-                return;
-            }
-            auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
-            if (!raw) {
-                if (callback)
-                    callback(std::nullopt, "Bitwarden rejected updating login (HTTP " + std::to_string(status) + ").");
-                return;
-            }
-            remember_cipher(*raw);
-            auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
-            if (!dec) {
-                if (callback)
-                    callback(std::nullopt, "Updated remotely, but failed to decrypt response.");
-                return;
-            }
-            auto summary = dec->summary;
-            m_logins[summary.id] = std::move(*dec);
-            if (on_changed)
-                on_changed();
-            if (callback)
-                callback(std::move(summary), {});
+            finish_login_write(status, body, net_err, "updating", "Updated", callback);
         });
     });
+}
+
+void BitwardenProvider::finish_login_write(int status, std::string const& body, std::string const& net_err, std::string_view action, std::string_view done, WriteCallback const& callback)
+{
+    auto fail = [&](std::string error) {
+        if (callback)
+            callback(std::nullopt, std::move(error));
+    };
+    if (!net_err.empty())
+        return fail(net_err);
+    auto raw = BitwardenProtocol::parse_single_cipher_response(status, body);
+    if (!raw)
+        return fail("Bitwarden rejected " + std::string(action) + " login (HTTP " + std::to_string(status) + ").");
+    remember_cipher(*raw);
+    auto dec = BitwardenProtocol::decrypt_cipher(*raw, m_user_key, m_org_keys, m_email);
+    if (!dec)
+        return fail(std::string(done) + " remotely, but failed to decrypt response.");
+    auto summary = dec->summary;
+    m_logins[summary.id] = std::move(*dec);
+    if (on_changed)
+        on_changed();
+    if (callback)
+        callback(std::move(summary), {});
 }
 
 void BitwardenProvider::clear_decrypted_memory()
