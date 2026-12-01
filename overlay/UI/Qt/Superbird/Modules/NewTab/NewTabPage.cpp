@@ -64,7 +64,10 @@ static Optional<String> string_field(JsonValue const& data, StringView key)
 {
     if (!data.is_object())
         return {};
-    return data.as_object().get_string(key);
+    auto value = data.as_object().get_string(key);
+    if (!value.has_value())
+        return {};
+    return String { *value };
 }
 
 // Only web pages can be pinned or opened from the page.
