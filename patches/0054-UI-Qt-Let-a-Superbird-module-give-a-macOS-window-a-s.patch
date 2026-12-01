@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Superbird <superbird@local>
+Date: Tue, 1 Dec 2026 03:16:36 +0000
+Subject: [PATCH] UI/Qt: Let a Superbird module give a macOS window a surface
+ with alpha
+
+
+diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
+index 021d9e666..b5971b150 100644
+--- a/UI/Qt/BrowserWindow.cpp
++++ b/UI/Qt/BrowserWindow.cpp
+@@ -362,6 +362,11 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
+     setWindowFlag(Qt::ExpandedClientAreaHint);
+     setWindowFlag(Qt::NoTitleBarBackgroundHint);
+     setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
++
++    // Superbird: A module can show what is behind the window through its chrome, which takes a surface with alpha.
++    //            macOS decides that only as the window is made.
++    if (m_superbird->wants_translucent_window())
++        setAttribute(Qt::WA_TranslucentBackground);
+ #else
+     setWindowFlag(Qt::FramelessWindowHint, uses_client_side_decorations());
+ 
+@@ -375,13 +380,16 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
+     //     the previous one, while the page's own layer covers nearly all of them. With one surface, Qt repaints what
+     //     the window server is reading, so the chrome above the page is shown from snapshots of the surface.
+     setAttribute(Qt::WA_NativeWindow);
+-    auto surface_format = windowHandle()->format();
+-    surface_format.setSwapBehavior(QSurfaceFormat::SingleBuffer);
+-    windowHandle()->setFormat(surface_format);
+-    m_window_chrome_snapshots.emplace(*this, [this] {
+-        auto* tab = current_tab();
+-        return tab && tab->view().isVisible() ? tab->view().mapTo(this, QPoint {}).y() : 0;
+-    });
++    // NB: The opaque snapshots would cover the see-through chrome of a window with alpha, which keeps Qt's surfaces.
++    if (!testAttribute(Qt::WA_TranslucentBackground)) {
++        auto surface_format = windowHandle()->format();
++        surface_format.setSwapBehavior(QSurfaceFormat::SingleBuffer);
++        windowHandle()->setFormat(surface_format);
++        m_window_chrome_snapshots.emplace(*this, [this] {
++            auto* tab = current_tab();
++            return tab && tab->view().isVisible() ? tab->view().mapTo(this, QPoint {}).y() : 0;
++        });
++    }
+ #endif
+     setWindowIcon(app_icon(is_private));
+     qApp->installEventFilter(this);
+@@ -2213,9 +2221,11 @@ void BrowserWindow::paintEvent(QPaintEvent* event)
+ 
+     QPainter painter(this);
+     if (!should_draw_window_border()) {
+-#if !defined(AK_OS_MACOS)
+-        painter.fillRect(rect(), palette().window());
++#if defined(AK_OS_MACOS)
++        // Superbird: A window with alpha would show through wherever its chrome paints nothing.
++        if (testAttribute(Qt::WA_TranslucentBackground))
+ #endif
++            painter.fillRect(rect(), palette().window());
+         return;
+     }
+ 

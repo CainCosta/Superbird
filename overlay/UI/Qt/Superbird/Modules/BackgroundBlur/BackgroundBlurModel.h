@@ -11,16 +11,23 @@
 
 namespace Superbird::BackgroundBlur {
 
-inline constexpr StringView STRENGTH_OPTION = "strength"sv;
+inline constexpr StringView SEE_THROUGH_OPTION = "see_through"sv;
 
-inline constexpr StringView STRENGTH_SUBTLE = "subtle"sv;
-inline constexpr StringView STRENGTH_MEDIUM = "medium"sv;
-inline constexpr StringView STRENGTH_STRONG = "strong"sv;
-inline constexpr StringView DEFAULT_STRENGTH = STRENGTH_MEDIUM;
+// How see-through the chrome is, in percent. Past the maximum, text and icons, which fade with the chrome, get hard to
+// read.
+inline constexpr int MINIMUM_SEE_THROUGH = 0;
+inline constexpr int MAXIMUM_SEE_THROUGH = 60;
+inline constexpr int DEFAULT_SEE_THROUGH = 40;
+inline constexpr StringView DEFAULT_SEE_THROUGH_TEXT = "40"sv;
 
-// How opaque the chrome stays over the blurred desktop, from 0 to 255, for a strength the settings name. Text and icons
-// fade with the chrome behind them, so even the strongest setting keeps them readable. An unknown strength is medium.
-u8 chrome_opacity_for_strength(StringView strength);
+// How opaque the chrome stays over the blurred desktop, from 0 to 255, for the slider's value as the settings keep it.
+// Anything that isn't a whole number is the default, and numbers out of range are clamped.
+u8 chrome_opacity_for_see_through(StringView value);
+
+// Before the slider, the settings kept a strength by name. A strength they still keep, with no slider value next to it,
+// carries over as the slider value closest to it. An unknown strength is the default.
+inline constexpr StringView LEGACY_STRENGTH_OPTION = "strength"sv;
+StringView see_through_for_legacy_strength(StringView strength);
 
 // What decides whether a window's chrome turns see-through.
 struct Conditions {

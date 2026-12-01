@@ -9,6 +9,7 @@
 #include <UI/Qt/WaylandWindow.h>
 
 #include <QGuiApplication>
+#include <QWidget>
 #include <QWindow>
 
 #include <wayland-client.h>
@@ -99,15 +100,18 @@ WaylandWindowBlur::~WaylandWindowBlur()
     surface_lost();
 }
 
-void WaylandWindowBlur::set_region(QWindow& window, QRegion const& region)
+void WaylandWindowBlur::set_region(QRegion const& region)
 {
+    auto* window = m_window.windowHandle();
+    if (!window)
+        return;
     auto* manager = WaylandBackgroundEffectManager::the();
     auto* application = Ladybird::wayland_application();
     auto* compositor = application ? application->compositor() : nullptr;
     if (!manager || !compositor)
         return;
 
-    auto* surface = Ladybird::wayland_surface_for_window(window);
+    auto* surface = Ladybird::wayland_surface_for_window(*window);
     if (surface != m_surface)
         surface_lost();
     if (!surface)
@@ -133,14 +137,6 @@ void WaylandWindowBlur::set_region(QWindow& window, QRegion const& region)
     wl_region_destroy(wayland_region);
 }
 
-void WaylandWindowBlur::clear()
-{
-    if (!m_effect || m_region.isEmpty())
-        return;
-    ext_background_effect_surface_v1_set_blur_region(m_effect, nullptr);
-    m_region = {};
-}
-
 void WaylandWindowBlur::surface_lost()
 {
     // NB: Destroying the effect object is allowed after its surface is gone, and removes the blur on the next commit
@@ -150,6 +146,33 @@ void WaylandWindowBlur::surface_lost()
     m_effect = nullptr;
     m_surface = nullptr;
     m_region = {};
+}
+
+bool platform_can_blur()
+{
+    auto* manager = WaylandBackgroundEffectManager::the();
+    return manager && manager->can_blur();
+}
+
+u64 on_platform_blur_changed(Function<void()> callback)
+{
+    auto* manager = WaylandBackgroundEffectManager::the();
+    return manager ? manager->on_capabilities_changed(move(callback)) : 0;
+}
+
+void remove_platform_blur_observer(u64 id)
+{
+    if (auto* manager = WaylandBackgroundEffectManager::the())
+        manager->remove_capabilities_observer(id);
+}
+
+void make_native_view_see_through(QWidget&)
+{
+}
+
+OwnPtr<WindowBlur> WindowBlur::create(QWidget& window)
+{
+    return make<WaylandWindowBlur>(window);
 }
 
 }

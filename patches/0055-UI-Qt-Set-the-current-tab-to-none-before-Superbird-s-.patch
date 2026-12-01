@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 03:51:16 +0000
+Subject: [PATCH] UI/Qt: Set the current tab to none before Superbird's modules
+ are made
+
+
+diff --git a/UI/Qt/BrowserWindow.h b/UI/Qt/BrowserWindow.h
+index 06f59d9e4..47a33eb96 100644
+--- a/UI/Qt/BrowserWindow.h
++++ b/UI/Qt/BrowserWindow.h
+@@ -357,10 +357,11 @@ private:
+     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
+ 
+     TabWidget* m_tabs_container { nullptr };
+-    // NB: Declared before the WindowHost, so its modules can still reach these while they go.
++    // NB: Declared before the WindowHost, so its modules can still reach these while they go, and find no current tab
++    //     rather than an unset pointer while they are made.
+     Vector<QPointer<QShortcut>> m_plain_tab_number_shortcuts;
+-    NonnullOwnPtr<Superbird::WindowHost> m_superbird;
+     Tab* m_current_tab { nullptr };
++    NonnullOwnPtr<Superbird::WindowHost> m_superbird;
+     Array<QPointer<PageCard>, 3> m_page_cards;
+     QPointer<WebContentView> m_page_cards_view;
+     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;

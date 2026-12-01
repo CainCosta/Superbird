@@ -63,11 +63,17 @@ public:
 
     // A module's option as about:settings sets it, or its default.
     static String module_option(StringView module_id, StringView option_id);
+    // The value the settings keep for an option, without falling back to its default.
+    static Optional<String> stored_module_option(StringView module_id, StringView option_id);
     static bool module_option_is_on(StringView module_id, StringView option_id);
     // The shortcuts of a command (see ModuleShortcut): the ones picked in about:settings, or its defaults.
     static QList<QKeySequence> shortcuts_for(StringView command_id);
     // The first of them, as the platform writes it ("⌘K"), or nothing.
     static QString shortcut_text(StringView command_id);
+
+    // Whether this window's modules want it made with a surface that has alpha, as macOS decides that only as a window
+    // is made. Asked by the window before it makes its native window.
+    bool wants_translucent_window() const;
 
     // Lets the modules of the window showing this view add to a link's context menu.
     static void extend_link_context_menu(Ladybird::RemoteView&, Ladybird::Menu&, URL::URL const&);

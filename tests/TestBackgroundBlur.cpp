@@ -60,29 +60,45 @@ static void test_blurs_only_when_everything_allows_it()
     EXPECT(!should_blur({}));
 }
 
-static void test_strengths_get_more_see_through()
+static void test_see_through_maps_to_chrome_opacity()
 {
-    auto subtle = chrome_opacity_for_strength(STRENGTH_SUBTLE);
-    auto medium = chrome_opacity_for_strength(STRENGTH_MEDIUM);
-    auto strong = chrome_opacity_for_strength(STRENGTH_STRONG);
-    EXPECT(subtle > medium);
-    EXPECT(medium > strong);
-    EXPECT(subtle < 255);
-    // Text and icons fade with the chrome, so they keep well over half their ink.
-    EXPECT(strong >= 128);
+    EXPECT(chrome_opacity_for_see_through("0"sv) == 255);
+    EXPECT(chrome_opacity_for_see_through("40"sv) == 153);
+    EXPECT(chrome_opacity_for_see_through("60"sv) == 102);
+    // More see-through means less opaque.
+    EXPECT(chrome_opacity_for_see_through("20"sv) > chrome_opacity_for_see_through("30"sv));
 }
 
-static void test_unknown_strength_is_the_default()
+static void test_see_through_is_clamped()
 {
-    EXPECT(chrome_opacity_for_strength("bogus"sv) == chrome_opacity_for_strength(DEFAULT_STRENGTH));
-    EXPECT(chrome_opacity_for_strength(""sv) == chrome_opacity_for_strength(DEFAULT_STRENGTH));
+    EXPECT(chrome_opacity_for_see_through("95"sv) == chrome_opacity_for_see_through("60"sv));
+    EXPECT(chrome_opacity_for_see_through("-10"sv) == 255);
+}
+
+static void test_unreadable_see_through_is_the_default()
+{
+    auto default_opacity = chrome_opacity_for_see_through(DEFAULT_SEE_THROUGH_TEXT);
+    EXPECT(chrome_opacity_for_see_through("bogus"sv) == default_opacity);
+    EXPECT(chrome_opacity_for_see_through(""sv) == default_opacity);
+    // The settings used to keep a strength by name.
+    EXPECT(chrome_opacity_for_see_through("medium"sv) == default_opacity);
+}
+
+static void test_legacy_strength_carries_over()
+{
+    EXPECT(see_through_for_legacy_strength("subtle"sv) == "20"sv);
+    EXPECT(see_through_for_legacy_strength("medium"sv) == DEFAULT_SEE_THROUGH_TEXT);
+    EXPECT(see_through_for_legacy_strength("strong"sv) == "60"sv);
+    EXPECT(see_through_for_legacy_strength("bogus"sv) == DEFAULT_SEE_THROUGH_TEXT);
 }
 
 int main()
 {
     test_blurs_only_when_everything_allows_it();
-    test_strengths_get_more_see_through();
-    test_unknown_strength_is_the_default();
+    test_see_through_maps_to_chrome_opacity();
+    test_see_through_is_clamped();
+    test_unreadable_see_through_is_the_default();
+    test_legacy_strength_carries_over();
     std::puts("TestBackgroundBlur: all tests passed");
     return 0;
 }

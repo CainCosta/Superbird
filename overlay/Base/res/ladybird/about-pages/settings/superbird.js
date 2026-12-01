@@ -313,6 +313,21 @@ const ensureSuperbirdStyles = () => {
             font-size: 12px;
             color: var(--error);
         }
+        .superbird-slider {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+        .superbird-slider input[type="range"] {
+            width: 160px;
+            accent-color: var(--primary);
+        }
+        .superbird-slider output {
+            min-width: 3.5em;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
     `;
     document.head.appendChild(style);
 };
@@ -377,7 +392,26 @@ const moduleSettings = moduleInfo => {
 
 const optionValue = (moduleInfo, option) => {
     const values = (SUPERBIRD_SETTINGS.options || {})[moduleInfo.id] || {};
-    return Object.hasOwn(values, option.id) ? values[option.id] : option.default;
+    if (Object.hasOwn(values, option.id)) {
+        return values[option.id];
+    }
+    return Object.hasOwn(option, "fallback") ? option.fallback : option.default;
+};
+
+// Whether two settings values hold the same data, whatever order their keys came in.
+const sameValue = (a, b) => {
+    if (a === b) {
+        return true;
+    }
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+        return false;
+    }
+    if (Array.isArray(a) !== Array.isArray(b)) {
+        return false;
+    }
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    return aKeys.length === bKeys.length && aKeys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
 };
 
 const setOptionValue = (moduleInfo, option, value) => {
@@ -431,6 +465,46 @@ const renderOption = (moduleInfo, option, container) => {
         select.value = optionValue(moduleInfo, option);
         select.addEventListener("change", () => setOptionValue(moduleInfo, option, select.value));
         row.appendChild(select);
+    } else if (option.kind === "slider") {
+        const group = document.createElement("div");
+        group.className = "superbird-slider";
+        const slider = document.createElement("input");
+        slider.id = inputId;
+        slider.type = "range";
+        slider.dataset.moduleId = moduleInfo.id;
+        slider.dataset.optionId = option.id;
+        slider.min = String(option.minimum ?? 0);
+        slider.max = String(option.maximum ?? 100);
+        slider.step = String(option.step ?? 1);
+        const parsed = Number.parseInt(optionValue(moduleInfo, option), 10);
+        slider.value = String(Number.isNaN(parsed) ? Number.parseInt(option.default, 10) : parsed);
+        const readout = document.createElement("output");
+        readout.htmlFor = inputId;
+        const showValue = () => {
+            readout.textContent = `${slider.value}${option.unit || ""}`;
+        };
+        showValue();
+        // The browser follows the slider as it moves, a few times a second, and once more where it stops.
+        let pending = null;
+        slider.addEventListener("input", () => {
+            showValue();
+            if (pending === null) {
+                pending = setTimeout(() => {
+                    pending = null;
+                    setOptionValue(moduleInfo, option, slider.value);
+                }, 100);
+            }
+        });
+        slider.addEventListener("change", () => {
+            if (pending !== null) {
+                clearTimeout(pending);
+                pending = null;
+            }
+            setOptionValue(moduleInfo, option, slider.value);
+        });
+        group.appendChild(slider);
+        group.appendChild(readout);
+        row.appendChild(group);
     } else {
         const toggle = document.createElement("input");
         toggle.id = inputId;
@@ -851,12 +925,39 @@ document.addEventListener("WebUIMessage", event => {
             : [];
         renderModules();
     } else if (event.detail.name === "loadSettings") {
-        if (Object.hasOwn(event.detail.data, "superbird")) {
-            SUPERBIRD_SETTINGS = { modules: {}, options: {}, shortcuts: {}, ...(event.detail.data.superbird || {}) };
+        const superbird = Object.hasOwn(event.detail.data, "superbird")
+            ? { modules: {}, options: {}, shortcuts: {}, ...(event.detail.data.superbird || {}) }
+            : SUPERBIRD_SETTINGS;
+        const tabs = Object.hasOwn(event.detail.data, "tabs") ? event.detail.data.tabs || {} : TAB_SETTINGS;
+        // Each option this page sets comes back with the settings. Rebuilding the cards then would replace a slider
+        // in the middle of a drag, so settings that only differ in option values are taken without a rebuild while a
+        // slider is in use, and settings that match what the page shows are taken as they are.
+        const onlyOptionsDiffer =
+            sameValue({ ...superbird, options: null }, { ...SUPERBIRD_SETTINGS, options: null }) &&
+            sameValue(tabs, TAB_SETTINGS);
+        const activeSlider = document.activeElement?.matches?.(".superbird-slider input[type=range]")
+            ? document.activeElement
+            : null;
+        if (onlyOptionsDiffer && activeSlider) {
+            // The slider in use keeps the value this page last sent, and every other option takes what came back.
+            const { moduleId, optionId } = activeSlider.dataset;
+            const kept = SUPERBIRD_SETTINGS.options?.[moduleId]?.[optionId];
+            const options = { ...(superbird.options || {}) };
+            if (kept !== undefined) {
+                options[moduleId] = { ...(options[moduleId] || {}), [optionId]: kept };
+            }
+            const othersChanged = !sameValue(options, SUPERBIRD_SETTINGS.options);
+            SUPERBIRD_SETTINGS = { ...superbird, options };
+            if (othersChanged) {
+                renderModules();
+            }
+            return;
         }
-        if (Object.hasOwn(event.detail.data, "tabs")) {
-            TAB_SETTINGS = event.detail.data.tabs || {};
+        if (onlyOptionsDiffer && sameValue(superbird.options, SUPERBIRD_SETTINGS.options)) {
+            return;
         }
+        SUPERBIRD_SETTINGS = superbird;
+        TAB_SETTINGS = tabs;
         renderModules();
     }
 });
