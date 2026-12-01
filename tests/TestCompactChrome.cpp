@@ -195,6 +195,63 @@ static void test_empty_row_shows_nothing()
     EXPECT(!model.is_shown());
 }
 
+// Characterization tests: pin down today's behavior at the edges before refactoring.
+static void test_zone_edges()
+{
+    auto model = model_with_row();
+    EXPECT(model.reveal_zone_contains(ROW.x, -500));
+    EXPECT(!model.reveal_zone_contains(ROW.x - 1, ROW.y));
+    EXPECT(model.reveal_zone_contains(ROW.x + ROW.width - 1, ROW.y));
+    EXPECT(!model.reveal_zone_contains(ROW.x + ROW.width, ROW.y));
+    EXPECT(model.keep_zone_contains(ROW.x - CONCEAL_MARGIN, ROW.y));
+    EXPECT(!model.keep_zone_contains(ROW.x - CONCEAL_MARGIN - 1, ROW.y));
+    EXPECT(model.keep_zone_contains(ROW.x + ROW.width + CONCEAL_MARGIN - 1, ROW.y));
+    EXPECT(!model.keep_zone_contains(ROW.x + ROW.width + CONCEAL_MARGIN, ROW.y));
+    EXPECT(!model.keep_zone_contains(500, ROW.y + ROW.height + CONCEAL_MARGIN));
+    EXPECT(model.row() == ROW);
+}
+
+static void test_focus_and_hover_edges()
+{
+    // With hover off, the pointer near a focus-shown toolbar doesn't hold it.
+    auto model = model_with_row();
+    model.set_hover_reveals(false);
+    model.set_focus_within(true, false);
+    model.pointer_moved(500, ROW.y + 10, false);
+    EXPECT(!model.conceal_is_pending());
+    // Focus leaving for a popup holds it even with hover off; the pointer still near keeps a conceal from pending
+    // until it leaves.
+    model.set_focus_within(false, true);
+    EXPECT(model.is_shown() && !model.conceal_is_pending());
+    model.pointer_moved(500, 400, false);
+    EXPECT(model.conceal_is_pending());
+    model.conceal_delay_elapsed(false);
+    EXPECT(!model.is_shown());
+
+    // Reporting the same focus twice changes nothing.
+    auto again = model_with_row();
+    again.set_focus_within(false, true);
+    EXPECT(!again.is_shown());
+
+    // A shown toolbar stays shown while a mouse button is down over it.
+    auto dragged = model_with_row();
+    dragged.pointer_moved(500, ROW.y, false);
+    dragged.pointer_moved(500, ROW.y + 10, true);
+    EXPECT(dragged.is_shown() && !dragged.conceal_is_pending());
+
+    // A conceal can't be pending without a pointer hold, so the delay elapsing does nothing.
+    auto idle = model_with_row();
+    idle.conceal_delay_elapsed(false);
+    EXPECT(!idle.is_shown());
+
+    // Moving the row (not emptying it) keeps the toolbar's state.
+    auto moved = model_with_row();
+    moved.pointer_moved(500, ROW.y, false);
+    moved.set_row({ .x = 0, .y = 0, .width = 100, .height = 44 });
+    EXPECT(moved.is_shown());
+    EXPECT(Row {}.is_empty() && (Row { .x = 0, .y = 0, .width = 10, .height = 0 }).is_empty());
+}
+
 namespace {
 
 struct FakeHandler final : public Superbird::CompactChromeCommandHandler {
@@ -237,6 +294,8 @@ int main()
     test_hover_reveal_off();
     test_empty_row_shows_nothing();
     test_toggle_action();
+    test_zone_edges();
+    test_focus_and_hover_edges();
     std::printf("All Compact Chrome unit tests passed!\n");
     return 0;
 }

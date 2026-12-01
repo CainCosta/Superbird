@@ -59,6 +59,8 @@ private:
     bool is_enabled() const;
     void install();
     void uninstall();
+    // Back to a hidden toolbar with no row, as before install().
+    void reset_reveal();
 
     void row_changed(QRect);
     void pointer_moved(QPointF global_position, bool button_is_down);

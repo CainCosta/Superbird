@@ -214,11 +214,18 @@ void CompactChromeModule::toggle()
     if (!is_enabled())
         return;
     m_toolbar_pinned = !m_toolbar_pinned;
-    if (m_toolbar_pinned) {
+    if (m_toolbar_pinned)
         uninstall();
-        return;
-    }
-    install();
+    else
+        install();
+}
+
+void CompactChromeModule::reset_reveal()
+{
+    m_row = {};
+    m_model = {};
+    m_progress = 0;
+    m_shown = false;
 }
 
 void CompactChromeModule::install()
@@ -229,10 +236,8 @@ void CompactChromeModule::install()
     auto& tab_widget = m_window.tab_widget();
     auto& toolbar = m_window.toolbar();
     m_host = new ToolbarHost(tab_widget);
-    m_model = {};
+    reset_reveal();
     m_model.set_hover_reveals(WindowHost::module_option_is_on(MODULE_ID, HOVER_REVEALS_OPTION));
-    m_progress = 0;
-    m_shown = false;
 
     m_conceal_timer = new QTimer(m_host);
     m_conceal_timer->setSingleShot(true);
@@ -282,10 +287,7 @@ void CompactChromeModule::uninstall()
     // NB: The toolbar goes back to its row before its host goes, which would take it along.
     m_window.tab_widget().set_toolbar_overlay_host(nullptr, {});
     delete m_host.data();
-    m_row = {};
-    m_model = {};
-    m_progress = 0;
-    m_shown = false;
+    reset_reveal();
 }
 
 void CompactChromeModule::row_changed(QRect row)

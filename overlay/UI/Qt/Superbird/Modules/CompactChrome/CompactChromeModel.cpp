@@ -77,9 +77,7 @@ void RevealModel::conceal_delay_elapsed(bool popup_is_open)
 
 void RevealModel::set_focus_within(bool focus_is_within, bool popup_is_open)
 {
-    if (m_row.is_empty())
-        return;
-    if (m_focus_hold == focus_is_within)
+    if (m_row.is_empty() || m_focus_hold == focus_is_within)
         return;
     m_focus_hold = focus_is_within;
     // Focus leaving for a popup of the toolbar's own (a menu, the downloads) keeps the toolbar down while it's open.
