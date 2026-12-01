@@ -1537,6 +1537,13 @@ void test_protocol_characterization()
     auto detail = OnePasswordParser::parse_item_detail(R"({"additional_information":"fallback","fields":[{"id":"password","type":"concealed","value":"p"},{"id":"PASSWORD","type":"CONCEALED","value":"q"},{"purpose":"notes","value":""}]})");
     assert(detail && detail->username == "fallback" && detail->password == "p" && !detail->notes.has_value());
 
+    // Device identifiers and Local Vault item ids: random, lowercase 8-4-4-4-12 hex.
+    auto uuid = random_uuid_string();
+    assert(uuid.size() == 36 && uuid[8] == '-' && uuid[13] == '-' && uuid[18] == '-' && uuid[23] == '-');
+    for (size_t i = 0; i < uuid.size(); ++i)
+        assert(uuid[i] == '-' ? (i == 8 || i == 13 || i == 18 || i == 23) : ((uuid[i] >= '0' && uuid[i] <= '9') || (uuid[i] >= 'a' && uuid[i] <= 'f')));
+    assert(random_uuid_string() != uuid);
+
     std::cout << "  [PASS] Protocol characterization (Bitwarden request shapes, canonical cipher JSON, JSON casing rules)\n";
 }
 

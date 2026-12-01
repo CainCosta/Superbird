@@ -186,18 +186,8 @@ std::string BitwardenProvider::ensure_device_identifier()
         m_store.set_meta_string(DEVICE_NS, "device_id", m_device_identifier);
         return m_device_identifier;
     }
-    uint8_t b[16] {};
-    random_bytes(b);
-    static constexpr char HEX[] = "0123456789abcdef";
-    std::string id;
-    for (int i = 0; i < 16; ++i) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            id.push_back('-');
-        id.push_back(HEX[(b[i] >> 4) & 0x0F]);
-        id.push_back(HEX[b[i] & 0x0F]);
-    }
-    m_device_identifier = id;
-    m_store.set_meta_string(DEVICE_NS, "device_id", id);
+    m_device_identifier = random_uuid_string();
+    m_store.set_meta_string(DEVICE_NS, "device_id", m_device_identifier);
     return m_device_identifier;
 }
 

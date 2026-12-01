@@ -190,10 +190,7 @@ bool LocalVaultProvider::setup_vault(std::string_view master_passphrase, bool en
     kdf_obj["parallelism"] = static_cast<int>(kdf->parallelism);
     kdf_obj["salt"] = to_qstr(base64_encode(kdf->salt));
 
-    QJsonObject wrap_obj;
-    wrap_obj["nonce"] = to_qstr(base64_encode(wrapped->nonce));
-    wrap_obj["ciphertext"] = to_qstr(base64_encode(wrapped->ciphertext));
-    wrap_obj["tag"] = to_qstr(base64_encode(wrapped->tag));
+    auto wrap_obj = sealed_blob_to_json(*wrapped);
 
     m_store.clear_local_vault_items();
     m_store.delete_meta(STORE_NS, "dek_check");
@@ -316,14 +313,10 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
     }
 
     auto kdf_doc = QJsonDocument::fromJson(QByteArray::fromStdString(*kdf_str)).object();
-    auto wrap_doc = QJsonDocument::fromJson(QByteArray::fromStdString(*wrap_str)).object();
-
     auto salt = base64_decode(from_qstr(kdf_doc["salt"].toString()));
-    auto nonce = base64_decode(from_qstr(wrap_doc["nonce"].toString()));
-    auto ct = base64_decode(from_qstr(wrap_doc["ciphertext"].toString()));
-    auto tag = base64_decode(from_qstr(wrap_doc["tag"].toString()));
+    auto wrapped = sealed_blob_from_json(*wrap_str);
 
-    if (!salt || salt->size() != 16 || !nonce || nonce->size() != 12 || !ct || !tag || tag->size() != 16) {
+    if (!salt || salt->size() != 16 || !wrapped) {
         m_last_error = "Corrupt vault key metadata.";
         if (callback)
             callback(false, m_last_error);
@@ -336,11 +329,6 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
     params.parallelism = static_cast<uint32_t>(kdf_doc["parallelism"].toInt(4));
     std::memcpy(params.salt.data(), salt->data(), 16);
 
-    LocalVaultSealedBlob wrapped;
-    std::memcpy(wrapped.nonce.data(), nonce->data(), 12);
-    wrapped.ciphertext = std::move(*ct);
-    std::memcpy(wrapped.tag.data(), tag->data(), 16);
-
     auto kek = LocalVaultCrypto::derive_kek(request.master_password, params);
     if (!kek) {
         m_last_error = "Failed to derive decryption key.";
@@ -349,7 +337,7 @@ void LocalVaultProvider::unlock(UnlockRequest const& request, StatusCallback cal
         return;
     }
 
-    auto dek = LocalVaultCrypto::unwrap_dek(kek->span(), wrapped);
+    auto dek = LocalVaultCrypto::unwrap_dek(kek->span(), *wrapped);
     kek->clear();
     if (!dek) {
         m_state = ProviderState::Locked;
@@ -746,18 +734,7 @@ std::optional<LocalVaultProvider::DecryptedItem> LocalVaultProvider::parse_item_
 
 std::string LocalVaultProvider::generate_item_id()
 {
-    uint8_t bytes[16] {};
-    random_bytes(bytes);
-    static constexpr char HEX[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(36);
-    for (int i = 0; i < 16; ++i) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            out.push_back('-');
-        out.push_back(HEX[(bytes[i] >> 4) & 0x0F]);
-        out.push_back(HEX[bytes[i] & 0x0F]);
-    }
-    return out;
+    return random_uuid_string();
 }
 
 }
