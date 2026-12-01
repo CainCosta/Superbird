@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 04:17:27 +0000
+Subject: [PATCH] LibWeb: Open JSON in Superbird's JSON viewer
+
+A JSON response in a tab's own page loads through Superbird's JSON
+viewer instead of as plain text. JSON in frames stays plain text.
+
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index a97f23ea0..28b7dc404 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -569,6 +569,8 @@ set(SOURCES
+     Layout/UpdateLayout.cpp
+     Layout/Viewport.cpp
+     Loader/ContentBlocker.cpp
++    Superbird/JsonDocument.cpp
++    Superbird/JsonView.cpp
+     Superbird/Markdown.cpp
+     Superbird/MarkdownDocument.cpp
+     Superbird/PasswordAutofill.cpp
+diff --git a/Libraries/LibWeb/DOM/DocumentLoading.cpp b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+index 53d7c8a87..62bdd2b20 100644
+--- a/Libraries/LibWeb/DOM/DocumentLoading.cpp
++++ b/Libraries/LibWeb/DOM/DocumentLoading.cpp
+@@ -45,6 +45,7 @@
+ #include <LibWeb/Loader/GeneratedPagesLoader.h>
+ #include <LibWeb/Namespace.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
++#include <LibWeb/Superbird/JsonDocument.h>
+ #include <LibWeb/Superbird/MarkdownDocument.h>
+ #include <LibWeb/WebIDL/CallbackType.h>
+ #include <LibWeb/XML/XMLDocumentBuilder.h>
+@@ -593,6 +594,13 @@ GC::Ptr<HTML::DocumentToCreate> load_document(GC::Ref<HTML::NavigationParams> na
+         }));
+     }
+ 
++    // Superbird: JSON in a tab's own page opens in the JSON viewer, with a tree, an indented view and the raw text.
++    if (type.is_json() && Superbird::shows_json_viewer(*navigation_params)) {
++        return HTML::DocumentToCreate::create(navigation_params, GC::create_function(GC::Heap::the(), GC::captures(type), [](auto& type, HTML::NavigationParams const& navigation_params) -> GC::Ref<DOM::Document> {
++            return Superbird::load_json_document(navigation_params, type).release_value_but_fixme_should_propagate_errors();
++        }));
++    }
++
+     // -> a JavaScript MIME type
+     // -> a JSON MIME type that is not an explicitly supported JSON MIME type
+     // -> "text/css"
