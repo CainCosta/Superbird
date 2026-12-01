@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 04:56:44 +0000
+Subject: [PATCH] LibGfx+LibCore+LibWeb: Decode HEIC and TIFF images with
+ ImageIO on macOS
+
+HEIC/HEIF and TIFF images go to macOS's ImageIO, after Ladybird's own
+decoders have passed on them. ImageIO is only used for those types, and
+the frame is drawn in sRGB with its orientation applied.
+
+The image decoder's sandbox lets it reach the video decoder, which
+ImageIO uses for HEIC's HEVC frames; without it those images come out
+blank.
+
+diff --git a/Libraries/LibCore/MimeData.cpp b/Libraries/LibCore/MimeData.cpp
+index 395654b3f..8852b22fd 100644
+--- a/Libraries/LibCore/MimeData.cpp
++++ b/Libraries/LibCore/MimeData.cpp
+@@ -60,6 +60,8 @@ static auto make_registered_mime_types()
+         { .name = "image/avif"sv, .common_extensions = { ".avif"sv } },
+         { .name = "image/bmp"sv, .common_extensions = { ".bmp"sv } },
+         { .name = "image/gif"sv, .common_extensions = { ".gif"sv } },
++        { .name = "image/heic"sv, .common_extensions = { ".heic"sv } },
++        { .name = "image/heif"sv, .common_extensions = { ".heif"sv, ".hif"sv } },
+         { .name = "image/j2c"sv, .common_extensions = { ".j2c"sv, ".j2k"sv } },
+         { .name = "image/jp2"sv, .common_extensions = { ".jp2"sv, ".jpf"sv, ".jpx"sv } },
+         { .name = "image/jpeg"sv, .common_extensions = { ".jpg"sv, ".jpeg"sv, ".jfif"sv } },
+diff --git a/Libraries/LibGfx/CMakeLists.txt b/Libraries/LibGfx/CMakeLists.txt
+index 82cdb699c..cc67f6730 100644
+--- a/Libraries/LibGfx/CMakeLists.txt
++++ b/Libraries/LibGfx/CMakeLists.txt
+@@ -45,6 +45,8 @@ set(SOURCES
+ 
+ if (APPLE)
+     list(APPEND SOURCES Font/TypefaceCoreText.cpp MetalContext.mm VideoSurfaceImage.mm)
++    # Superbird: HEIC/HEIF and TIFF images.
++    list(APPEND SOURCES ImageFormats/ImageIOLoader.mm)
+ endif()
+ 
+ if (HAS_DIRECTX)
+@@ -96,7 +98,7 @@ if (HAS_FONTCONFIG)
+ endif()
+ 
+ if (APPLE)
+-    target_link_libraries(LibGfx PRIVATE "-framework Metal" "-framework Accelerate" "-framework CoreFoundation" "-framework CoreGraphics" "-framework CoreText")
++    target_link_libraries(LibGfx PRIVATE "-framework Metal" "-framework Accelerate" "-framework CoreFoundation" "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO")
+ endif()
+ 
+ if (HAS_DIRECTX)
+diff --git a/Libraries/LibGfx/ImageFormats/ImageDecoder.cpp b/Libraries/LibGfx/ImageFormats/ImageDecoder.cpp
+index 9ff92c6ba..ce34c3315 100644
+--- a/Libraries/LibGfx/ImageFormats/ImageDecoder.cpp
++++ b/Libraries/LibGfx/ImageFormats/ImageDecoder.cpp
+@@ -14,6 +14,10 @@
+ #include <LibGfx/ImageFormats/PNGLoader.h>
+ #include <LibGfx/ImageFormats/WebPLoader.h>
+ 
++#ifdef AK_OS_MACOS
++#    include <LibGfx/ImageFormats/ImageIOLoader.h>
++#endif
++
+ namespace Gfx {
+ 
+ static ErrorOr<OwnPtr<ImageDecoderPlugin>> probe_and_sniff_for_appropriate_plugin(ReadonlyBytes bytes)
+@@ -31,7 +35,12 @@ static ErrorOr<OwnPtr<ImageDecoderPlugin>> probe_and_sniff_for_appropriate_plugi
+         { JPEGXLImageDecoderPlugin::sniff, JPEGXLImageDecoderPlugin::create },
+         { PNGImageDecoderPlugin::sniff, PNGImageDecoderPlugin::create },
+         { WebPImageDecoderPlugin::sniff, WebPImageDecoderPlugin::create },
+-        { AVIFImageDecoderPlugin::sniff, AVIFImageDecoderPlugin::create }
++        { AVIFImageDecoderPlugin::sniff, AVIFImageDecoderPlugin::create },
++#ifdef AK_OS_MACOS
++        // Superbird: HEIC/HEIF and TIFF through macOS's ImageIO. It comes last, so AVIF (which shares HEIF's container)
++        // stays with its own decoder.
++        { ImageIOImageDecoderPlugin::sniff, ImageIOImageDecoderPlugin::create },
++#endif
+     };
+ 
+     for (auto& plugin : s_initializers) {
+diff --git a/Libraries/LibWeb/HTML/SupportedImageTypes.cpp b/Libraries/LibWeb/HTML/SupportedImageTypes.cpp
+index b621459b9..67ddfef4f 100644
+--- a/Libraries/LibWeb/HTML/SupportedImageTypes.cpp
++++ b/Libraries/LibWeb/HTML/SupportedImageTypes.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/Platform.h>
+ #include <AK/Utf16View.h>
+ #include <LibWeb/HTML/SupportedImageTypes.h>
+ #include <LibWebCommon/MimeSniff/MimeType.h>
+@@ -32,7 +33,14 @@ bool is_supported_image_type(Utf16View type)
+         || essence == "image/apng"sv
+         || essence == "image/x-png"sv
+         || essence == "image/webp"sv
+-        || essence == "image/svg+xml"sv;
++        || essence == "image/svg+xml"sv
++#ifdef AK_OS_MACOS
++        // Superbird: decoded by macOS's ImageIO.
++        || essence == "image/heic"sv
++        || essence == "image/heif"sv
++        || essence == "image/tiff"sv
++#endif
++        ;
+ }
+ 
+ }
+diff --git a/Services/ImageDecoder/SandboxMacOS.cpp b/Services/ImageDecoder/SandboxMacOS.cpp
+index 78e77b730..6a2dd1ea0 100644
+--- a/Services/ImageDecoder/SandboxMacOS.cpp
++++ b/Services/ImageDecoder/SandboxMacOS.cpp
+@@ -26,7 +26,8 @@ ErrorOr<void> apply_sandbox(StringView mach_server_name)
+     return Sandbox::apply_macos_sandbox({
+         .paths = paths.span(),
+         .mach_server_name = mach_server_name,
+-        .system_services = Sandbox::SystemService::IOSurface,
++        // Superbird: HEIC images are decoded by ImageIO, which looks up the HEVC decoder through VideoToolbox.
++        .system_services = Sandbox::SystemService::IOSurface | Sandbox::SystemService::VideoDecoding,
+     });
+ }
+ 
