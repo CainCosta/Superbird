@@ -221,23 +221,26 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
     return std::nullopt;
 }
 
+// Whether a host names one site: a name with a dot, or localhost.
+static bool names_a_site(std::string_view host)
+{
+    while (host.ends_with("."))
+        host.remove_suffix(1);
+    // NB: "localhost" is one computer; another name without a dot ("com") may be a whole top-level domain.
+    if (host == "localhost")
+        return true;
+    if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
+        return false;
+    for (char c : host) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || static_cast<unsigned char>(c) >= 0x80))
+            return false;
+    }
+    return true;
+}
+
 std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite kind, std::string_view value)
 {
     static std::string const every_site = "A theme an AI makes must name its sites, not apply to every site. Use @-moz-document domain(\"example.com\").";
-    auto names_a_site = [](std::string_view host) {
-        while (host.ends_with("."))
-            host.remove_suffix(1);
-        // NB: "localhost" is one computer; another name without a dot ("com") may be a whole top-level domain.
-        if (host == "localhost")
-            return true;
-        if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
-            return false;
-        for (char c : host) {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || static_cast<unsigned char>(c) >= 0x80))
-                return false;
-        }
-        return true;
-    };
     switch (kind) {
     case AiThemeSite::Domain:
         if (!names_a_site(value))
@@ -332,6 +335,45 @@ bool is_public_web_address(std::string_view address)
     if (last_is_number)
         return is_plain_public_ipv4(host);
     return true;
+}
+
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite kind, std::string_view value, std::function<bool(std::string_view host)> const& is_public_suffix)
+{
+    static std::string const every_site = "A script an AI saves or switches on must name its sites, not run on every site. Use @match https://example.com/* (or *://*.example.com/*).";
+    // NB: An @include is matched as a wildcard over the whole address, so a * or ? in it can reach past its host
+    //     ("http*://example.com/*" runs on https://evil.com/?r=http://example.com/); only @match keeps to its host.
+    if (kind != AiScriptSite::Match)
+        return std::string("A script an AI saves or switches on names its sites with @match patterns, such as @match https://example.com/*, not @include or regular expressions.");
+    auto scheme_end = value.find("://");
+    if (scheme_end == std::string_view::npos)
+        return every_site;
+    auto rest = value.substr(scheme_end + 3);
+    auto path_start = rest.find('/');
+    if (path_start == std::string_view::npos)
+        return every_site;
+    auto host = rest.substr(0, path_start);
+    if (auto colon = host.rfind(':'); colon != std::string_view::npos)
+        host = host.substr(0, colon);
+    // NB: A leading "*." takes the site's subdomains, which are still that one site, unless what follows is a suffix
+    //     anyone can register under ("*.co.uk", "*.github.io"). A * anywhere else in the host matches nothing.
+    bool takes_subdomains = host.starts_with("*.");
+    if (takes_subdomains)
+        host.remove_prefix(2);
+    if (!names_a_site(host))
+        return every_site;
+    if (takes_subdomains) {
+        // NB: No top-level domain is all digits, so "*.0.1" is a piece of an IP address, which the suffix list does
+        //     not know and the matcher would take for every address ending in it (127.0.0.1, 192.168.0.1).
+        auto trimmed = host;
+        while (trimmed.ends_with("."))
+            trimmed.remove_suffix(1);
+        auto last_label = trimmed.substr(trimmed.rfind('.') + 1);
+        if (last_label.find_first_not_of("0123456789") == std::string_view::npos)
+            return every_site;
+        if (!is_public_suffix || is_public_suffix(host))
+            return every_site;
+    }
+    return std::nullopt;
 }
 
 }

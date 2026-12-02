@@ -11,6 +11,9 @@
 
 #include <QPointer>
 
+#include <optional>
+#include <string>
+
 class QAction;
 class QToolButton;
 class QWidget;
@@ -24,7 +27,7 @@ namespace Superbird {
 class ModuleRegistry;
 
 // AI: lets apps such as Claude Desktop, and the agents in its own pane, read the tabs of normal windows and click, type and open tabs in them through
-// one Model Context Protocol connection. It is off until the person turns it on, and each app asks first.
+// one Model Context Protocol connection. It is off until the person turns it on; then apps connect without asking.
 class AiModule final : public SuperbirdModule {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -49,6 +52,24 @@ public:
     // The brain button on the toolbar does the same.
     bool can_show_pane() const;
     void toggle_pane();
+
+    // The AI's own folder, where the agents in the pane work: the one set in Settings, or the system's place for an
+    // app's data (~/Library/Application Support/Superbird/AI on macOS, ~/.local/share/Superbird/AI on Linux).
+    static std::string ai_folder();
+    struct PreparedFolder {
+        std::string path;
+        // Whether Superbird's instructions for the agents are in it. They are not in a folder of the person's own.
+        bool has_instructions { false };
+    };
+    // Makes the folder if need be and, when the folder is Superbird's (the usual one, or one new or empty), writes
+    // Superbird's instructions for the agents in it (AGENTS.md, CLAUDE.md). Never in the home folder. Nothing, with the
+    // words to tell the person, when the folder cannot be made.
+    static std::optional<PreparedFolder> prepare_ai_folder(std::string& problem);
+    // Whether the agents in the pane run commands without asking. Off unless the person turns it on in Settings; even
+    // then, the browser and the files in the AI folder never ask.
+    static bool agents_run_freely();
+    // Sets the folder in Settings, as a folder picked in the pane does.
+    static void set_ai_folder(std::string const&);
 
 private:
     void update_pane_button();

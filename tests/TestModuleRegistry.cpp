@@ -198,6 +198,13 @@ static void test_settings_schema_and_action_lookup()
 
     EXPECT(module_settings_schema_json(ModuleInfo { .id = "x"sv, .name = "X"sv, .description = ""sv }) == R"({"options":[],"shortcuts":[]})");
 
+    // A text field carries what it shows while empty.
+    static constexpr ModuleOption text_field[] = {
+        { .id = "folder"sv, .label = "Folder"sv, .kind = ModuleOption::Kind::Text, .default_value = ""sv, .placeholder = [] { return "/home/a/AI"sv; } },
+    };
+    EXPECT(module_settings_schema_json(ModuleInfo { .id = "t"sv, .name = "T"sv, .description = ""sv, .options = { text_field, 1 } })
+        == R"({"options":[{"id":"folder","label":"Folder","description":"","kind":"text","default":"","placeholder":"/home/a/AI","choices":[]}],"shortcuts":[]})");
+
     static constexpr ModuleOption carried_over[] = {
         { .id = "level"sv, .label = "Level"sv, .default_value = "40"sv, .fallback_value = [] { return "60"sv; } },
     };

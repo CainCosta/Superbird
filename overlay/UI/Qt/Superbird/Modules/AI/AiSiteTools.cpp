@@ -5,7 +5,7 @@
  */
 
 // The tools of the connection that read, try and keep a person's themes and scripts (SUPE-4, piece 2). Themes save
-// without asking; scripts, which run code in the page on every visit, wait for the person's yes in Superbird.
+// without asking, and so do scripts: everything an AI keeps shows in Themes and Scripts, to switch off or roll back.
 
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
@@ -13,9 +13,9 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
 
 #ifdef SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS
+#    include <LibURL/PublicSuffixData.h>
 #    include <UI/Qt/BrowserWindow.h>
 #    include <UI/Qt/RemoteView.h>
-#    include <UI/Qt/Superbird/Core/Confirm.h>
 #    include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #    include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
@@ -23,15 +23,7 @@
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #    include <UI/Qt/Tab.h>
 
-#    include <QDialog>
-#    include <QDialogButtonBox>
-#    include <QFontDatabase>
-#    include <QLabel>
-#    include <QPlainTextEdit>
-#    include <QPushButton>
-#    include <QScreen>
 #    include <QTimer>
-#    include <QVBoxLayout>
 #    include <algorithm>
 
 #    include <memory>
@@ -65,8 +57,6 @@ using namespace SiteCustomizations;
 
 // How long a try stays on the page when nobody ends it.
 static constexpr int TRIAL_LIMIT_MS = 10 * 60'000;
-// How long the person has to answer the question about saving a script.
-static constexpr int SAVE_QUESTION_TIMEOUT_MS = 60'000;
 static constexpr int PROBE_TIMEOUT_MS = 8000;
 
 static char const* kind_word(Sc::Kind kind)
@@ -142,6 +132,42 @@ static std::optional<std::string> why_ai_theme_is_refused(Sc::Parsed const& pars
                 return problem;
         }
         if (auto problem = why_ai_theme_css_is_refused(section.css))
+            return problem;
+    }
+    return std::nullopt;
+}
+
+static constexpr size_t MAX_AI_SCRIPT_PATTERNS = 200;
+
+// Why an AI may not keep or switch on this script: one that runs on every site, or on sites it does not name. It saves
+// without asking, so it keeps to the sites it names, like an AI's theme.
+static std::optional<std::string> why_ai_script_is_refused(Sc::Parsed const& parsed)
+{
+    // NB: Every pattern is checked on every page load, so an AI's script keeps to a reasonable number of them, and to
+    //     none a regular expression it wrote could take the browser a long time to match.
+    if (parsed.includes.size() + parsed.excludes.size() > MAX_AI_SCRIPT_PATTERNS)
+        return "A script an AI makes can have at most " + std::to_string(MAX_AI_SCRIPT_PATTERNS) + " @match, @include and @exclude lines.";
+    // NB: A library is code from elsewhere that no one reads before it runs on every visit; an AI's script holds all
+    //     its code itself.
+    if (!parsed.requires_.empty())
+        return std::string("A script an AI saves has no @require: put the code it needs in the script itself.");
+    for (auto const& pattern : parsed.excludes) {
+        if (pattern.kind == Sc::PatternKind::Regex)
+            return std::string("A script an AI makes leaves out sites with @exclude-match or @exclude patterns, not regular expressions.");
+    }
+    auto is_public_suffix = [](std::string_view host) {
+        return URL::PublicSuffixData::is_matching_public_suffix(StringView { host.data(), host.size() }, URL::PublicSuffixData::IncludeStarRule::Yes);
+    };
+    if (parsed.includes.empty())
+        return why_ai_script_site_is_refused(AiScriptSite::Match, "", is_public_suffix);
+    for (auto const& pattern : parsed.includes) {
+        // NB: Every site is what a match pattern naming none would take.
+        if (pattern.kind == Sc::PatternKind::All)
+            return why_ai_script_site_is_refused(AiScriptSite::Match, "", is_public_suffix);
+        auto kind = pattern.kind == Sc::PatternKind::Match ? AiScriptSite::Match
+            : pattern.kind == Sc::PatternKind::Glob        ? AiScriptSite::Glob
+                                                            : AiScriptSite::Other;
+        if (auto problem = why_ai_script_site_is_refused(kind, pattern.value, is_public_suffix))
             return problem;
     }
     return std::nullopt;
@@ -431,112 +457,6 @@ void AiService::end_try(Done done)
 
 // MARK: Keeping
 
-// Asks the person, in the window they are using, before an AI keeps or switches on a script. It shows the sites, the
-// libraries and the whole file, which scrolls. The AI is answered as soon as the person answers, and told no if they do
-// not answer in time, when the question closes.
-void AiService::ask_about_script(std::string const& app_name, std::string const& question, Sc::Parsed const& parsed, std::string const& source, std::string const& accept_text, std::function<void()> go, Done done)
-{
-    auto* window = front_window();
-    if (!window) {
-        done(ToolResult::error("There is no normal window open to ask the person in."));
-        return;
-    }
-    std::string sites;
-    for (auto const& site : sites_of(parsed))
-        sites += (sites.empty() ? "" : ", ") + site;
-
-    auto* dialog = new QDialog(window);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QString("Let %1 use a script?").arg(QString::fromStdString(app_name)));
-    auto* layout = new QVBoxLayout(dialog);
-    auto add_text = [&](QString const& text, bool bold = false) {
-        auto* label = new QLabel(text);
-        label->setTextFormat(Qt::PlainText);
-        label->setWordWrap(true);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        if (bold) {
-            auto font = label->font();
-            font.setBold(true);
-            label->setFont(font);
-        }
-        layout->addWidget(label);
-    };
-    add_text(QString("%1 wants to %2 “%3”.").arg(QString::fromStdString(app_name), QString::fromStdString(question), QString::fromStdString(parsed.name)), true);
-    add_text(QString("It runs in the page, with the page's access, on: %1.").arg(QString::fromStdString(sites)));
-    if (!parsed.requires_.empty()) {
-        std::string libraries;
-        for (auto const& library : parsed.requires_)
-            libraries += "\n" + library;
-        add_text(QString("It also loads code from:%1").arg(QString::fromStdString(libraries)));
-    }
-    add_text("The whole file:");
-    // NB: The whole file, not an excerpt: what it does may be at its very end.
-    auto* code = new QPlainTextEdit(QString::fromStdString(source));
-    code->setReadOnly(true);
-    code->setLineWrapMode(QPlainTextEdit::NoWrap);
-    code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    layout->addWidget(code, 1);
-    add_text("You can switch it off or restore an earlier version in Themes and Scripts.");
-    auto* buttons = new QDialogButtonBox;
-    buttons->addButton(QDialogButtonBox::Cancel);
-    auto* accept = buttons->addButton(QString::fromStdString(accept_text), QDialogButtonBox::AcceptRole);
-    // NB: Cancel is the default, so Return does not run code the person has not read.
-    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-    accept->setAutoDefault(false);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    layout->addWidget(buttons);
-
-    // Fits the screen it is on, the smallest laptop screens included.
-    auto available = (window->screen() ? window->screen()->availableGeometry() : QRect(0, 0, 1024, 768));
-    dialog->resize(std::min(720, available.width() - 40), std::min(640, available.height() - 60));
-
-    auto settled = std::make_shared<bool>(false);
-    auto alive = call_alive();
-    QObject::connect(dialog, &QDialog::finished, this, [settled, alive, go = std::move(go), done](int result) {
-        if (*settled)
-            return;
-        *settled = true;
-        // NB: Stop, or the app going away, ends the call; an answer after that does nothing.
-        if (!alive())
-            return;
-        if (result == QDialog::Accepted)
-            go();
-        else
-            done(ToolResult::error("The person did not allow it, so nothing was saved. Do not ask again unless they ask you to."));
-    });
-    // NB: A window that closes takes its question with it, without an answer, so the AI is told here.
-    QObject::connect(dialog, &QObject::destroyed, this, [settled, alive, done] {
-        if (*settled)
-            return;
-        *settled = true;
-        if (!alive())
-            return;
-        done(ToolResult::error("The window the question was in closed before the person answered, so nothing was saved."));
-    });
-    QPointer<QDialog> question_dialog = dialog;
-    QTimer::singleShot(SAVE_QUESTION_TIMEOUT_MS, this, [question_dialog] {
-        // NB: Closed, so a Save pressed later cannot look as though it did something.
-        if (question_dialog)
-            question_dialog->reject();
-    });
-    // The question closes, unanswered, when the call ends some other way (Stop, the app going away).
-    auto watch = std::make_shared<std::function<void()>>();
-    *watch = [this, question_dialog, alive, weak_watch = std::weak_ptr(watch)] {
-        if (!question_dialog)
-            return;
-        if (!alive()) {
-            question_dialog->reject();
-            return;
-        }
-        if (auto watch = weak_watch.lock())
-            QTimer::singleShot(500, this, [watch] { (*watch)(); });
-    };
-    (*watch)();
-    dialog->show();
-    dialog->raise();
-}
-
 void AiService::save_customization(bool is_script, Json const& arguments, std::string const& app_name, Done done)
 {
     if (auto problem = site_module_problem()) {
@@ -551,17 +471,20 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
         done(ToolResult::error(parsed.error));
         return;
     }
-    if (!is_script) {
-        if (auto problem = why_ai_theme_is_refused(parsed)) {
-            done(ToolResult::error(*problem));
-            return;
-        }
+    if (auto problem = is_script ? why_ai_script_is_refused(parsed) : why_ai_theme_is_refused(parsed)) {
+        done(ToolResult::error(*problem));
+        return;
     }
     Libraries held;
     if (id) {
         auto const* item = Store::the().model().find(*id);
         if (!item || item->kind != kind) {
             done(ToolResult::error(std::string("There is no ") + kind_word(kind) + " with that id."));
+            return;
+        }
+        // NB: A script the person made, or changed last, is theirs: an AI does not put its own code in it.
+        if (is_script && !item->made_by.starts_with("ai:")) {
+            done(ToolResult::error("The person made or last changed this script, so an AI does not replace it. Save a new script with another @name, or ask the person to change theirs."));
             return;
         }
         held = item->libraries;
@@ -610,14 +533,12 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             return;
         }
     }
-    if (!is_script) {
-        save();
-        return;
-    }
-    ask_about_script(app_name, id ? "change the script" : "save the script", parsed, source, "Save script", std::move(save), done);
+    // NB: Saved without asking, like a theme: everything an AI keeps shows in Themes and Scripts, where the person can
+    //     switch it off or restore an earlier version.
+    save();
 }
 
-void AiService::set_customization_enabled(Json const& arguments, std::string const& app_name, Done done)
+void AiService::set_customization_enabled(Json const& arguments, Done done)
 {
     if (auto problem = site_module_problem()) {
         done(ToolResult::error(*problem));
@@ -630,24 +551,14 @@ void AiService::set_customization_enabled(Json const& arguments, std::string con
         done(ToolResult::error("There is no theme or script with that id."));
         return;
     }
-    auto shown_source = item->source;
-    auto apply = [id, enabled, done, shown_source] {
-        // NB: The person allowed the file they were shown; if it changed meanwhile, nothing is switched on.
-        auto const* now = Store::the().model().find(id);
-        if (!now) {
-            done(ToolResult::error("That theme or script was deleted while the person was asked."));
-            return;
-        }
-        if (enabled && now->source != shown_source) {
-            done(ToolResult::error("It changed while the person was asked, so it was not switched on."));
-            return;
-        }
-        Store::the().set_enabled(id, enabled);
-        done(ToolResult::text(enabled ? "Switched on." : "Switched off."));
-    };
+    // NB: Only the person switches a script on: one that is off may be one they switched off.
+    if (enabled && !item->enabled && item->kind == Sc::Kind::Script) {
+        done(ToolResult::error("Only the person switches a script on, in Themes and Scripts. Tell them which one and why."));
+        return;
+    }
     // NB: A theme an AI switches on keeps to the rules of one it saves, so a theme the person switched off that loads
     //     from the network, or applies everywhere, stays off unless they switch it on themselves.
-    if (enabled && item->kind == Sc::Kind::Theme && !item->enabled) {
+    if (enabled && !item->enabled) {
         auto parsed = Sc::parse(Sc::Kind::Theme, item->source);
         auto problem = parsed.error.empty() ? why_ai_theme_is_refused(parsed) : std::optional<std::string>(parsed.error);
         if (problem) {
@@ -655,13 +566,8 @@ void AiService::set_customization_enabled(Json const& arguments, std::string con
             return;
         }
     }
-    // Switching a script on starts code running on every visit, so it asks like saving one does.
-    if (enabled && item->kind == Sc::Kind::Script && !item->enabled) {
-        auto parsed = Sc::parse(Sc::Kind::Script, item->source);
-        ask_about_script(app_name, "switch on the script", parsed, item->source, "Switch on", std::move(apply), done);
-        return;
-    }
-    apply();
+    Store::the().set_enabled(id, enabled);
+    done(ToolResult::text(enabled ? "Switched on." : "Switched off."));
 }
 
 bool AiService::run_site_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
@@ -687,7 +593,7 @@ bool AiService::run_site_tool(std::string const& name, Json const& arguments, st
     else if (name == "save_script")
         save_customization(true, arguments, app_name, std::move(done));
     else if (name == "set_enabled")
-        set_customization_enabled(arguments, app_name, std::move(done));
+        set_customization_enabled(arguments, std::move(done));
     else
         return false;
     return true;

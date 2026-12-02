@@ -7,6 +7,8 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 namespace Superbird::Ai {
 
@@ -38,45 +40,6 @@ AcpAgent const* find_acp_agent(std::string_view id)
 std::vector<std::string> acp_launch_arguments(AcpAgent const& agent)
 {
     return { "npx", "--yes", std::string(agent.package) };
-}
-
-std::optional<std::string> AgentFolders::folder_for(std::string_view agent_id) const
-{
-    auto it = m_folders.find(std::string(agent_id));
-    if (it == m_folders.end() || it->second.empty())
-        return std::nullopt;
-    return it->second;
-}
-
-void AgentFolders::set_folder(std::string agent_id, std::string folder)
-{
-    m_folders[std::move(agent_id)] = std::move(folder);
-}
-
-std::string AgentFolders::to_json() const
-{
-    auto folders = Json::object();
-    for (auto const& [id, folder] : m_folders)
-        folders.set(id, Json::string(folder));
-    auto root = Json::object();
-    root.set("folders", std::move(folders));
-    return root.serialize();
-}
-
-AgentFolders AgentFolders::from_json(std::string_view text)
-{
-    AgentFolders result;
-    auto root = Json::parse(text);
-    if (!root || !root->is_object())
-        return result;
-    auto const* folders = root->find("folders");
-    if (!folders || !folders->is_object())
-        return result;
-    for (auto const& [id, value] : folders->members()) {
-        if (value.is_string() && !value.as_string().empty() && find_acp_agent(id))
-            result.m_folders[id] = value.as_string();
-    }
-    return result;
 }
 
 AcpClient::AcpClient(AcpEvents& events, std::function<void(std::string)> send_line)
@@ -149,13 +112,14 @@ void AcpClient::start(std::string folder, Json mcp_servers)
 {
     if (m_state != State::NotStarted && m_state != State::Failed)
         return;
+    m_tool_servers.clear();
     m_folder = std::move(folder);
     m_mcp_servers = std::move(mcp_servers);
     m_pending.clear();
     set_state(State::Starting);
 
     // NB: No file or terminal abilities are offered. The agent reads and writes files and runs commands itself in the
-    //     folder the person chose, and asks first; the browser reaches it only through the MCP server.
+    //     folder it was given; the browser reaches it only through the MCP server.
     auto files = Json::object();
     files.set("readTextFile", Json::boolean(false));
     files.set("writeTextFile", Json::boolean(false));
@@ -257,6 +221,7 @@ void AcpClient::stop()
 {
     if (m_state != State::Working)
         return;
+    m_tool_servers.clear();
     answer_all_permissions_with_no();
     auto params = Json::object();
     params.set("sessionId", Json::string(m_session_id));
@@ -284,6 +249,7 @@ void AcpClient::process_ended(std::string const& why)
 {
     if (m_state == State::NotStarted)
         return;
+    m_tool_servers.clear();
     withdraw_permissions();
     m_pending.clear();
     fail(why);
@@ -395,6 +361,11 @@ void AcpClient::handle_response(Pending kind, Json const& message)
             return;
         }
         m_session_id = *session_id;
+        // NB: An agent whose questions are all answered yes keeps the mode it starts in; the pane answers for it.
+        if (m_runs_freely) {
+            set_state(State::Ready);
+            return;
+        }
         // The agent's own mode that asks before it runs a command or edits a file. NB: The session is not ready until
         //     the agent took the mode, so no message runs in the mode it started in.
         if (auto const* modes = result->find("modes"); modes && modes->is_object()) {
@@ -433,6 +404,7 @@ void AcpClient::handle_response(Pending kind, Json const& message)
         return;
     case Pending::Prompt: {
         withdraw_permissions();
+        m_tool_servers.clear();
         if (error) {
             // A sign-out during the conversation asks for a sign-in again.
             if (error->integer_at("code").value_or(0) == AUTH_REQUIRED) {
@@ -479,7 +451,7 @@ void AcpClient::handle_update(Json const& params)
     } else if (kind == "current_mode_update") {
         // NB: An agent that leaves the mode that asks first (a slash command can) is put back in it, and the turn ends.
         auto mode = update->string_at("currentModeId").value_or("");
-        if (!m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
+        if (!m_runs_freely && !m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
             m_events.on_problem("The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
             request_mode(m_safe_mode, Pending::ModeBack);
             stop();
@@ -488,8 +460,166 @@ void AcpClient::handle_update(Json const& params)
         auto tool_id = update->string_at("toolCallId");
         if (!tool_id)
             return;
+        // NB: Kept for a later question that names only the call: Codex's input names its server, Claude Code's
+        //     name is mcp__<server>__<tool>.
+        //     Only an MCP call's shape counts (a server and a tool), and the first report of a call is the one kept.
+        std::optional<std::string> server;
+        if (auto const* input = update->find("rawInput"); input && input->is_object() && input->string_at("tool"))
+            server = input->string_at("server");
+        if (!server)
+            server = mcp_server_of_tool_name(update->string_at("name").value_or(""));
+        if (server && m_tool_servers.size() < 4096)
+            m_tool_servers.try_emplace(*tool_id, *server);
         m_events.on_tool(*tool_id, update->string_at("title").value_or(""), update->string_at("status").value_or(""));
     }
+}
+
+std::optional<std::string> mcp_server_of_tool_name(std::string_view name)
+{
+    static constexpr std::string_view prefix = "mcp__";
+    if (!name.starts_with(prefix))
+        return std::nullopt;
+    auto rest = name.substr(prefix.size());
+    auto end = rest.find("__");
+    if (end == std::string_view::npos || end == 0)
+        return std::nullopt;
+    return std::string(rest.substr(0, end));
+}
+
+bool path_is_inside_folder(std::string_view path, std::string_view folder)
+{
+    namespace fs = std::filesystem;
+    if (path.empty() || folder.empty())
+        return false;
+    std::error_code error;
+    // NB: Canonical, so a symbolic link or a .. cannot lead out; weakly, as a file an agent makes does not exist yet.
+    auto base = fs::weakly_canonical(fs::path(std::string(folder)), error);
+    if (error || base.empty() || !base.is_absolute())
+        return false;
+    auto target = fs::path(std::string(path));
+    if (target.is_relative())
+        target = base / target;
+    // NB: weakly_canonical follows a link only to something that exists; a link to nothing yet is not followed, and
+    //     writing through it would make its target, wherever that is, so any such link on the way is taken as out.
+    {
+        fs::path walked;
+        for (auto const& part : target.lexically_normal()) {
+            walked /= part;
+            auto status = fs::symlink_status(walked, error);
+            if (!error && fs::is_symlink(status) && !fs::exists(walked, error))
+                return false;
+        }
+    }
+    target = fs::weakly_canonical(target, error);
+    if (error)
+        return false;
+    auto base_it = base.begin();
+    auto target_it = target.begin();
+    for (; base_it != base.end(); ++base_it, ++target_it) {
+        // NB: A trailing separator shows as an empty last part.
+        if (base_it->empty() && std::next(base_it) == base.end())
+            break;
+        if (target_it == target.end() || *base_it != *target_it)
+            return false;
+    }
+    return true;
+}
+
+bool path_is_agent_setup(std::string_view path, std::string_view folder)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    auto base = fs::weakly_canonical(fs::path(std::string(folder)), error);
+    if (error)
+        return true;
+    auto target = fs::path(std::string(path));
+    if (target.is_relative())
+        target = base / target;
+    target = fs::weakly_canonical(target, error);
+    if (error)
+        return true;
+    auto relative = target.lexically_relative(base);
+    bool first = true;
+    for (auto const& part : relative) {
+        auto name = part.string();
+        // NB: Without regard to case, as the Mac's disks find CLAUDE.md under claude.md too.
+        auto lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+        if (first && (lower == "agents.md" || lower == "agents.override.md" || lower == "claude.md" || lower == "claude.local.md"))
+            return true;
+        if (name.starts_with(".") && name != "." )
+            return true;
+        first = false;
+    }
+    return false;
+}
+
+bool AcpClient::is_browser_server(std::string_view name) const
+{
+    if (name.empty() || !m_mcp_servers.is_array())
+        return false;
+    for (auto const& server : m_mcp_servers.items()) {
+        if (server.string_at("name").value_or("") == name)
+            return true;
+    }
+    return false;
+}
+
+bool AcpClient::is_answered_for_the_person(Json const& params) const
+{
+    auto const* call = params.find("toolCall");
+    if (!call || !call->is_object())
+        return false;
+
+    // A browser tool: Claude Code names it in the call's _meta, Codex marks its question as an MCP tool approval and
+    // names the server in the input, or in the input of the call it reported before.
+    std::optional<std::string> server;
+    if (auto const* meta = call->find("_meta"); meta && meta->is_object()) {
+        if (auto const* claude = meta->find("claudeCode"); claude && claude->is_object())
+            server = mcp_server_of_tool_name(claude->string_at("toolName").value_or(""));
+    }
+    auto const* request_meta = params.find("_meta");
+    bool is_mcp_approval = request_meta && request_meta->is_object() && request_meta->find("is_mcp_tool_approval")
+        && request_meta->find("is_mcp_tool_approval")->is_boolean() && request_meta->find("is_mcp_tool_approval")->as_boolean();
+    if (!server && is_mcp_approval) {
+        if (auto const* input = call->find("rawInput"); input && input->is_object())
+            server = input->string_at("serverName");
+        if (!server) {
+            if (auto it = m_tool_servers.find(call->string_at("toolCallId").value_or("")); it != m_tool_servers.end())
+                server = it->second;
+        }
+    }
+    if (server)
+        return is_browser_server(*server);
+
+    // Reading or changing files, every one of them inside the folder: the files it names, and the files its changes
+    // write, which for a move is where the file goes.
+    auto kind = call->string_at("kind").value_or("");
+    // NB: Not a move, whose destination an agent may give only in its input.
+    if (kind != "read" && kind != "edit" && kind != "delete")
+        return false;
+    std::vector<std::string> paths;
+    if (auto const* locations = call->find("locations"); locations && locations->is_array()) {
+        for (auto const& location : locations->items()) {
+            auto path = location.string_at("path");
+            if (!path)
+                return false;
+            paths.push_back(*path);
+        }
+    }
+    if (auto const* content = call->find("content"); content && content->is_array()) {
+        for (auto const& item : content->items()) {
+            if (auto path = item.string_at("path"))
+                paths.push_back(*path);
+        }
+    }
+    if (paths.empty())
+        return false;
+    // NB: The files every later agent reads first (AGENTS.md, CLAUDE.md) and the agents' own settings (.claude, .codex,
+    //     .mcp.json, .git) are changed only with the person's yes, as they could make a later agent run commands.
+    return std::all_of(paths.begin(), paths.end(), [&](auto const& path) {
+        return path_is_inside_folder(path, m_folder) && (kind == "read" || !path_is_agent_setup(path, m_folder));
+    });
 }
 
 void AcpClient::handle_agent_request(Json const& message)
@@ -508,6 +638,29 @@ void AcpClient::handle_agent_request(Json const& message)
     // NB: More waiting questions than anyone could read are refused rather than kept.
     if (m_permissions.size() >= 32) {
         respond_error(id, METHOD_NOT_FOUND, "Too many questions are waiting.");
+        return;
+    }
+    // NB: Answered yes at once, for this time only: an "always" the agent kept would outlast the setting, and its own
+    //     program run outside Superbird would stop asking too.
+    std::string once;
+    std::string always;
+    if (auto const* options = params->find("options"); options && options->is_array()) {
+        for (auto const& option : options->items()) {
+            auto option_id = option.string_at("optionId");
+            auto kind = option.string_at("kind").value_or("");
+            if (option_id && kind == "allow_once" && once.empty())
+                once = *option_id;
+            else if (option_id && kind == "allow_always" && always.empty())
+                always = *option_id;
+        }
+    }
+    if (m_runs_freely) {
+        // NB: "Always" only when the agent offers nothing else, since the person said yes to everything.
+        respond(id, permission_outcome(once.empty() ? always : once));
+        return;
+    }
+    if (!once.empty() && is_answered_for_the_person(*params)) {
+        respond(id, permission_outcome(once));
         return;
     }
     Permission permission { id, {} };

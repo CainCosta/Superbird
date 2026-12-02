@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,7 +18,7 @@ namespace Superbird::Ai {
 inline constexpr std::string_view TAB_NOT_AVAILABLE = "That tab is not available.";
 inline constexpr std::string_view ADDRESS_NOT_AVAILABLE = "That address is not available to AI. Only web pages (http and https), about:blank and the new tab page can be opened.";
 inline constexpr std::string_view AI_IS_OFF = "AI is turned off in Superbird, or Superbird is not running. Turn AI on in Superbird settings, in the Superbird section.";
-inline constexpr std::string_view APP_NOT_ALLOWED = "The person using Superbird did not allow this app to use their tabs.";
+inline constexpr std::string_view APP_NOT_ALLOWED = "Superbird could not tell which program started this connection, so it does not answer it.";
 inline constexpr std::string_view PASSWORD_FIELD_REFUSED = "That is a password field. Password fields are off limits to AI; ask the person to sign in themselves.";
 inline constexpr std::string_view STOPPED_BY_USER = "The person using Superbird pressed Stop.";
 
@@ -58,6 +59,20 @@ enum class AiThemeSite {
 // domain("com") or a url-prefix("https://") could apply to every site, and a regular expression an AI wrote could also
 // take the browser a long time to match.
 std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite, std::string_view value);
+
+// How a script names a site it runs on: an @match pattern, an @include with * wildcards, or anything else (a regular
+// expression, or every site).
+enum class AiScriptSite {
+    Match,
+    Glob,
+    Other,
+};
+
+// Nothing when a script an AI saves or switches on may run on the sites one of its includes names, otherwise why not.
+// A script saves without asking and runs on every visit to its sites, so it must name them with @match:
+// "*://*.example.com/*" is taken, while "*://*/*", "https://*/*", "*://*.co.uk/*" (a suffix, by `is_public_suffix`),
+// any @include and regular expressions could run it on sites it does not name.
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite, std::string_view value, std::function<bool(std::string_view host)> const& is_public_suffix);
 
 // Whether an address is a web address on the public internet, by its scheme and host: https, and not the computer
 // itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.
