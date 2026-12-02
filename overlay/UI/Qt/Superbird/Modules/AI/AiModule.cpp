@@ -215,7 +215,7 @@ std::optional<std::string> AiModule::prepare_ai_folder(std::string& problem)
         QSaveFile file(file_path);
         auto const& text = Ai::agent_instructions();
         if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) < 0 || !file.commit())
-            dbgln("AI: could not write {} in the AI folder", name);
+            dbgln("AI: could not write {} in the AI folder", StringView { name.data(), name.size() });
     }
     return folder;
 }
