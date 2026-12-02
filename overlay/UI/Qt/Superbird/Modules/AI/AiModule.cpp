@@ -262,8 +262,11 @@ static bool take_button_press(StringView button_id)
     auto stored = WindowHost::stored_module_option(AiModule::MODULE_ID, button_id);
     auto value = stored.has_value() ? Ai::to_std(*stored) : std::string();
     auto [entry, is_new] = seen.try_emplace(std::string(button_id.characters_without_null_termination(), button_id.length()), value);
-    if (is_new || entry->second == value)
+    // NB: A value that went away, as when settings are replaced, is no press.
+    if (is_new || entry->second == value || value.empty()) {
+        entry->second = std::move(value);
         return false;
+    }
     entry->second = std::move(value);
     return true;
 }
@@ -425,6 +428,14 @@ void AiModule::choose_ai_folder()
     auto chosen = QFileDialog::getExistingDirectory(QApplication::activeWindow(), "AI folder", QString::fromStdString(ai_folder()));
     if (chosen.isEmpty())
         return;
+    // NB: Agents use the AI folder's files without asking, so the root, the home folder or a folder that holds it is
+    //     refused here, where the person can pick again, rather than quietly swapped for the usual place later.
+    auto real = QDir(chosen).canonicalPath();
+    auto home = QDir(QDir::homePath()).canonicalPath();
+    if (real.isEmpty() || real == "/" || real.compare(home, Qt::CaseInsensitive) == 0 || home.startsWith(real + "/", Qt::CaseInsensitive)) {
+        QMessageBox::warning(QApplication::activeWindow(), "AI folder", "Agents use the AI folder's files without asking, so it cannot be your home folder, a folder that holds it, or the whole disk. Pick another folder.");
+        return;
+    }
     // NB: Every window's pane follows the setting through on_settings_changed(), and about:settings shows it.
     set_ai_folder(chosen.toStdString());
 }

@@ -1707,7 +1707,7 @@ private:
                 orb = OrbState::Reasoning;
                 break;
             case Phase::Tool:
-                status = conversation.tool_title.isEmpty() ? QStringLiteral("Working") : conversation.tool_title;
+                status = conversation.tool_title.isEmpty() || !AiModule::shows_tool_calls() ? QStringLiteral("Working") : conversation.tool_title;
                 orb = OrbState::Working;
                 break;
             case Phase::Answering:
