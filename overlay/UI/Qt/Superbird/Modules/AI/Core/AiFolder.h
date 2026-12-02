@@ -29,8 +29,8 @@ enum class FolderPlatform : uint8_t {
 // ~/.local/share/Superbird/AI) elsewhere. An XDG_DATA_HOME that is not an absolute path is ignored, as the rules say.
 std::string default_ai_folder(FolderPlatform, std::string_view home, std::string_view xdg_data_home);
 
-// The folder to use: the one the person set, with a leading ~ for their home, or the default when they set none or
-// set one that is not an absolute path.
+// The folder to use: the one the person set, with a leading ~ for their home, or the default when they set none, or set
+// one that is not an absolute path, the root, their home or a folder that holds it, or a path with . or .. in it.
 std::string resolve_ai_folder(std::string_view chosen, std::string_view home, std::string const& default_folder);
 
 // The files the agents read their instructions from when they start in the folder: AGENTS.md (Codex and most other

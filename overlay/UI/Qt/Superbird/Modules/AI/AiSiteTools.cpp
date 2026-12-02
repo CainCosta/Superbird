@@ -147,6 +147,10 @@ static std::optional<std::string> why_ai_script_is_refused(Sc::Parsed const& par
     //     none a regular expression it wrote could take the browser a long time to match.
     if (parsed.includes.size() + parsed.excludes.size() > MAX_AI_SCRIPT_PATTERNS)
         return "A script an AI makes can have at most " + std::to_string(MAX_AI_SCRIPT_PATTERNS) + " @match, @include and @exclude lines.";
+    // NB: A library is code from elsewhere that no one reads before it runs on every visit; an AI's script holds all
+    //     its code itself.
+    if (!parsed.requires_.empty())
+        return std::string("A script an AI saves has no @require: put the code it needs in the script itself.");
     for (auto const& pattern : parsed.excludes) {
         if (pattern.kind == Sc::PatternKind::Regex)
             return std::string("A script an AI makes leaves out sites with @exclude-match or @exclude patterns, not regular expressions.");
@@ -478,6 +482,11 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             done(ToolResult::error(std::string("There is no ") + kind_word(kind) + " with that id."));
             return;
         }
+        // NB: A script the person made, or changed last, is theirs: an AI does not put its own code in it.
+        if (is_script && !item->made_by.starts_with("ai:")) {
+            done(ToolResult::error("The person made or last changed this script, so an AI does not replace it. Save a new script with another @name, or ask the person to change theirs."));
+            return;
+        }
         held = item->libraries;
     } else if (auto const* existing = Store::the().model().find_by_identity(kind, parsed.name, parsed.name_space)) {
         // NB: Saving a new file with the name of one the person keeps would replace it; that takes its id, on purpose.
@@ -542,16 +551,18 @@ void AiService::set_customization_enabled(Json const& arguments, Done done)
         done(ToolResult::error("There is no theme or script with that id."));
         return;
     }
+    // NB: Only the person switches a script on: one that is off may be one they switched off.
+    if (enabled && !item->enabled && item->kind == Sc::Kind::Script) {
+        done(ToolResult::error("Only the person switches a script on, in Themes and Scripts. Tell them which one and why."));
+        return;
+    }
     // NB: A theme an AI switches on keeps to the rules of one it saves, so a theme the person switched off that loads
     //     from the network, or applies everywhere, stays off unless they switch it on themselves.
-    //     A script keeps to the rules of one an AI saves in the same way.
     if (enabled && !item->enabled) {
-        auto parsed = Sc::parse(item->kind, item->source);
-        auto problem = !parsed.error.empty() ? std::optional<std::string>(parsed.error)
-            : item->kind == Sc::Kind::Theme  ? why_ai_theme_is_refused(parsed)
-                                             : why_ai_script_is_refused(parsed);
+        auto parsed = Sc::parse(Sc::Kind::Theme, item->source);
+        auto problem = parsed.error.empty() ? why_ai_theme_is_refused(parsed) : std::optional<std::string>(parsed.error);
         if (problem) {
-            done(ToolResult::error(std::string("This ") + kind_word(item->kind) + " can be switched on only by the person, in Themes and Scripts: " + *problem));
+            done(ToolResult::error("This theme can be switched on only by the person, in Themes and Scripts: " + *problem));
             return;
         }
     }

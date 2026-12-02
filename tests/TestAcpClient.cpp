@@ -462,7 +462,14 @@ void test_the_ai_folder()
     EXPECT(resolve_ai_folder("", "/home/caio", fallback) == fallback);
     EXPECT(resolve_ai_folder("  ", "/home/caio", fallback) == fallback);
     EXPECT(resolve_ai_folder("relative/path", "/home/caio", fallback) == fallback);
-    EXPECT(resolve_ai_folder("~", "/home/caio", fallback) == "/home/caio");
+    // Never the whole disk, the home folder or a folder above it, or a path that climbs.
+    EXPECT(resolve_ai_folder("~", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("~/", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("/", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("/home", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("/home/caio/", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("~/AI/../..", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("/home/caio2", "/home/caio", fallback) == "/home/caio2");
     EXPECT(resolve_ai_folder(" ~/Documents/AI/ ", "/home/caio", fallback) == "/home/caio/Documents/AI");
     EXPECT(resolve_ai_folder("/srv/ai", "/home/caio", fallback) == "/srv/ai");
 
@@ -570,6 +577,16 @@ void test_browser_and_ai_folder_never_ask()
     EXPECT(asks(h, 15, R"({"toolCallId":"e8","kind":"edit","locations":[{"path":"/Users/someone/AI/a"}],"content":[{"type":"diff","path":"/Users/someone/b","oldText":"","newText":""}]})"));
     EXPECT(asks(h, 16, R"({"toolCallId":"e9","kind":"edit"})"));
     EXPECT(asks(h, 17, R"({"toolCallId":"e10","kind":"fetch","locations":[{"path":"/Users/someone/AI/a"}]})"));
+    // The agents' setup in the folder asks before it changes: what every later agent reads first, and dot folders.
+    EXPECT(asks(h, 18, R"({"toolCallId":"e11","kind":"edit","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
+    EXPECT(asks(h, 19, R"({"toolCallId":"e12","kind":"edit","locations":[{"path":"AGENTS.md"}]})"));
+    EXPECT(asks(h, 20, R"({"toolCallId":"e13","kind":"edit","locations":[{"path":"/Users/someone/AI/.claude/settings.json"}]})"));
+    EXPECT(asks(h, 21, R"({"toolCallId":"e14","kind":"delete","locations":[{"path":"/Users/someone/AI/notes/.git/config"}]})"));
+    EXPECT(!asks(h, 22, R"({"toolCallId":"e15","kind":"read","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
+    EXPECT(!asks(h, 23, R"({"toolCallId":"e16","kind":"edit","locations":[{"path":"/Users/someone/AI/notes/CLAUDE.md"}]})"));
+    // A tool call that is not an MCP call does not lend its input's server to a later question.
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"x5","title":"ls","kind":"execute","rawInput":{"command":"ls","server":"superbird"}}}})");
+    EXPECT(asks(h, 24, R"({"toolCallId":"x5","kind":"execute"})", R"({"is_mcp_tool_approval":true})"));
     EXPECT(h.events.problems.empty());
 
     // The agent is kept in its mode that asks first.

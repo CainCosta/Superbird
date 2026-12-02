@@ -112,6 +112,7 @@ void AcpClient::start(std::string folder, Json mcp_servers)
 {
     if (m_state != State::NotStarted && m_state != State::Failed)
         return;
+    m_tool_servers.clear();
     m_folder = std::move(folder);
     m_mcp_servers = std::move(mcp_servers);
     m_pending.clear();
@@ -220,6 +221,7 @@ void AcpClient::stop()
 {
     if (m_state != State::Working)
         return;
+    m_tool_servers.clear();
     answer_all_permissions_with_no();
     auto params = Json::object();
     params.set("sessionId", Json::string(m_session_id));
@@ -247,6 +249,7 @@ void AcpClient::process_ended(std::string const& why)
 {
     if (m_state == State::NotStarted)
         return;
+    m_tool_servers.clear();
     withdraw_permissions();
     m_pending.clear();
     fail(why);
@@ -459,13 +462,14 @@ void AcpClient::handle_update(Json const& params)
             return;
         // NB: Kept for a later question that names only the call: Codex's input names its server, Claude Code's
         //     name is mcp__<server>__<tool>.
+        //     Only an MCP call's shape counts (a server and a tool), and the first report of a call is the one kept.
         std::optional<std::string> server;
-        if (auto const* input = update->find("rawInput"); input && input->is_object())
+        if (auto const* input = update->find("rawInput"); input && input->is_object() && input->string_at("tool"))
             server = input->string_at("server");
         if (!server)
             server = mcp_server_of_tool_name(update->string_at("name").value_or(""));
         if (server && m_tool_servers.size() < 4096)
-            m_tool_servers[*tool_id] = *server;
+            m_tool_servers.try_emplace(*tool_id, *server);
         m_events.on_tool(*tool_id, update->string_at("title").value_or(""), update->string_at("status").value_or(""));
     }
 }
@@ -508,6 +512,32 @@ bool path_is_inside_folder(std::string_view path, std::string_view folder)
             return false;
     }
     return true;
+}
+
+bool path_is_agent_setup(std::string_view path, std::string_view folder)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    auto base = fs::weakly_canonical(fs::path(std::string(folder)), error);
+    if (error)
+        return true;
+    auto target = fs::path(std::string(path));
+    if (target.is_relative())
+        target = base / target;
+    target = fs::weakly_canonical(target, error);
+    if (error)
+        return true;
+    auto relative = target.lexically_relative(base);
+    bool first = true;
+    for (auto const& part : relative) {
+        auto name = part.string();
+        if (first && (name == "AGENTS.md" || name == "CLAUDE.md"))
+            return true;
+        if (name.starts_with(".") && name != "." )
+            return true;
+        first = false;
+    }
+    return false;
 }
 
 bool AcpClient::is_browser_server(std::string_view name) const
@@ -570,7 +600,11 @@ bool AcpClient::is_answered_for_the_person(Json const& params) const
     }
     if (paths.empty())
         return false;
-    return std::all_of(paths.begin(), paths.end(), [&](auto const& path) { return path_is_inside_folder(path, m_folder); });
+    // NB: The files every later agent reads first (AGENTS.md, CLAUDE.md) and the agents' own settings (.claude, .codex,
+    //     .mcp.json, .git) are changed only with the person's yes, as they could make a later agent run commands.
+    return std::all_of(paths.begin(), paths.end(), [&](auto const& path) {
+        return path_is_inside_folder(path, m_folder) && (kind == "read" || !path_is_agent_setup(path, m_folder));
+    });
 }
 
 void AcpClient::handle_agent_request(Json const& message)

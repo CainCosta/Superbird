@@ -41,6 +41,10 @@ std::optional<std::string> mcp_server_of_tool_name(std::string_view);
 // followed, so neither can lead out of it. A file that does not exist yet is judged by the folders it would be in.
 bool path_is_inside_folder(std::string_view path, std::string_view folder);
 
+// Whether `path`, in `folder`, is one an agent's setup comes from: AGENTS.md or CLAUDE.md at the top of the folder, or
+// anything under a name that starts with a dot (.claude, .codex, .mcp.json, .git). True when it cannot be told.
+bool path_is_agent_setup(std::string_view path, std::string_view folder);
+
 struct AcpAuthMethod {
     std::string id;
     std::string name;

@@ -35,13 +35,21 @@ std::string resolve_ai_folder(std::string_view chosen, std::string_view home, st
         chosen.remove_prefix(1);
     while (!chosen.empty() && (chosen.back() == ' ' || chosen.back() == '\t' || chosen.back() == '\n'))
         chosen.remove_suffix(1);
+    std::string folder;
     if (chosen == "~")
-        return without_trailing_slashes(std::string(home));
-    if (chosen.starts_with("~/"))
-        return without_trailing_slashes(without_trailing_slashes(std::string(home)) + std::string(chosen.substr(1)));
-    if (chosen.empty() || chosen.front() != '/')
+        folder = without_trailing_slashes(std::string(home));
+    else if (chosen.starts_with("~/"))
+        folder = without_trailing_slashes(without_trailing_slashes(std::string(home)) + std::string(chosen.substr(1)));
+    else if (!chosen.empty() && chosen.front() == '/')
+        folder = without_trailing_slashes(std::string(chosen));
+    else
         return default_folder;
-    return without_trailing_slashes(std::string(chosen));
+    // NB: Agents use the AI folder's files without asking, so it is never the whole disk, the home folder or a folder
+    //     that holds it, or a path with .. in it that could climb to one.
+    auto home_folder = without_trailing_slashes(std::string(home));
+    if (folder == "/" || folder == home_folder || home_folder.starts_with(folder + "/") || folder.find("/..") != std::string::npos || folder.find("/./") != std::string::npos || folder.ends_with("/."))
+        return default_folder;
+    return folder;
 }
 
 std::vector<std::string_view> const& instruction_file_names()
