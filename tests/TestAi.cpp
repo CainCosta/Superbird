@@ -124,7 +124,7 @@ static void test_json()
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 28);
+    EXPECT(specs.size() == 29);
 
     std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
@@ -137,7 +137,7 @@ static void test_tool_catalog()
     EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "site_guide" }));
     EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "set_enabled" }));
     EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "wait_for" }));
-    EXPECT((tabs == std::vector<std::string_view> { "open_tab", "select_tab", "close_tab", "navigate" }));
+    EXPECT((tabs == std::vector<std::string_view> { "open_tab", "show_ai_workspace", "select_tab", "close_tab", "navigate" }));
     EXPECT((act == std::vector<std::string_view> { "click", "type", "press_key", "select_option", "hover", "scroll", "handle_dialog" }));
 
     for (auto const& spec : specs) {
@@ -147,10 +147,14 @@ static void test_tool_catalog()
     }
 
     auto list = tool_list_json();
-    EXPECT(list.find("tools")->items().size() == 28);
-    auto const& click = list.find("tools")->items()[10];
-    EXPECT(click.string_at("name") == "click");
-    EXPECT(click.find("inputSchema")->find("required")->items()[0].as_string() == "ref");
+    EXPECT(list.find("tools")->items().size() == tool_specs().size());
+    auto const* click = &list.find("tools")->items()[0];
+    for (auto const& tool : list.find("tools")->items()) {
+        if (tool.string_at("name") == "click")
+            click = &tool;
+    }
+    EXPECT(click->string_at("name") == "click");
+    EXPECT(click->find("inputSchema")->find("required")->items()[0].as_string() == "ref");
 }
 
 static std::vector<std::string> send_message(McpSession& session, std::string_view message)
@@ -206,6 +210,10 @@ static void test_prompts_and_instructions()
     EXPECT(instructions.find("make-a-theme") != std::string::npos);
     EXPECT(instructions.find("make-a-script") != std::string::npos);
     EXPECT(instructions.find("site_guide") != std::string::npos);
+    // Caio, 2026-12-02: an AI tells work on the tab in front from an errand it does in the AI workspace.
+    EXPECT(instructions.find("## Where to work") != std::string::npos);
+    EXPECT(instructions.find("AI workspace") != std::string::npos);
+    EXPECT(instructions.find("Never take the person's current tab") != std::string::npos);
 
     auto list = *Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/list\"}")[0]);
     auto const& prompts = list.find("result")->find("prompts")->items();
@@ -366,7 +374,7 @@ static void test_session()
 
     auto list = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")[0]);
     EXPECT(list.string_at("id") == "a");
-    EXPECT(list.find("result")->find("tools")->items().size() == 28);
+    EXPECT(list.find("result")->find("tools")->items().size() == tool_specs().size());
 
     auto call = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"click\",\"arguments\":{\"ref\":\"e9\"}}}")[0]);
     EXPECT(backend.calls.size() == 1);

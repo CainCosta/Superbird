@@ -62,6 +62,10 @@ public:
 
     Optional<u32> marker_for(Ladybird::Tab&) const;
 
+    // A page opened `tab` from `opener` (a link, window.open). `person_tab` was the window's current tab then. A tab
+    // opened from one in the AI workspace joins it, so what an AI does never takes the person's window over.
+    void note_opener(Ladybird::Tab& tab, Ladybird::Tab& opener, Ladybird::Tab* person_tab);
+
 private:
     struct Client;
     struct Driven;
@@ -111,6 +115,12 @@ private:
     void press_key(Json const&, std::string const& app_name, Done);
     void scroll(Json const&, std::string const& app_name, Done);
     void handle_dialog(Json const&, std::string const& app_name, Done);
+    void show_ai_workspace(Done);
+    // Whether a tab is in its window's AI workspace.
+    bool is_in_ai_workspace(Ladybird::BrowserWindow&, Ladybird::Tab&);
+    // Makes the tab the current one of its window, unless it is in the AI workspace, which the person may not be
+    // looking at: an AI never switches their workspace for them.
+    void bring_forward_unless_ai(Ladybird::BrowserWindow&, Ladybird::Tab&);
 
     // The site tools, in AiSiteTools.cpp. Nothing when the name is not one of them.
     bool run_site_tool(std::string const& name, Json const&, std::string const& app_name, Done);
@@ -166,6 +176,8 @@ private:
     bool m_approvals_loaded { false };
 
     std::vector<std::pair<QPointer<Ladybird::Tab>, int>> m_tab_ids;
+    // Which tab opened which, for list_tabs.
+    std::vector<std::pair<QPointer<Ladybird::Tab>, QPointer<Ladybird::Tab>>> m_openers;
     int m_next_tab_id { 1 };
 
     // The theme or script an AI is trying on a tab, which is never saved.

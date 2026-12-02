@@ -68,6 +68,19 @@ public:
     // Retitles the bus's "Switch to Workspace" actions for this window's workspaces.
     void publish_action_titles();
 
+    // The AI workspace, where agents open the tabs they work in without disturbing the person's own: the workspace
+    // named "AI", made (purple) when there is none. Nothing while Workspaces is off.
+    static constexpr std::string_view AI_WORKSPACE_NAME = "AI";
+    static constexpr uint32_t AI_WORKSPACE_TINT = 0x8B5CF6;
+    bool is_active() const { return is_enabled(); }
+    std::optional<Workspaces::WorkspaceId> ai_workspace(bool make_if_missing);
+    // Puts a tab (with its tree branch) in the AI workspace without switching to it. When the tab is the current one
+    // (a page opened it in front), `give_back` becomes current again first, if it is still showing.
+    bool place_in_ai_workspace(Ladybird::Tab&, Ladybird::Tab* give_back = nullptr);
+    bool is_in_ai_workspace(Ladybird::Tab&);
+    // Shows the AI workspace in this window, as switching to it in the switcher does.
+    bool show_ai_workspace();
+
 private:
     bool is_enabled() const;
     void install();

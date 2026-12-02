@@ -27,6 +27,10 @@ Skill const* find_skill(std::string_view name);
 // site_guide.
 std::string_view site_overview();
 
+// How an AI tells work in the tab the person is looking at from an errand it does in the AI workspace, for the
+// connection's instructions and the AI folder's AGENTS.md and CLAUDE.md. Markdown.
+std::string_view where_to_work_guide();
+
 // The words site_guide answers with for a topic ("overview", or a skill's name with dashes or underscores), or nothing
 // for a topic that does not exist.
 std::string site_guide_text(std::string_view topic);

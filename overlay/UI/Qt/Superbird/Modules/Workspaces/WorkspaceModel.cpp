@@ -89,6 +89,25 @@ std::optional<size_t> WorkspaceModel::index_of(WorkspaceId id) const
     return {};
 }
 
+std::optional<WorkspaceId> WorkspaceModel::find_by_name(std::string_view name) const
+{
+    auto same = [](std::string_view a, std::string_view b) {
+        if (a.size() != b.size())
+            return false;
+        for (size_t index = 0; index < a.size(); ++index) {
+            auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+            if (lower(a[index]) != lower(b[index]))
+                return false;
+        }
+        return true;
+    };
+    for (auto const& workspace : m_workspaces) {
+        if (same(workspace.name, name))
+            return workspace.id;
+    }
+    return std::nullopt;
+}
+
 WorkspaceId WorkspaceModel::create_workspace(std::string_view name, std::string_view icon, std::optional<uint32_t> tint)
 {
     Workspace workspace;

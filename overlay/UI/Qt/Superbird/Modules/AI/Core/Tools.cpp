@@ -19,14 +19,15 @@ static ToolProperty tab_id()
 std::vector<ToolSpec> const& tool_specs()
 {
     static std::vector<ToolSpec> const specs = {
-        { "list_tabs", ToolGroup::Read, "Lists the open tabs of normal windows: id, title, address, which one is showing, and where it sits (its workspace or tree-tab branch). Private windows never appear.", {} },
+        { "list_tabs", ToolGroup::Read, "Lists the open tabs of normal windows: id, title, address, which one is showing, whether it is in the AI workspace (in_ai_workspace), which tab opened it (opened_by), and where it sits (its workspace or tree-tab branch). Private windows never appear.", {} },
         { "read_page", ToolGroup::Read, "Reads a page as an outline of its elements with their roles and names. Elements you can use have a ref such as e42 for click, type and the other tools. Password fields show no value.", { tab_id() } },
         { "page_text", ToolGroup::Read, "Reads the text of a page, without its structure.", { tab_id() } },
         { "screenshot", ToolGroup::Read, "Takes a picture of the page as it shows now.", { tab_id() } },
         { "find_text", ToolGroup::Read, "Finds text on a page and tells where, with the ref of the nearest element you can use.", { tab_id(), { "text", "string", "The text to find, ignoring case.", true } } },
         { "wait_for", ToolGroup::Read, "Waits until text shows on the page or goes away, or for a number of seconds, then reads nothing. Gives up after 30 seconds.", { tab_id(), { "text", "string", "Wait until this text shows on the page." }, { "text_gone", "string", "Wait until this text no longer shows on the page." }, { "seconds", "number", "How long to wait, or the longest to wait for text. At most 30." } } },
 
-        { "open_tab", ToolGroup::Tabs, "Opens a tab at a web address and shows it unless background is true.", { { "url", "string", "The address to open. Web addresses only. Leave out for a new tab page." }, { "background", "boolean", "Open without switching to the tab." } } },
+        { "open_tab", ToolGroup::Tabs, "Opens a tab at a web address. By default it opens in the AI workspace, out of the person's way: their workspace and the tab they look at stay as they are, and tabs the page opens from it join it. Pass the tab_id it returns to every later call. Use where current only when the person asked to see the page.", { { "url", "string", "The address to open. Web addresses only. Leave out for a new tab page." }, { "where", "string", "ai_workspace (the default) or current, the person's own workspace.", false, "ai_workspace|current" }, { "background", "boolean", "With where current: open without switching to the tab." } } },
+        { "show_ai_workspace", ToolGroup::Tabs, "Switches the front window to the AI workspace, so the person sees the tabs you work in. Only when the person asks to see them.", {} },
         { "select_tab", ToolGroup::Tabs, "Shows a tab.", { { "tab_id", "string", "The tab to show, from list_tabs.", true } } },
         { "close_tab", ToolGroup::Tabs, "Closes a tab.", { { "tab_id", "string", "The tab to close, from list_tabs.", true } } },
         { "navigate", ToolGroup::Tabs, "Takes a tab to an address, back, forward, or reloads it.", { tab_id(), { "action", "string", "What to do. Defaults to url.", false, "url|back|forward|reload" }, { "url", "string", "The address, when action is url. Web addresses only." } } },

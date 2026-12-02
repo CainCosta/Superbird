@@ -136,6 +136,24 @@ Skill const* find_skill(std::string_view name)
     return nullptr;
 }
 
+std::string_view where_to_work_guide()
+{
+    return R"(## Where to work
+
+First tell which of two kinds of request the person made:
+
+- About what they are looking at: "this page", "this tab", "what I'm looking at", "fix this site", "fill this in",
+  "why does this look wrong". Work in the tab showing in the front window: leave tab_id out, and do not open tabs.
+- An errand: research, comparing, looking things up, buying lists, multi-step tasks, anything that needs new tabs or
+  would take a tab away from the page it shows. Open your own tabs with open_tab, which puts them in the AI workspace,
+  out of the person's way, and pass the tab_id it returns to every later call. Tabs a page opens from yours join it.
+
+Never take the person's current tab to another page for an errand, and never switch their workspace: they may be
+reading or typing. Close your tabs when you are done, unless what they show is worth keeping; then say which tab
+holds it, and that they can see it in the AI workspace (show_ai_workspace switches there, only when they ask).
+When unsure which kind a request is, treat it as an errand and say what you opened.)";
+}
+
 std::string_view site_overview()
 {
     return OVERVIEW;

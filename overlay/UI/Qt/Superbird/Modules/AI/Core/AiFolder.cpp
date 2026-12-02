@@ -5,6 +5,7 @@
  */
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
 
 namespace Superbird::Ai {
 
@@ -106,10 +107,10 @@ You reach the browser through the `superbird` MCP server. Its tools read and act
 
 - You do not need permission for anything in the browser. Everything you do there can be seen and undone, so act
   and then tell the person what you did.
-- Prefer opening tabs in the background (`open_tab` with `background: true`) and close the tabs you opened when
-  you are done with them, so the person's own tabs stay as they left them.
 - Password fields, private windows and the browser's own pages are out of your reach. When a site needs a sign-in,
   ask the person to sign in themselves.
+
+)" + std::string(where_to_work_guide()) + R"(
 
 ## Fixing sites
 

@@ -21,6 +21,9 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/ProcessIdentity.h>
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+#    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesModule.h>
+#endif
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
@@ -486,6 +489,70 @@ void AiService::run_request(uint64_t client_id, WireRequest request)
 
 // MARK: Tabs
 
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+static WorkspacesModule* workspaces_of(Ladybird::BrowserWindow& window)
+{
+    auto* module = static_cast<WorkspacesModule*>(window.superbird().module(WorkspacesModule::MODULE_ID));
+    return module && module->is_active() ? module : nullptr;
+}
+#endif
+
+bool AiService::is_in_ai_workspace([[maybe_unused]] Ladybird::BrowserWindow& window, [[maybe_unused]] Ladybird::Tab& tab)
+{
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+    if (auto* workspaces = workspaces_of(window))
+        return workspaces->is_in_ai_workspace(tab);
+#endif
+    return false;
+}
+
+void AiService::bring_forward_unless_ai(Ladybird::BrowserWindow& window, Ladybird::Tab& tab)
+{
+    if (!is_in_ai_workspace(window, tab))
+        window.tab_widget().set_current_tab(&tab);
+}
+
+void AiService::note_opener(Ladybird::Tab& tab, Ladybird::Tab& opener, Ladybird::Tab* person_tab)
+{
+    std::erase_if(m_openers, [&](auto const& entry) { return !entry.first || !entry.second || entry.first == &tab; });
+    m_openers.emplace_back(&tab, &opener);
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+    for (auto* module : m_windows) {
+        auto& window = module->window();
+        if (window.tab_index(&opener) < 0 || !is_in_ai_workspace(window, opener))
+            continue;
+        // NB: Once the page that opened it has made it current, if it does, so the person's tab is given back after.
+        QPointer<Ladybird::Tab> opened = &tab;
+        QPointer<Ladybird::Tab> give_back = person_tab;
+        QPointer<Ladybird::BrowserWindow> in_window = &window;
+        QTimer::singleShot(0, this, [opened, give_back, in_window] {
+            if (!opened || !in_window)
+                return;
+            if (auto* workspaces = workspaces_of(*in_window))
+                workspaces->place_in_ai_workspace(*opened, give_back.data());
+        });
+    }
+#else
+    (void)person_tab;
+#endif
+}
+
+void AiService::show_ai_workspace(Done done)
+{
+    auto* window = front_window();
+    if (!window) {
+        done(ToolResult::error("There is no normal window open."));
+        return;
+    }
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+    if (auto* workspaces = workspaces_of(*window); workspaces && workspaces->show_ai_workspace()) {
+        done(ToolResult::text("Showing the AI workspace in the front window."));
+        return;
+    }
+#endif
+    done(ToolResult::error("Workspaces is turned off in Superbird settings, so there is no AI workspace. The tabs you opened are in the background of the front window."));
+}
+
 Ladybird::BrowserWindow* AiService::front_window() const
 {
     auto is_ours = [&](Ladybird::BrowserWindow* window) {
@@ -582,6 +649,12 @@ void AiService::list_tabs(Done done)
             text += "tab " + tab_id_for(*tab) + " | " + to_std(tab->title()) + " | " + to_std(tab->url().serialize());
             if (showing)
                 text += " | showing";
+            if (is_in_ai_workspace(window, *tab))
+                text += " | in_ai_workspace";
+            for (auto const& [opened, opener] : m_openers) {
+                if (opened == tab && opener && is_tab_usable(*opener))
+                    text += " | opened_by tab " + tab_id_for(*opener);
+            }
             for (auto const& label : window.superbird().tab_context(*tab))
                 text += " | " + to_std(label);
             text += "\n";
@@ -609,10 +682,25 @@ void AiService::open_tab(Json const& arguments, Done done)
         done(ToolResult::error(std::string(ADDRESS_NOT_AVAILABLE)));
         return;
     }
-    auto background = arguments.boolean_at("background").value_or(false);
+    // NB: By default in the AI workspace, so the person's workspace and current tab stay as they are.
+    auto in_ai_workspace = arguments.string_at("where").value_or("ai_workspace") == "ai_workspace";
+    auto background = in_ai_workspace || arguments.boolean_at("background").value_or(false);
     auto& tab = window->create_new_tab(background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());
     tab.navigate(*url);
-    done(ToolResult::text("Opened tab " + tab_id_for(tab) + " at " + *address + "."));
+    auto id = tab_id_for(tab);
+    if (!in_ai_workspace) {
+        done(ToolResult::text("Opened tab " + id + " at " + *address + "."));
+        return;
+    }
+    bool placed = false;
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+    if (auto* workspaces = workspaces_of(*window))
+        placed = workspaces->place_in_ai_workspace(tab);
+#endif
+    if (placed)
+        done(ToolResult::text("Opened tab " + id + " at " + *address + " in the AI workspace, out of the person's way. Pass tab_id " + id + " to every tool you use on it."));
+    else
+        done(ToolResult::text("Opened tab " + id + " at " + *address + " in the background of the front window (Workspaces is off, so there is no AI workspace). Pass tab_id " + id + " to every tool you use on it."));
 }
 
 void AiService::select_tab(Json const& arguments, Done done)
@@ -1030,7 +1118,7 @@ void AiService::press_key(Json const& arguments, std::string const& app_name, Do
         return;
     }
     mark_driven(*target->tab, app_name);
-    target->window->tab_widget().set_current_tab(target->tab);
+    bring_forward_unless_ai(*target->window, *target->tab);
     QPointer<Ladybird::Tab> tab = target->tab;
     fetch_tree(*target->tab, [this, tab, press = *press, done](std::optional<PageTree> page) {
         if (!tab) {
@@ -1057,7 +1145,7 @@ void AiService::scroll(Json const& arguments, std::string const& app_name, Done 
     if (!target.has_value())
         return;
     mark_driven(*target->tab, app_name);
-    target->window->tab_widget().set_current_tab(target->tab);
+    bring_forward_unless_ai(*target->window, *target->tab);
     auto& view = target->tab->view();
     if (auto ref = arguments.string_at("ref")) {
         QPointer<Ladybird::Tab> tab = target->tab;
@@ -1163,6 +1251,8 @@ void AiService::run_tool(std::string const& name, Json const& arguments, std::st
         scroll(arguments, app_name, std::move(done));
     else if (name == "handle_dialog")
         handle_dialog(arguments, app_name, std::move(done));
+    else if (name == "show_ai_workspace")
+        show_ai_workspace(std::move(done));
     else if (run_site_tool(name, arguments, app_name, done))
         return;
     else
