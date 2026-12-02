@@ -17,6 +17,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace Superbird {
 
 using namespace SiteCustomizations;
@@ -60,6 +62,148 @@ static QLabel* create_detail(QWidget& parent, QString const& text = {})
     return label;
 }
 
+// Whether an item runs in the page's window: a private window never runs scripts, and runs themes only when asked to.
+static bool runs_in_window(Item const& item, SiteCustomizationsSite const& page)
+{
+    return !page.is_private || (item.kind == Kind::Theme && page.themes_in_private_windows);
+}
+
+SiteCustomizationsList::SiteCustomizationsList(QWidget* parent)
+    : QWidget(parent)
+{
+    m_layout = new QVBoxLayout(this);
+    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setSpacing(0);
+}
+
+void SiteCustomizationsList::set_site(SiteCustomizationsSite page)
+{
+    m_site = AK::move(page);
+    refresh();
+}
+
+void SiteCustomizationsList::add_detail(QString const& text, int top_margin)
+{
+    auto* label = create_detail(*this, text);
+    label->setWordWrap(true);
+    label->setContentsMargins(10, top_margin, 10, 4);
+    m_layout->addWidget(label);
+}
+
+void SiteCustomizationsList::refresh()
+{
+    while (auto* item = m_layout->takeAt(0)) {
+        if (auto* widget = item->widget()) {
+            // NB: Hidden now, as it is only deleted later and would otherwise still be drawn under the new rows. Not
+            //     deleted at once, as the switch that changed the list may be the one asking for it.
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+
+    auto finish = [this] {
+        // NB: Rows added to a widget that is already showing are only shown on a later pass of the event loop, and a
+        //     layout leaves out rows that are not shown yet, so they are shown right away before a host measures them.
+        for (int index = 0; index < m_layout->count(); ++index) {
+            if (auto* row = m_layout->itemAt(index)->widget(); row && row->isHidden() && !row->testAttribute(Qt::WA_WState_ExplicitShowHide))
+                row->show();
+        }
+        m_layout->activate();
+        updateGeometry();
+        if (on_rows_changed)
+            on_rows_changed();
+    };
+
+    if (m_site.url.empty()) {
+        m_summary = QStringLiteral("Themes and scripts work on websites.");
+        add_detail("Open a website to see or add the themes and scripts for it.", 6);
+        finish();
+        return;
+    }
+
+    auto items = Store::the().model().written_for(m_site.url);
+    // Themes first, then scripts, each in the order they were made.
+    std::stable_partition(items.begin(), items.end(), [](Item const* item) { return item->kind == Kind::Theme; });
+
+    auto themes = 0, scripts = 0;
+    for (auto const* item : items) {
+        if (item->enabled && runs_in_window(*item, m_site))
+            (item->kind == Kind::Theme ? themes : scripts)++;
+    }
+    QStringList parts;
+    if (themes)
+        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
+    if (scripts)
+        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
+    m_summary = parts.isEmpty() ? QStringLiteral("Nothing runs on this site.") : QString("Running here: %1").arg(parts.join(" and "));
+
+    if (items.empty()) {
+        add_detail("No themes or scripts for this site yet.", 6);
+        finish();
+        return;
+    }
+
+    Optional<Kind> section;
+    for (auto const* item : items) {
+        if (!section.has_value() || *section != item->kind) {
+            section = item->kind;
+            add_detail(item->kind == Kind::Theme ? QStringLiteral("Themes") : QStringLiteral("Scripts"), m_layout->count() ? 8 : 2);
+        }
+        auto id = item->id;
+        auto parsed = Sc::parse(item->kind, item->source);
+        auto name = parsed.name.empty() ? QStringLiteral("Unnamed") : to_qstring(parsed.name);
+
+        auto* row = new QWidget(this);
+        row->setMinimumHeight(ROW_HEIGHT);
+        auto* row_layout = new QHBoxLayout(row);
+        row_layout->setContentsMargins(10, 4, 10, 4);
+        row_layout->setSpacing(10);
+
+        auto* text = new QVBoxLayout;
+        text->setSpacing(1);
+        auto* name_label = new QLabel(row);
+        name_label->setTextFormat(Qt::PlainText);
+        name_label->setText(name_label->fontMetrics().elidedText(name, Qt::ElideRight, NAME_WIDTH));
+        name_label->setToolTip(name);
+        text->addWidget(name_label);
+        QStringList details;
+        if (!parsed.version.empty())
+            details << QString("v%1").arg(to_qstring(parsed.version));
+        if (!item->made_by.empty() && item->made_by != MADE_BY_PERSON) {
+            auto maker = to_qstring(item->made_by);
+            if (maker.startsWith("ai:"))
+                maker = maker.mid(3);
+            details << QString("by %1").arg(maker);
+        }
+        if (!runs_in_window(*item, m_site))
+            details << QStringLiteral("off in private windows");
+        if (!details.isEmpty())
+            text->addWidget(create_detail(*row, details.join(QStringLiteral(" · "))));
+        row_layout->addLayout(text, 1);
+
+        auto* edit = create_link(*row, "Edit");
+        edit->setAccessibleName(QString("Edit %1").arg(name));
+        QObject::connect(edit, &QPushButton::clicked, this, [this, id] {
+            if (on_edit)
+                on_edit(id);
+        });
+        row_layout->addWidget(edit);
+
+        auto* toggle = new Ladybird::PopoverSwitch(row);
+        toggle->setAccessibleName(QString("Turn %1 on or off").arg(name));
+        toggle->setChecked(item->enabled);
+        QObject::connect(toggle, &QCheckBox::toggled, this, [this, id](bool enabled) {
+            if (on_set_enabled)
+                on_set_enabled(id, enabled);
+        });
+        row_layout->addWidget(toggle);
+
+        m_layout->addWidget(row);
+    }
+    finish();
+}
+
 SiteCustomizationsPopover::SiteCustomizationsPopover(QWidget* parent)
     : Ladybird::Popover(parent)
 {
@@ -92,14 +236,23 @@ SiteCustomizationsPopover::SiteCustomizationsPopover(QWidget* parent)
     heading->addLayout(heading_text, 1);
     layout->addLayout(heading);
 
-    add_separator(card(), *layout, 12, 6);
+    add_separator(card(), *layout, 12, 4);
 
-    // One row for each theme or script written for the site. The rows are made again for each page shown.
-    m_rows = new QWidget(&card());
-    m_rows_layout = new QVBoxLayout(m_rows);
-    m_rows_layout->setContentsMargins(0, 0, 0, 0);
-    m_rows_layout->setSpacing(0);
-    layout->addWidget(m_rows);
+    m_list = new SiteCustomizationsList(&card());
+    m_list->on_set_enabled = [this](int64_t id, bool enabled) {
+        if (on_set_enabled)
+            on_set_enabled(id, enabled);
+    };
+    m_list->on_edit = [this](int64_t id) {
+        close();
+        if (on_edit)
+            on_edit(id);
+    };
+    m_list->on_rows_changed = [this] {
+        update_heading();
+        fit_to_page();
+    };
+    layout->addWidget(m_list);
 
     add_separator(card(), *layout, 6, 2);
 
@@ -134,132 +287,30 @@ SiteCustomizationsPopover::SiteCustomizationsPopover(QWidget* parent)
     layout->addLayout(links);
 }
 
-void SiteCustomizationsPopover::set_page(Page page)
+void SiteCustomizationsPopover::set_site(SiteCustomizationsSite page)
 {
-    m_page = AK::move(page);
-    refresh();
+    m_list->set_site(AK::move(page));
 }
 
 void SiteCustomizationsPopover::refresh()
 {
-    auto const is_web_page = !m_page.url.empty();
-    m_host_label->setText(is_web_page && !m_page.host.isEmpty() ? m_page.host : QStringLiteral("Themes and Scripts"));
-    auto const& favicon = m_page.favicon.isNull() ? Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Globe, Ladybird::Theme::panel().muted) : m_page.favicon;
-    m_favicon->setPixmap(favicon.pixmap(QSize(16, 16), devicePixelRatioF()));
-    m_new_theme_link->setVisible(is_web_page);
-    m_new_script_link->setVisible(is_web_page);
-    rebuild_rows();
+    m_list->refresh();
 }
 
-void SiteCustomizationsPopover::rebuild_rows()
+void SiteCustomizationsPopover::update_heading()
 {
-    while (auto* item = m_rows_layout->takeAt(0)) {
-        if (auto* widget = item->widget()) {
-            // NB: Hidden now, as it is only deleted later and would otherwise still be drawn under the new rows.
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-
-    if (m_page.url.empty()) {
-        m_summary_label->setText("Themes and scripts work on websites.");
-        auto* empty = create_detail(*m_rows, "Open a website to see or add the themes and scripts for it.");
-        empty->setWordWrap(true);
-        empty->setContentsMargins(10, 6, 10, 6);
-        m_rows_layout->addWidget(empty);
-        fit_to_page();
-        return;
-    }
-
-    auto items = Store::the().model().written_for(m_page.url);
-    auto themes = 0, scripts = 0;
-    for (auto const* item : items) {
-        if (!item->enabled)
-            continue;
-        if (m_page.is_private && (item->kind == Kind::Script || !m_page.themes_in_private_windows))
-            continue;
-        (item->kind == Kind::Theme ? themes : scripts)++;
-    }
-    QStringList parts;
-    if (themes)
-        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
-    if (scripts)
-        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
-    m_summary_label->setText(parts.isEmpty() ? QStringLiteral("Nothing runs on this site.") : QString("Running here: %1").arg(parts.join(" and ")));
-
-    if (items.empty()) {
-        auto* empty = create_detail(*m_rows, "No themes or scripts for this site yet. Start one below.");
-        empty->setWordWrap(true);
-        empty->setContentsMargins(10, 6, 10, 6);
-        m_rows_layout->addWidget(empty);
-        fit_to_page();
-        return;
-    }
-
-    for (auto const* item : items) {
-        auto id = item->id;
-        auto parsed = Sc::parse(item->kind, item->source);
-        auto name = parsed.name.empty() ? QStringLiteral("Unnamed") : to_qstring(parsed.name);
-
-        auto* row = new QWidget(m_rows);
-        row->setMinimumHeight(ROW_HEIGHT);
-        auto* row_layout = new QHBoxLayout(row);
-        row_layout->setContentsMargins(10, 4, 10, 4);
-        row_layout->setSpacing(10);
-
-        auto* text = new QVBoxLayout;
-        text->setSpacing(1);
-        auto* name_label = new QLabel(row);
-        name_label->setTextFormat(Qt::PlainText);
-        name_label->setText(name_label->fontMetrics().elidedText(name, Qt::ElideRight, NAME_WIDTH));
-        name_label->setToolTip(name);
-        text->addWidget(name_label);
-        QStringList details;
-        details << (item->kind == Kind::Theme ? QStringLiteral("Theme") : QStringLiteral("Script"));
-        if (!item->made_by.empty() && item->made_by != MADE_BY_PERSON) {
-            auto maker = to_qstring(item->made_by);
-            if (maker.startsWith("ai:"))
-                maker = maker.mid(3);
-            details << QString("by %1").arg(maker);
-        }
-        if (m_page.is_private && (item->kind == Kind::Script || !m_page.themes_in_private_windows))
-            details << QStringLiteral("off in private windows");
-        text->addWidget(create_detail(*row, details.join(QStringLiteral(" · "))));
-        row_layout->addLayout(text, 1);
-
-        auto* edit = create_link(*row, "Edit");
-        edit->setAccessibleName(QString("Edit %1").arg(name));
-        QObject::connect(edit, &QPushButton::clicked, this, [this, id] {
-            close();
-            if (on_edit)
-                on_edit(id);
-        });
-        row_layout->addWidget(edit);
-
-        auto* toggle = new Ladybird::PopoverSwitch(row);
-        toggle->setAccessibleName(QString("Turn %1 on or off").arg(name));
-        toggle->setChecked(item->enabled);
-        QObject::connect(toggle, &QCheckBox::toggled, this, [this, id](bool enabled) {
-            if (on_set_enabled)
-                on_set_enabled(id, enabled);
-        });
-        row_layout->addWidget(toggle);
-
-        m_rows_layout->addWidget(row);
-    }
-    fit_to_page();
+    auto const& page = m_list->site();
+    auto is_web_page = !page.url.empty();
+    m_host_label->setText(is_web_page && !page.host.isEmpty() ? page.host : QStringLiteral("Themes and Scripts"));
+    auto const& favicon = page.favicon.isNull() ? Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Globe, Ladybird::Theme::panel().muted) : page.favicon;
+    m_favicon->setPixmap(favicon.pixmap(QSize(16, 16), devicePixelRatioF()));
+    m_summary_label->setText(m_list->summary());
+    m_new_theme_link->setVisible(is_web_page);
+    m_new_script_link->setVisible(is_web_page);
 }
 
 void SiteCustomizationsPopover::fit_to_page()
 {
-    // NB: Rows added to a popover that is already showing are only shown on a later pass of the event loop, and a layout
-    //     leaves out rows that are not shown yet, so they are shown right away before the card is measured.
-    for (int index = 0; index < m_rows_layout->count(); ++index) {
-        if (auto* row = m_rows_layout->itemAt(index)->widget(); row && row->isHidden() && !row->testAttribute(Qt::WA_WState_ExplicitShowHide))
-            row->show();
-    }
-    m_rows_layout->activate();
     card().layout()->activate();
     layout()->activate();
     adjustSize();

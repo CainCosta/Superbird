@@ -593,7 +593,7 @@ void SiteCustomizationsModule::fill_popover()
 {
     auto* tab = m_window.current_tab();
     auto* web_tab = current_web_tab();
-    m_popover->set_page({
+    m_popover->set_site(SiteCustomizationsSite {
         .url = web_tab ? to_std(web_tab->url().to_byte_string()) : std::string {},
         .host = web_tab ? qstring_from_ak_string(web_tab->url().serialized_host()) : QString {},
         .favicon = tab ? tab->favicon() : QIcon {},
