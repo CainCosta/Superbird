@@ -640,8 +640,9 @@ public:
                 // Gives up on this site's conversation only; the agent goes on with the others.
                 auto& conversation = this->conversation(key);
                 give_back_waiting(conversation);
+                // NB: The hold stays: the agent may still be loading the conversation, which another window must not
+                //     load too. It ends with New, with the agent, or as the conversation opens again here.
                 m_client->close_session(key);
-                let_go_of_site(key);
                 conversation.loading = false;
                 restore_before_load(conversation);
                 refresh();
@@ -874,6 +875,9 @@ private:
         // Whether this window holds the site's kept conversation, the one site-chats.json names; a site open in
         // another window too has a conversation here that is not kept.
         bool kept { false };
+        // A conversation that began while another window held the site stays one of its own until it is started over,
+        // so it never turns into the kept one with its own turns in it.
+        bool apart { false };
         // When the person or the agent last did something in it.
         qint64 last_active { 0 };
     };
@@ -1239,7 +1243,7 @@ private:
         if (m_client)
             m_client->close_session(key);
         // NB: Only the window that holds the site's kept conversation forgets it; another window's is its own.
-        if (conversation.kept || !held_elsewhere(key)) {
+        if (conversation.kept) {
             chats().forget(m_agent.id, key);
             chats().save();
         }
@@ -1370,9 +1374,11 @@ private:
         auto& conversation = this->conversation(key);
         AcpSessionSetup setup;
         setup.instructions = site_instructions(key);
-        conversation.kept = hold_site(key);
-        if (!conversation.kept)
+        conversation.kept = !conversation.apart && hold_site(key);
+        if (!conversation.kept && !conversation.apart) {
+            conversation.apart = true;
             add_line(key, QString("%1 is open in another window, so this conversation starts fresh and is not kept.").arg(QString::fromStdString(site_label(key))), false);
+        }
         // NB: Until the agent says whether it can load, it is taken to; one that cannot starts a new conversation.
         auto can_load = m_client->state() != AcpClient::State::Ready || m_client->can_load_sessions();
         if (auto earlier = conversation.kept ? earlier_chat(key) : std::nullopt; earlier && can_load) {
@@ -1710,7 +1716,7 @@ private:
         auto cutoff = now_ms() - LET_GO_AFTER_MS;
         std::vector<std::string> idle;
         for (auto const& [key, conversation] : m_conversations) {
-            if (key == shown || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
+            if ((key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
                 continue;
             if (m_client->session_state(key) == AcpClient::SessionState::Ready)
                 idle.push_back(key);
