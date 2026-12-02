@@ -206,6 +206,8 @@ private:
     };
     struct Session {
         std::string key;
+        // Tells this conversation apart from earlier ones of the same key, whose answers may still come.
+        uint64_t generation { 0 };
         AcpSessionSetup setup;
         SessionState state { SessionState::Opening };
         std::string id;
@@ -227,6 +229,8 @@ private:
     struct PendingRequest {
         Pending kind;
         std::string key;
+        // Which conversation of that key the request is for: one closed and opened again under it is another.
+        uint64_t generation { 0 };
     };
 
     int64_t request(std::string method, Json params, Pending, std::string key = {});
@@ -247,6 +251,8 @@ private:
     void handle_response(PendingRequest const&, Json const& message);
     void handle_session_response(Pending, Session&, Json const& message);
     void session_opened(Session&);
+    // Lets one conversation go, telling the pane why; the agent and its other conversations go on.
+    void drop_session(Session&, std::string why);
     void handle_update(Json const& params);
     void handle_agent_request(Json const& message);
     // Whether a question is answered yes without the person: a browser tool, or reading or changing files that are all
@@ -273,6 +279,7 @@ private:
     int64_t m_next_id { 1 };
     std::map<int64_t, PendingRequest> m_pending;
     std::map<std::string, Session> m_sessions;
+    uint64_t m_next_generation { 1 };
 };
 
 // A block of Superbird's own words in a message, around `text`, naming the site the person is on. The agent reads it;

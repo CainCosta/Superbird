@@ -735,7 +735,8 @@ public:
         auto& conversation = this->conversation(key);
         // NB: A site with an earlier conversation picks up where it left off, which takes the agent; one without waits
         //     for the person's first message.
-        if (m_active && conversation.turns.empty() && !conversation.loading && earlier_chat(key))
+        // NB: Only on screen: a hidden pane that follows the tabs does not start the agent; it picks up when shown.
+        if (m_active && m_pane.isVisible() && conversation.turns.empty() && !conversation.loading && earlier_chat(key))
             open_conversation(key);
         update_header();
         update_notes();
@@ -909,9 +910,21 @@ private:
         auto folder = AiModule::ai_folder();
         if (!m_chats || m_chats_folder != folder) {
             m_chats_folder = folder;
-            m_chats = std::make_unique<SiteChats>((std::filesystem::path(folder) / ".superbird" / "site-chats.json").string());
+            m_chats = shared_site_chats((std::filesystem::path(folder) / ".superbird" / "site-chats.json").string());
         }
         return *m_chats;
+    }
+
+    // NB: One store for each file, which every agent and every window shares: each writes the whole file, so separate
+    //     stores would write over each other's conversations.
+    static std::shared_ptr<SiteChats> shared_site_chats(std::string const& path)
+    {
+        static std::map<std::string, std::weak_ptr<SiteChats>> stores;
+        if (auto store = stores[path].lock())
+            return store;
+        auto store = std::make_shared<SiteChats>(path);
+        stores[path] = store;
+        return store;
     }
 
     std::optional<SiteChat> earlier_chat(std::string const& key)
@@ -919,13 +932,23 @@ private:
         return chats().find(m_agent.id, key, now_seconds());
     }
 
+    // NB: Only a file of its own inside the AI folder: a link that leads elsewhere is neither shown nor opened.
     QString notes_file(std::string const& key) const
     {
         auto relative = site_notes_path(key);
         if (relative.empty())
             return {};
-        auto folder = m_client ? m_running_folder : AiModule::ai_folder();
-        return QDir(QString::fromStdString(folder)).filePath(QString::fromStdString(relative));
+        auto folder = QString::fromStdString(m_client ? m_running_folder : AiModule::ai_folder());
+        auto path = QDir(folder).filePath(QString::fromStdString(relative));
+        QFileInfo info(path);
+        if (info.isSymLink())
+            return {};
+        if (!info.exists())
+            return path;
+        auto root = QFileInfo(folder).canonicalFilePath();
+        if (info.isSymLink() || !info.isFile() || root.isEmpty() || !info.canonicalFilePath().startsWith(root + "/"))
+            return {};
+        return path;
     }
 
     // "Remembers 3 things about Outlook", from the lines of the site's notes file.
@@ -1280,9 +1303,14 @@ private:
     }
 
     // Opens a site's conversation with the agent: the earlier one when there is one to go on with, or a new one.
+    bool needs_process() const
+    {
+        return !m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted;
+    }
+
     void open_conversation(std::string const& key)
     {
-        if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted)
+        if (needs_process())
             start_process();
         if (!m_client || m_client->session_state(key) != AcpClient::SessionState::Closed)
             return;
@@ -1347,24 +1375,48 @@ private:
             chats().touch(m_agent.id, key, now_seconds());
             chats().save();
         } else {
+            // NB: Starting ends any earlier process and forgets what waited for it, so the agent starts before the
+            //     message waits for it. One that cannot start gives the text back, so nothing the person wrote is lost.
+            if (session == AcpClient::SessionState::Closed && needs_process()) {
+                start_process();
+                if (!m_client) {
+                    m_input->setPlainText(text);
+                    refresh();
+                    schedule_render();
+                    return;
+                }
+            }
             // Messages sent while the agent is busy or starting go to it as one, so they are one turn too.
             if (!conversation.turns.empty() && conversation.turns.back().waiting)
                 conversation.turns.back().question += "\n\n" + text;
             else
                 conversation.turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true, .site = asked_on, .told = {} });
             conversation.queued << text;
-            if (session == AcpClient::SessionState::Closed) {
-                // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it.
-                //     One that cannot start gives the text back, so nothing the person wrote is lost.
+            if (session == AcpClient::SessionState::Closed)
                 open_conversation(key);
-                if (!m_client) {
-                    drop_waiting_turn(conversation);
-                    m_input->setPlainText(text);
-                }
-            }
         }
         refresh();
         schedule_render();
+    }
+
+    // The messages that waited for a conversation to open go after the turns the agent told again as it loaded, as one
+    // turn, which the agent's answer then goes to.
+    static void settle_waiting(Conversation& conversation)
+    {
+        std::vector<Turn> told;
+        std::optional<Turn> waiting;
+        for (auto& turn : conversation.turns) {
+            if (!turn.waiting) {
+                told.push_back(std::move(turn));
+            } else if (!waiting) {
+                waiting = std::move(turn);
+            } else {
+                waiting->question += "\n\n" + turn.question;
+            }
+        }
+        if (waiting)
+            told.push_back(std::move(*waiting));
+        conversation.turns = std::move(told);
     }
 
     // Takes back the turn of messages that were never sent, as their text goes back in the box.
@@ -1698,6 +1750,13 @@ private:
         m_errors.clear();
         m_permission_box->hide();
         for (auto& [key, conversation] : m_conversations) {
+            // NB: Messages that waited on a site not on screen go back to its box, as the text of the one on screen
+            //     does; nothing the person wrote is lost.
+            if (!conversation.queued.isEmpty() && key != m_shown) {
+                auto text = conversation.queued.join("\n\n");
+                drop_waiting_turn(conversation);
+                conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
+            }
             conversation.queued.clear();
             conversation.titles.clear();
             conversation.asking.reset();
@@ -1852,6 +1911,7 @@ private:
             add_line(key, QString("%1 could not pick up the earlier conversation, so this one starts fresh. Its notes on the site are kept.").arg(agent_name()), false);
         }
         conversation.before_load.clear();
+        settle_waiting(conversation);
         // NB: Each turn the agent told again is complete; what comes next belongs to the person's next message.
         conversation.answering = -1;
         if (key == shown_key()) {
@@ -2013,7 +2073,7 @@ private:
     // The site a conversation just went back to, whose tabs stay marked a moment.
     std::string m_returning_site;
     QTimer* m_returning_timer { nullptr };
-    std::unique_ptr<SiteChats> m_chats;
+    std::shared_ptr<SiteChats> m_chats;
     std::string m_chats_folder;
     bool m_render_pending { false };
     // Whether the exchange keeps to the end of the answer, until the person scrolls it.
@@ -2174,6 +2234,13 @@ void AcpPane::restyle()
 
 bool AcpPane::event(QEvent* event)
 {
+    // NB: A pane shown again picks up the earlier conversation of the site it shows, which it left while hidden.
+    if (event->type() == QEvent::Show) {
+        QTimer::singleShot(0, this, [this] {
+            if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()); page && isVisible())
+                page->site_changed();
+        });
+    }
     // NB: Light or dark, the color theme and the contrast reach the pane as a new palette, or as it is put in a window.
     //     The restyle waits for the change to settle, and comes once however many arrive.
     if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::ParentChange) && !m_restyle_pending) {

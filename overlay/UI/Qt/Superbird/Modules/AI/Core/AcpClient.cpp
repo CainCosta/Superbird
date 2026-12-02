@@ -78,7 +78,10 @@ void AcpClient::send(Json const& message)
 int64_t AcpClient::request(std::string method, Json params, Pending kind, std::string key)
 {
     auto id = m_next_id++;
-    m_pending[id] = { kind, std::move(key) };
+    uint64_t generation = 0;
+    if (auto const* session = key.empty() ? nullptr : find(key))
+        generation = session->generation;
+    m_pending[id] = { kind, std::move(key), generation };
     send(jsonrpc_request(Json::integer(id), std::move(method), std::move(params)));
     return id;
 }
@@ -232,6 +235,7 @@ void AcpClient::open_session(std::string const& key, AcpSessionSetup setup)
         return;
     auto& session = m_sessions[key];
     session.key = key;
+    session.generation = m_next_generation++;
     session.setup = std::move(setup);
     session.state = SessionState::Opening;
     m_events.on_state_changed();
@@ -590,7 +594,7 @@ void AcpClient::handle_response(PendingRequest const& pending, Json const& messa
 
     auto* session = find(pending.key);
     // NB: The answer for a conversation closed meanwhile; one opened again under its key since is another.
-    if (!session)
+    if (!session || session->generation != pending.generation)
         return;
     handle_session_response(pending.kind, *session, message);
 }
@@ -599,7 +603,8 @@ void AcpClient::handle_session_response(Pending kind, Session& session, Json con
 {
     auto const* error = message.find("error");
     auto const* result = message.find("result");
-    auto const& key = session.key;
+    // NB: A copy, as the conversation may be let go below while its key is still used.
+    auto key = session.key;
 
     switch (kind) {
     case Pending::NewSession:
@@ -623,18 +628,13 @@ void AcpClient::handle_session_response(Pending kind, Session& session, Json con
                 return;
             }
             // NB: The conversation is let go, so the next message asks for it again.
-            auto why = error_text(message);
-            m_sessions.erase(key);
-            m_events.on_problem(key, why);
-            m_events.on_state_changed();
+            drop_session(session, error_text(message));
             return;
         }
         if (kind == Pending::NewSession) {
             auto session_id = result ? result->string_at("sessionId") : std::nullopt;
             if (!session_id) {
-                m_sessions.erase(key);
-                m_events.on_problem(key, "The agent did not start a conversation.");
-                m_events.on_state_changed();
+                drop_session(session, "The agent did not start a conversation.");
                 return;
             }
             session.id = *session_id;
@@ -676,18 +676,24 @@ void AcpClient::handle_session_response(Pending kind, Session& session, Json con
         if (error)
             m_events.on_problem(key, "The agent kept its model or effort: " + error_text(message));
         return;
+    // NB: A conversation that cannot be kept in the mode that asks first is closed; the next message opens it again,
+    //     in that mode, and the agent's other conversations go on.
     case Pending::ModeBack:
         if (error)
-            fail("The agent did not go back to the mode that asks before commands, so it was stopped.");
+            drop_session(session, "The agent did not go back to the mode that asks before commands, so this conversation was closed. Your next message opens it again.");
         return;
     case Pending::SetMode:
+        if (session.state != SessionState::Opening)
+            return;
         if (error) {
-            fail("The agent did not switch to the mode that asks before commands, so it was not started: " + error_text(message));
+            drop_session(session, "The agent did not switch to the mode that asks before commands, so this conversation did not start: " + error_text(message));
             return;
         }
         session_opened(session);
         return;
     case Pending::Prompt: {
+        if (session.state != SessionState::Working)
+            return;
         withdraw_permissions(session);
         session.tool_servers.clear();
         if (error) {
@@ -711,6 +717,26 @@ void AcpClient::handle_session_response(Pending kind, Session& session, Json con
     default:
         return;
     }
+}
+
+void AcpClient::drop_session(Session& session, std::string why)
+{
+    auto key = session.key;
+    if (session.state == SessionState::Working) {
+        answer_all_permissions_with_no(session);
+        auto params = Json::object();
+        params.set("sessionId", Json::string(session.id));
+        notify("session/cancel", std::move(params));
+    }
+    withdraw_permissions(session);
+    if (m_can_close && !session.id.empty()) {
+        auto params = Json::object();
+        params.set("sessionId", Json::string(session.id));
+        request("session/close", std::move(params), Pending::Close);
+    }
+    m_sessions.erase(key);
+    m_events.on_problem(key, why);
+    m_events.on_state_changed();
 }
 
 void AcpClient::session_opened(Session& session)

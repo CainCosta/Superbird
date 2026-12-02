@@ -72,7 +72,12 @@ struct Recorder final : AcpEvents {
         keys.push_back(key);
         stop_reasons.push_back(reason);
     }
-    void on_problem(std::string const&, std::string const& problem) override { problems.push_back(problem); }
+    std::vector<std::string> problem_keys;
+    void on_problem(std::string const& key, std::string const& problem) override
+    {
+        problem_keys.push_back(key);
+        problems.push_back(problem);
+    }
 };
 
 struct Harness {
@@ -297,13 +302,18 @@ void test_prefers_the_mode_that_asks()
     h.reply(h.last_id(), "{}");
     EXPECT(h.client.state() == AcpClient::State::Ready);
 
-    // An agent that refuses the mode is not used.
+    // A conversation the agent will not put in the mode is not used; the agent and its other conversations go on.
     Harness refusing;
     refusing.client.start("/p", browser_server());
     refusing.reply(refusing.last_id(), R"({"protocolVersion":1})");
-    refusing.reply(refusing.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"auto","availableModes":[{"id":"default"},{"id":"auto"}]}})");
+    refusing.reply(refusing.last_id(), R"({"sessionId":"s1"})");
+    refusing.client.open_session("other", {});
+    refusing.reply(refusing.last_id(), R"({"sessionId":"s2","modes":{"currentModeId":"auto","availableModes":[{"id":"default"},{"id":"auto"}]}})");
     refusing.reply_error(refusing.last_id(), -32603, "No");
-    EXPECT(refusing.client.state() == AcpClient::State::Failed);
+    EXPECT(refusing.client.state() == AcpClient::State::Ready);
+    EXPECT(refusing.client.session_state("other") == AcpClient::SessionState::Closed);
+    EXPECT(refusing.client.session_state("site") == AcpClient::SessionState::Ready);
+    EXPECT(refusing.events.problem_keys.size() == 1 && refusing.events.problem_keys[0] == "other");
 
     Harness codex;
     codex.client.start("/p", browser_server());
@@ -936,6 +946,46 @@ void test_site_chats_are_kept()
     EXPECT(site_context("outlook.com", "nytimes.com").find("nytimes.com") != std::string::npos);
 }
 
+// The answer to a request of a conversation that was closed and opened again under its key is not taken for the new one.
+void test_a_late_answer_goes_to_no_newer_conversation()
+{
+    Harness h;
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    auto abandoned = h.last_id();
+    EXPECT(h.last().string_at("method") == "session/new");
+    h.client.close_session("site");
+    h.client.open_session("site", {});
+    auto current = h.last_id();
+    EXPECT(current != abandoned);
+    h.reply(abandoned, R"({"sessionId":"old"})");
+    EXPECT(h.client.session_state("site") == AcpClient::SessionState::Opening);
+    h.reply(current, R"({"sessionId":"new"})");
+    EXPECT(h.client.session_state("site") == AcpClient::SessionState::Ready);
+    EXPECT(h.client.session_id("site") == "new");
+
+    // A turn of the closed conversation that ends late leaves the new one as it is.
+    h.client.send_prompt("site", "Hi");
+    auto prompt = h.last_id();
+    h.client.close_session("site");
+    h.client.open_session("site", {});
+    h.reply(prompt, R"({"stopReason":"end_turn"})");
+    EXPECT(h.client.session_state("site") == AcpClient::SessionState::Opening);
+    EXPECT(h.events.stop_reasons.empty());
+}
+
+// A conversation that fails to open is reported under its own site, after it is let go.
+void test_a_conversation_that_fails_to_open_names_its_site()
+{
+    Harness h;
+    make_ready(h);
+    h.client.open_session("nytimes.com", {});
+    h.reply_error(h.last_id(), -32603, "Broken");
+    EXPECT(h.client.session_state("nytimes.com") == AcpClient::SessionState::Closed);
+    EXPECT(h.events.problem_keys.size() == 1 && h.events.problem_keys[0] == "nytimes.com");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+}
+
 int main()
 {
     test_start_hands_over_folder_and_browser_server();
@@ -964,5 +1014,7 @@ int main()
     test_an_earlier_conversation_is_loaded();
     test_conversations_wait_for_the_sign_in();
     test_site_chats_are_kept();
+    test_a_late_answer_goes_to_no_newer_conversation();
+    test_a_conversation_that_fails_to_open_names_its_site();
     std::puts("TestAcpClient: all passed");
 }
