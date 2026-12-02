@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <set>
 
 using namespace Superbird::Ai;
 
@@ -390,6 +391,20 @@ void test_model_and_effort_go_to_the_session()
     EXPECT(early.last().string_at("method") == "session/set_config_option");
     EXPECT(early.last().find("params")->string_at("configId") == "effort");
     EXPECT(early.last().find("params")->string_at("value") == "high");
+
+    // Every open conversation gets a change, each once.
+    early.client.open_session("other", {});
+    early.reply(early.last_id(), R"({"sessionId":"s3"})");
+    EXPECT(early.client.session_state("other") == AcpClient::SessionState::Ready);
+    sent = early.sent.size();
+    early.client.update_config_values({ { "model", "claude-sonnet-5-5" }, { "effort", "low" } });
+    EXPECT(early.sent.size() == sent + 2);
+    std::set<std::string> told;
+    for (size_t i = sent; i < early.sent.size(); ++i) {
+        EXPECT(early.sent[i].string_at("method") == "session/set_config_option");
+        told.insert(early.sent[i].find("params")->string_at("sessionId").value_or(""));
+    }
+    EXPECT(told == (std::set<std::string> { "s2", "s3" }));
 
     // No values, no configOptions: the agent keeps its own.
     Harness plain;
