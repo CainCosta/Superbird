@@ -1844,6 +1844,13 @@ private:
         for (auto const& argument : arguments)
             command << QString::fromStdString(argument);
         auto environment = QProcessEnvironment::systemEnvironment();
+        // NB: A Superbird started from inside a Claude Code session (a terminal, or Claude's own desktop app) inherits
+        //     that session's markers, and the pane's agent would then run as its child: tied to that session, with its
+        //     tools and connectors. The pane's agent starts as a session of its own.
+        for (auto const& name : environment.keys()) {
+            if (name == "CLAUDECODE" || name.startsWith("CLAUDE_CODE_") || name.startsWith("CLAUDE_AGENT_SDK_"))
+                environment.remove(name);
+        }
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
         m_process->setProcessEnvironment(environment);
         m_process->setWorkingDirectory(QString::fromStdString(folder->path));
