@@ -21,7 +21,6 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/ProcessIdentity.h>
-#include <UI/Qt/Superbird/Core/Confirm.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
@@ -61,10 +60,7 @@ static constexpr int WAIT_FOR_POLL_MS = 300;
 // How long a tab keeps its marker and its Stop bar after the last thing an AI did in it.
 static constexpr int DRIVEN_LINGER_MS = 6000;
 static constexpr u32 DRIVEN_MARKER_RGB = 0x8B5CF6;
-// How long the person has to answer the question about a new app.
-static constexpr int APPROVAL_TIMEOUT_MS = 60'000;
-// What one app may have the browser hold for it: requests waiting for the person's answer, and answers it has not read.
-static constexpr size_t MAX_WAITING_REQUESTS = 64;
+// What one app may have the browser hold for it: what it sent and answers it has not read.
 static constexpr size_t MAX_INCOMING_BYTES = 4 * 1024 * 1024;
 static constexpr size_t MAX_OUTGOING_BYTES = 64 * 1024 * 1024;
 
@@ -82,18 +78,14 @@ struct AiService::Client {
     std::string outgoing;
     AppIdentity app;
     bool identified { false };
-    enum class State : uint8_t { Unknown, Asking, Allowed } state { State::Unknown };
-    // Counts the questions asked about this app, so the answer or timeout of an earlier one cannot settle a later one.
-    uint64_t question { 0 };
-    std::vector<WireRequest> waiting;
+    // Whether the app is in the list under AI connections yet, which happens on its first call.
+    bool listed { false };
 };
 
 struct AiService::Driven {
     QPointer<Ladybird::Tab> tab;
     QPointer<Ladybird::NotificationBar> bar;
     std::string app_name;
-    // The apps that used the tab, whose approval its Stop takes back.
-    std::vector<std::string> app_ids;
     QElapsedTimer since_last_use;
 };
 
@@ -192,9 +184,10 @@ void AiService::forget_app(std::string const& id)
     load_approvals();
     if (m_approvals.remove(id))
         save_approvals();
+    // NB: An app still connected is listed again on its next call.
     for (auto& [client_id, client] : m_clients) {
-        if (client->app.id == id && client->state == Client::State::Allowed)
-            client->state = Client::State::Unknown;
+        if (client->app.id == id)
+            client->listed = false;
     }
 }
 
@@ -223,86 +216,13 @@ void AiService::remove_driven_entries()
 
 void AiService::stop()
 {
-    ++m_stop_generation;
     end_trial();
-    // The apps that are doing something now and those that did something in a tab still marked, whether or not a call
-    // is running at this moment.
-    std::vector<std::string> apps;
     std::vector<uint64_t> calls;
-    for (auto const& [call_id, flight] : m_in_flight) {
+    for (auto const& [call_id, flight] : m_in_flight)
         calls.push_back(call_id);
-        if (auto it = m_clients.find(flight.client_id); it != m_clients.end())
-            apps.push_back(it->second->app.id);
-    }
-    for (auto const& entry : m_driven)
-        apps.insert(apps.end(), entry->app_ids.begin(), entry->app_ids.end());
     for (auto call_id : calls)
         finish(call_id, ToolResult::error(std::string(STOPPED_BY_USER)));
-    for (auto const& app : apps)
-        forget_app(app);
     remove_driven_entries();
-}
-
-void AiService::ask_to_allow(Client& client)
-{
-    client.state = Client::State::Asking;
-    auto* window = front_window();
-    if (!window) {
-        resolve_approval(client.id, false);
-        return;
-    }
-    auto client_id = client.id;
-    auto asked = ++client.question;
-    auto name = to_qt(client.app.name);
-    // Whether this question is still the one waiting for an answer.
-    auto is_current = [this, client_id, asked] {
-        auto it = m_clients.find(client_id);
-        return it != m_clients.end() && it->second->state == Client::State::Asking && it->second->question == asked;
-    };
-    // NB: The program's path is shown as well as its name, so a program that only calls itself "Claude" can be told
-    //     from the real one.
-    auto* popover = ask_to_confirm(*window, QString("Let %1 use your tabs?").arg(name),
-        QString("%1 wants to read pages, open and close tabs, click and type in your normal windows. Passwords and private windows stay hidden. You can take this back under AI connections.\n\nProgram: %2").arg(name, to_qt(client.app.id)),
-        "Allow", [this, client_id, is_current] {
-            if (is_current())
-                resolve_approval(client_id, true);
-        },
-        [this, client_id, is_current] {
-            if (is_current())
-                resolve_approval(client_id, false);
-        });
-    QPointer<QWidget> question = popover;
-    QTimer::singleShot(APPROVAL_TIMEOUT_MS, this, [this, client_id, question, is_current] {
-        if (!is_current())
-            return;
-        if (question)
-            question->close();
-        if (is_current())
-            resolve_approval(client_id, false);
-    });
-}
-
-void AiService::resolve_approval(uint64_t client_id, bool allowed)
-{
-    auto it = m_clients.find(client_id);
-    if (it == m_clients.end())
-        return;
-    auto& client = *it->second;
-    auto waiting = std::move(client.waiting);
-    client.waiting.clear();
-    if (!allowed) {
-        // NB: Asking again on the next call is deliberate: a closed or ignored question is not a no.
-        client.state = Client::State::Unknown;
-        for (auto& request : waiting)
-            answer_now(client_id, request.id, ToolResult::error(std::string(APP_NOT_ALLOWED)));
-        return;
-    }
-    load_approvals();
-    m_approvals.approve(client.app.id, client.app.name, now_seconds());
-    save_approvals();
-    client.state = Client::State::Allowed;
-    for (auto& request : waiting)
-        run_request(client_id, std::move(request));
 }
 
 // MARK: Connections
@@ -526,20 +446,17 @@ void AiService::handle_request(Client& client, WireRequest request)
         answer_now(client.id, request.id, ToolResult::error(std::string(APP_NOT_ALLOWED)));
         return;
     }
-    load_approvals();
-    if (client.state == Client::State::Unknown && m_approvals.is_approved(client.app.id))
-        client.state = Client::State::Allowed;
-    if (client.state == Client::State::Allowed) {
-        run_request(client.id, std::move(request));
-        return;
+    // NB: An app is not asked about: the socket is the person's own, so only their programs reach it, and everything an
+    //     AI does in the browser can be seen and undone. The app is listed under AI connections on its first call.
+    if (!client.listed) {
+        load_approvals();
+        if (!m_approvals.is_approved(client.app.id)) {
+            m_approvals.approve(client.app.id, client.app.name, now_seconds());
+            save_approvals();
+        }
+        client.listed = true;
     }
-    if (client.waiting.size() >= MAX_WAITING_REQUESTS) {
-        answer_now(client.id, request.id, ToolResult::error("Too many calls are waiting for the person to allow this app."));
-        return;
-    }
-    client.waiting.push_back(std::move(request));
-    if (client.state == Client::State::Unknown)
-        ask_to_allow(client);
+    run_request(client.id, std::move(request));
 }
 
 void AiService::run_request(uint64_t client_id, WireRequest request)
@@ -1271,19 +1188,13 @@ void AiService::tab_markers_changed(Ladybird::Tab& tab)
 
 void AiService::mark_driven(Ladybird::Tab& tab, std::string const& app_name)
 {
-    auto note_app = [&](Driven& entry) {
-        if (!m_current_app_id.empty() && std::find(entry.app_ids.begin(), entry.app_ids.end(), m_current_app_id) == entry.app_ids.end())
-            entry.app_ids.push_back(m_current_app_id);
-    };
     if (auto it = std::find_if(m_driven.begin(), m_driven.end(), [&](auto const& entry) { return entry->tab == &tab; }); it != m_driven.end()) {
         (*it)->since_last_use.restart();
-        note_app(**it);
         return;
     }
     auto entry = std::make_unique<Driven>();
     entry->tab = &tab;
     entry->app_name = app_name;
-    note_app(*entry);
     entry->since_last_use.start();
     if (auto* layout = qobject_cast<QBoxLayout*>(tab.layout())) {
         Vector<Ladybird::NotificationBar::Button> buttons;

@@ -328,6 +328,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/ProcessIdentity.h
         Superbird/Modules/AI/Core/AcpClient.cpp
         Superbird/Modules/AI/Core/AcpClient.h
+        Superbird/Modules/AI/Core/AiFolder.cpp
+        Superbird/Modules/AI/Core/AiFolder.h
         Superbird/Modules/AI/Core/AiApprovals.cpp
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp

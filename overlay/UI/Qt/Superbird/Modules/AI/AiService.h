@@ -42,8 +42,7 @@ namespace Superbird {
 
 class AiModule;
 
-// The one AI connection of the browser, shared by all windows: listens on a private socket for superbird-mcp, asks the
-// person before an app uses their tabs, and does what the tools ask in the tabs of normal windows.
+// The one AI connection of the browser, shared by all windows: listens on a private socket for superbird-mcp and does what the tools ask in the tabs of normal windows.
 class AiService final : public QObject {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -58,7 +57,7 @@ public:
     std::vector<Ai::ApprovedApp> const& approved_apps();
     void forget_app(std::string const& id);
 
-    // Ends every call in progress and takes back the approval of the apps that made them.
+    // Ends every call in progress and any try of a theme or script.
     void stop();
 
     Optional<u32> marker_for(Ladybird::Tab&) const;
@@ -83,8 +82,6 @@ private:
     void handle_request(Client&, Ai::WireRequest);
     // Answers a request at once, without running it.
     void answer_now(uint64_t client_id, int64_t request_id, Ai::ToolResult);
-    void ask_to_allow(Client&);
-    void resolve_approval(uint64_t client_id, bool allowed);
     void run_request(uint64_t client_id, Ai::WireRequest);
     void finish(uint64_t call_id, Ai::ToolResult);
     // Whether the call the tools are working for now is still wanted: it is not once it was answered, which Stop, the
@@ -126,8 +123,7 @@ private:
     void try_customization(bool is_script, Json const&, std::string const& app_name, Done);
     void end_try(Done);
     void save_customization(bool is_script, Json const&, std::string const& app_name, Done);
-    void set_customization_enabled(Json const&, std::string const& app_name, Done);
-    void ask_about_script(std::string const& app_name, std::string const& question, Web::Superbird::SiteCustomization::Parsed const&, std::string const& source, std::string const& accept_text, std::function<void()> go, Done);
+    void set_customization_enabled(Json const&, Done);
     // Takes the try in progress off the page, and reloads the tab if a script was being tried.
     void end_trial();
 
@@ -179,8 +175,6 @@ private:
     };
     std::optional<Trial> m_trial;
     QTimer* m_trial_timer { nullptr };
-    // Counts presses of Stop, so a question the person answers after one saves nothing.
-    uint64_t m_stop_generation { 0 };
 
     std::vector<std::unique_ptr<Driven>> m_driven;
     QTimer* m_sweep_timer { nullptr };

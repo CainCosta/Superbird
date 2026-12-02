@@ -5,15 +5,15 @@ description: Make a per-site user script for the Superbird browser: JavaScript t
 
 # Make a user script for a site
 
-A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. The person must approve each save in Superbird; you cannot save one silently.
+A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. Saves take effect right away and every one shows in Themes and Scripts, so tell the person what you saved.
 
 ## Steps
 
-1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and needs no approval.
+1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and cannot run code.
 2. Call `list_customizations` with the site's address in `url`. If a script for the site exists, call `get_customization` and update it with `save_script` and its `id`.
 3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
 4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
-5. Call `end_try` (the tab reloads without the script), then `save_script`. Superbird asks the person to allow it and shows the sites and the code. If they say no, do not retry; tell them what the script would have done.
+5. Call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking; tell the person what the script does and that they can switch it off in Themes and Scripts.
 
 ## File format
 
@@ -46,4 +46,4 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 - Never read, copy, send or change password fields, cookies, tokens or form contents the person did not ask about. A script is code the person keeps running every visit; keep it small and readable.
 - Do not add network calls the person did not ask for, and do not load a library from an address you cannot name a reason for.
 - Say in plain words, before saving, what the script does and on which sites.
-- You can switch a saved item off with `set_enabled`; you cannot delete it. Switching a script on asks the person, like saving.
+- You can switch a saved item off with `set_enabled`; you cannot delete it.

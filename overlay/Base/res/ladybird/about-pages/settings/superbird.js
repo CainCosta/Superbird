@@ -313,6 +313,11 @@ const ensureSuperbirdStyles = () => {
             font-size: 12px;
             color: var(--error);
         }
+        .superbird-text {
+            width: 280px;
+            max-width: 50%;
+            flex-shrink: 1;
+        }
         .superbird-slider {
             display: flex;
             align-items: center;
@@ -465,6 +470,17 @@ const renderOption = (moduleInfo, option, container) => {
         select.value = optionValue(moduleInfo, option);
         select.addEventListener("change", () => setOptionValue(moduleInfo, option, select.value));
         row.appendChild(select);
+    } else if (option.kind === "text") {
+        const field = document.createElement("input");
+        field.id = inputId;
+        field.type = "text";
+        field.className = "superbird-text";
+        field.spellcheck = false;
+        field.value = optionValue(moduleInfo, option);
+        field.placeholder = option.placeholder || "";
+        // Kept when the person leaves the field or presses Enter, not at every letter.
+        field.addEventListener("change", () => setOptionValue(moduleInfo, option, field.value.trim()));
+        row.appendChild(field);
     } else if (option.kind === "slider") {
         const group = document.createElement("div");
         group.className = "superbird-slider";

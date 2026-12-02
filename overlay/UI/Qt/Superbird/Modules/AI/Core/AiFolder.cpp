@@ -1,0 +1,110 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
+
+namespace Superbird::Ai {
+
+// The first line of every file Superbird writes. A person who wants their own instructions removes it, and Superbird
+// leaves the file alone from then on.
+static constexpr std::string_view MANAGED_MARKER = "<!-- Written by Superbird, which keeps this file up to date. To keep your own version, delete this line. -->";
+
+static std::string without_trailing_slashes(std::string path)
+{
+    while (path.size() > 1 && path.back() == '/')
+        path.pop_back();
+    return path;
+}
+
+std::string default_ai_folder(FolderPlatform platform, std::string_view home, std::string_view xdg_data_home)
+{
+    auto base = without_trailing_slashes(std::string(home));
+    if (platform == FolderPlatform::MacOS)
+        return base + "/Library/Application Support/Superbird/AI";
+    if (!xdg_data_home.empty() && xdg_data_home.front() == '/')
+        return without_trailing_slashes(std::string(xdg_data_home)) + "/Superbird/AI";
+    return base + "/.local/share/Superbird/AI";
+}
+
+std::string resolve_ai_folder(std::string_view chosen, std::string_view home, std::string const& default_folder)
+{
+    while (!chosen.empty() && (chosen.front() == ' ' || chosen.front() == '\t'))
+        chosen.remove_prefix(1);
+    while (!chosen.empty() && (chosen.back() == ' ' || chosen.back() == '\t' || chosen.back() == '\n'))
+        chosen.remove_suffix(1);
+    if (chosen == "~")
+        return without_trailing_slashes(std::string(home));
+    if (chosen.starts_with("~/"))
+        return without_trailing_slashes(without_trailing_slashes(std::string(home)) + std::string(chosen.substr(1)));
+    if (chosen.empty() || chosen.front() != '/')
+        return default_folder;
+    return without_trailing_slashes(std::string(chosen));
+}
+
+std::vector<std::string_view> const& instruction_file_names()
+{
+    static std::vector<std::string_view> const names { "AGENTS.md", "CLAUDE.md" };
+    return names;
+}
+
+std::string const& agent_instructions()
+{
+    static std::string const text = std::string(MANAGED_MARKER) + R"(
+
+# Superbird AI folder
+
+You are an agent running inside Superbird, a web browser. This folder is yours: you start in it, and you keep here
+whatever you make or want to remember. The person can open it from the AI pane, and choose another folder in
+Settings, Superbird, AI.
+
+## Layout
+
+- `notes/`: what you learn about the person, their sites and their preferences. Read it when you start; keep it short
+  and up to date, one file per subject.
+- `themes/` and `scripts/`: drafts of site themes (UserCSS) and user scripts (==UserScript==) while you work on them.
+  A draft here does nothing in the browser; save it with `save_theme` or `save_script` when it is ready.
+- `downloads/` and `scratch/`: files you fetch or produce along the way. Clean up what you no longer need.
+
+Make a folder when you first need it.
+
+## The browser
+
+You reach the browser through the `superbird` MCP server. Its tools read and act on the person's tabs: `list_tabs`,
+`read_page`, `page_text`, `screenshot`, `find_text`, `open_tab`, `navigate`, `click`, `type`, `press_key`,
+`select_option`, `scroll`, `wait_for` and more. Elements you can use carry a ref such as `e42` in `read_page`.
+
+- You do not need permission for anything in the browser. Everything you do there can be seen and undone, so act
+  and then tell the person what you did.
+- Prefer opening tabs in the background (`open_tab` with `background: true`) and close the tabs you opened when
+  you are done with them, so the person's own tabs stay as they left them.
+- Password fields, private windows and the browser's own pages are out of your reach. When a site needs a sign-in,
+  ask the person to sign in themselves.
+
+## Fixing sites
+
+Looking into why a site misbehaves is read-only: read the page, its elements and their styles (`inspect_page`,
+`computed_style`, `screenshot`). To change how a site looks or works, make a theme or a script rather than changing
+the page by hand:
+
+1. Read the guide first: `site_guide` with topic `make-a-theme` or `make-a-script`.
+2. Try it on the open tab with `try_theme` or `try_script`, check the result with `screenshot`, then `end_try`.
+3. Save it with `save_theme` or `save_script`. Saving takes effect at once; the person can switch it off or restore
+   an earlier version in Themes and Scripts (about:customizations).
+
+Keep each theme or script to one site and to the least that does the job, and never read, copy or send what the
+person types into forms, their cookies or their tokens.
+)";
+    return text;
+}
+
+bool should_write_instructions(std::optional<std::string> const& existing)
+{
+    if (!existing.has_value())
+        return true;
+    return existing->starts_with(MANAGED_MARKER) && *existing != agent_instructions();
+}
+
+}

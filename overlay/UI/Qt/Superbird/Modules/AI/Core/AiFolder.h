@@ -1,0 +1,47 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Superbird::Ai {
+
+// The AI's own folder: where the agents in the pane work and keep what they make (notes, drafts of themes and scripts,
+// what they download), with Superbird's instructions for them at its top. One folder for every agent, so what one
+// learns the next can read.
+
+enum class FolderPlatform : uint8_t {
+    MacOS,
+    // Linux and the other systems that follow the XDG base directory rules.
+    Xdg,
+};
+
+// Where the folder is when the person has not picked one, by each system's rules for an app's own data:
+// ~/Library/Application Support/Superbird/AI on macOS, and $XDG_DATA_HOME/Superbird/AI (by default
+// ~/.local/share/Superbird/AI) elsewhere. An XDG_DATA_HOME that is not an absolute path is ignored, as the rules say.
+std::string default_ai_folder(FolderPlatform, std::string_view home, std::string_view xdg_data_home);
+
+// The folder to use: the one the person set, with a leading ~ for their home, or the default when they set none or
+// set one that is not an absolute path.
+std::string resolve_ai_folder(std::string_view chosen, std::string_view home, std::string const& default_folder);
+
+// The files the agents read their instructions from when they start in the folder: AGENTS.md (Codex and most other
+// agents) and CLAUDE.md (Claude Code).
+std::vector<std::string_view> const& instruction_file_names();
+
+// Superbird's instructions for an agent in its folder, written to each of those files.
+std::string const& agent_instructions();
+
+// Whether to write the instructions over a file that holds `existing` (nothing when there is no file): a file Superbird
+// wrote is kept up to date, and one the person wrote or changed is theirs and left alone.
+bool should_write_instructions(std::optional<std::string> const& existing);
+
+}

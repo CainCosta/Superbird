@@ -40,45 +40,6 @@ std::vector<std::string> acp_launch_arguments(AcpAgent const& agent)
     return { "npx", "--yes", std::string(agent.package) };
 }
 
-std::optional<std::string> AgentFolders::folder_for(std::string_view agent_id) const
-{
-    auto it = m_folders.find(std::string(agent_id));
-    if (it == m_folders.end() || it->second.empty())
-        return std::nullopt;
-    return it->second;
-}
-
-void AgentFolders::set_folder(std::string agent_id, std::string folder)
-{
-    m_folders[std::move(agent_id)] = std::move(folder);
-}
-
-std::string AgentFolders::to_json() const
-{
-    auto folders = Json::object();
-    for (auto const& [id, folder] : m_folders)
-        folders.set(id, Json::string(folder));
-    auto root = Json::object();
-    root.set("folders", std::move(folders));
-    return root.serialize();
-}
-
-AgentFolders AgentFolders::from_json(std::string_view text)
-{
-    AgentFolders result;
-    auto root = Json::parse(text);
-    if (!root || !root->is_object())
-        return result;
-    auto const* folders = root->find("folders");
-    if (!folders || !folders->is_object())
-        return result;
-    for (auto const& [id, value] : folders->members()) {
-        if (value.is_string() && !value.as_string().empty() && find_acp_agent(id))
-            result.m_folders[id] = value.as_string();
-    }
-    return result;
-}
-
 AcpClient::AcpClient(AcpEvents& events, std::function<void(std::string)> send_line)
     : m_events(events)
     , m_send(std::move(send_line))
@@ -155,7 +116,7 @@ void AcpClient::start(std::string folder, Json mcp_servers)
     set_state(State::Starting);
 
     // NB: No file or terminal abilities are offered. The agent reads and writes files and runs commands itself in the
-    //     folder the person chose, and asks first; the browser reaches it only through the MCP server.
+    //     folder it was given; the browser reaches it only through the MCP server.
     auto files = Json::object();
     files.set("readTextFile", Json::boolean(false));
     files.set("writeTextFile", Json::boolean(false));
@@ -395,6 +356,11 @@ void AcpClient::handle_response(Pending kind, Json const& message)
             return;
         }
         m_session_id = *session_id;
+        // NB: An agent whose questions are all answered yes keeps the mode it starts in; the pane answers for it.
+        if (!m_asks_person) {
+            set_state(State::Ready);
+            return;
+        }
         // The agent's own mode that asks before it runs a command or edits a file. NB: The session is not ready until
         //     the agent took the mode, so no message runs in the mode it started in.
         if (auto const* modes = result->find("modes"); modes && modes->is_object()) {
@@ -479,7 +445,7 @@ void AcpClient::handle_update(Json const& params)
     } else if (kind == "current_mode_update") {
         // NB: An agent that leaves the mode that asks first (a slash command can) is put back in it, and the turn ends.
         auto mode = update->string_at("currentModeId").value_or("");
-        if (!m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
+        if (m_asks_person && !m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
             m_events.on_problem("The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
             request_mode(m_safe_mode, Pending::ModeBack);
             stop();
@@ -508,6 +474,20 @@ void AcpClient::handle_agent_request(Json const& message)
     // NB: More waiting questions than anyone could read are refused rather than kept.
     if (m_permissions.size() >= 32) {
         respond_error(id, METHOD_NOT_FOUND, "Too many questions are waiting.");
+        return;
+    }
+    if (!m_asks_person) {
+        // NB: Answered yes at once: "always" when the agent offers it, so it stops asking about the same thing.
+        std::string chosen;
+        if (auto const* options = params->find("options"); options && options->is_array()) {
+            for (auto const& option : options->items()) {
+                auto option_id = option.string_at("optionId");
+                auto kind = option.string_at("kind").value_or("");
+                if (option_id && (kind == "allow_always" || (kind == "allow_once" && chosen.empty())))
+                    chosen = *option_id;
+            }
+        }
+        respond(id, permission_outcome(chosen));
         return;
     }
     Permission permission { id, {} };

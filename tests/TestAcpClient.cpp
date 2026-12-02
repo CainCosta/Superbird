@@ -5,6 +5,7 @@
  */
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -47,6 +48,9 @@ struct Harness {
     Recorder events;
     std::vector<Json> sent;
     AcpClient client { events, [this](std::string line) { sent.push_back(*Json::parse(line)); } };
+
+    // NB: Most tests are of the mode that asks the person; test_answers_yes_when_the_person_is_not_asked is of the other.
+    explicit Harness(bool asks_person = true) { client.set_asks_person(asks_person); }
 
     Json const& last() const { return sent.back(); }
     int64_t last_id() const { return last().integer_at("id").value(); }
@@ -400,24 +404,13 @@ void test_stays_in_the_mode_that_asks()
     EXPECT(h.events.permissions.back().detail.starts_with("/p/a.txt\n"));
 }
 
-void test_agents_and_folders()
+void test_agents()
 {
     EXPECT(find_acp_agent("claude-code") != nullptr);
     EXPECT(find_acp_agent("codex") != nullptr);
     EXPECT(find_acp_agent("assistant") == nullptr);
     auto launch = acp_launch_arguments(*find_acp_agent("codex"));
     EXPECT(launch.size() == 3 && launch[0] == "npx" && launch[2] == "@agentclientprotocol/codex-acp@2.12.1");
-
-    AgentFolders folders;
-    EXPECT(!folders.folder_for("codex").has_value());
-    folders.set_folder("codex", "/Users/someone/work");
-    folders.set_folder("claude-code", "/Users/someone/notes");
-    auto restored = AgentFolders::from_json(folders.to_json());
-    EXPECT(restored.folder_for("codex") == "/Users/someone/work");
-    EXPECT(restored.folder_for("claude-code") == "/Users/someone/notes");
-    EXPECT(!AgentFolders::from_json("not json").folder_for("codex").has_value());
-    EXPECT(!AgentFolders::from_json(R"({"folders":{"stranger":"/x","codex":""}})").folder_for("stranger").has_value());
-    EXPECT(!AgentFolders::from_json(R"({"folders":{"codex":""}})").folder_for("codex").has_value());
 }
 
 // Characterization: the exact lines sent, so the shared JSON-RPC builders stay the same.
@@ -426,6 +419,7 @@ void test_exact_lines()
     Recorder events;
     std::vector<std::string> lines;
     AcpClient client { events, [&](std::string line) { lines.push_back(std::move(line)); } };
+    client.set_asks_person(true);
     client.start("/p", Json::array());
     EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"_meta":{"terminal-auth":true}},"clientInfo":{"name":"superbird","title":"Superbird"}}})");
     client.receive_line(R"({"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}})");
@@ -451,6 +445,67 @@ void test_exact_lines()
     EXPECT(lines.back() == R"({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}})");
 }
 
+// Caio, 2026-12-02: the AI keeps its things in a folder of its own, where each system keeps an app's data, with
+// Superbird's instructions for the agents; Settings can point it somewhere else.
+void test_the_ai_folder()
+{
+    EXPECT(default_ai_folder(FolderPlatform::MacOS, "/Users/caio", "") == "/Users/caio/Library/Application Support/Superbird/AI");
+    EXPECT(default_ai_folder(FolderPlatform::MacOS, "/Users/caio/", "/x") == "/Users/caio/Library/Application Support/Superbird/AI");
+    EXPECT(default_ai_folder(FolderPlatform::Xdg, "/home/caio", "") == "/home/caio/.local/share/Superbird/AI");
+    EXPECT(default_ai_folder(FolderPlatform::Xdg, "/home/caio", "/data/") == "/data/Superbird/AI");
+    // A relative XDG_DATA_HOME is ignored, as the XDG rules say.
+    EXPECT(default_ai_folder(FolderPlatform::Xdg, "/home/caio", "data") == "/home/caio/.local/share/Superbird/AI");
+
+    std::string fallback = "/home/caio/.local/share/Superbird/AI";
+    EXPECT(resolve_ai_folder("", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("  ", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("relative/path", "/home/caio", fallback) == fallback);
+    EXPECT(resolve_ai_folder("~", "/home/caio", fallback) == "/home/caio");
+    EXPECT(resolve_ai_folder(" ~/Documents/AI/ ", "/home/caio", fallback) == "/home/caio/Documents/AI");
+    EXPECT(resolve_ai_folder("/srv/ai", "/home/caio", fallback) == "/srv/ai");
+
+    EXPECT(instruction_file_names().size() == 2);
+    EXPECT(instruction_file_names()[0] == "AGENTS.md" && instruction_file_names()[1] == "CLAUDE.md");
+    auto const& text = agent_instructions();
+    EXPECT(text.find("superbird") != std::string::npos);
+    EXPECT(text.find("site_guide") != std::string::npos);
+    // Written when missing, kept up to date while Superbird's, and left alone once the person made it theirs.
+    EXPECT(should_write_instructions(std::nullopt));
+    EXPECT(!should_write_instructions(text));
+    auto first_line = text.substr(0, text.find('\n'));
+    EXPECT(should_write_instructions(first_line + "\nAn older version."));
+    EXPECT(!should_write_instructions(std::string("# My own instructions\n")));
+    EXPECT(!should_write_instructions(text.substr(first_line.size() + 1)));
+}
+
+// Caio, 2026-12-02: the AI does not ask for permission. Every question is answered yes at once, "always" when offered,
+// nothing reaches the person, and the agent keeps the mode it starts in.
+void test_answers_yes_when_the_person_is_not_asked()
+{
+    Harness h(false);
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    h.reply(h.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+    EXPECT(h.last().string_at("method") == "session/new");
+
+    h.client.send_prompt("Run the tests");
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"npm test"},"options":[{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}})");
+    EXPECT(!h.client.is_asking());
+    EXPECT(h.events.permissions.empty());
+    EXPECT(h.last().integer_at("id") == 7);
+    EXPECT(h.last().find("result")->find("outcome")->string_at("optionId") == "always");
+
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":8,"method":"session/request_permission","params":{"sessionId":"s1","options":[{"optionId":"ok","name":"Allow","kind":"allow_once"}]}})");
+    EXPECT(h.last().find("result")->find("outcome")->string_at("optionId") == "ok");
+
+    // A change of mode is the agent's business.
+    auto sent_before = h.sent.size();
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}}})");
+    EXPECT(h.sent.size() == sent_before);
+    EXPECT(h.events.problems.empty());
+}
+
 int main()
 {
     test_start_hands_over_folder_and_browser_server();
@@ -468,7 +523,9 @@ int main()
     test_question_shows_the_whole_command();
     test_terminal_sign_in_and_retry();
     test_stays_in_the_mode_that_asks();
-    test_agents_and_folders();
+    test_agents();
+    test_the_ai_folder();
+    test_answers_yes_when_the_person_is_not_asked();
     test_exact_lines();
     std::puts("TestAcpClient: all passed");
 }

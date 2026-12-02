@@ -34,21 +34,6 @@ AcpAgent const* find_acp_agent(std::string_view id);
 // Homebrew or nvm is found.
 std::vector<std::string> acp_launch_arguments(AcpAgent const&);
 
-// The folder each agent works in, as the person chose it. Kept as a file in the profile; an agent without a folder does
-// not start.
-class AgentFolders {
-public:
-    std::optional<std::string> folder_for(std::string_view agent_id) const;
-    void set_folder(std::string agent_id, std::string folder);
-
-    std::string to_json() const;
-    // The folders in a saved file; whatever in it is not understood is dropped.
-    static AgentFolders from_json(std::string_view);
-
-private:
-    std::map<std::string, std::string> m_folders;
-};
-
 struct AcpAuthMethod {
     std::string id;
     std::string name;
@@ -72,7 +57,8 @@ struct AcpPermissionRequest {
     std::string title;
     // Everything the agent says it will do, in full: the command when it names one, then all it sent. Shown as written.
     std::string detail;
-    // Only the choices for this one command: the pane never offers "always", so every command asks first.
+    // Only the choices for this one command: the pane never offers "always", so every command asks first while the
+    // person is asked at all.
     std::vector<AcpPermissionOption> options;
 };
 
@@ -109,6 +95,11 @@ public:
     AcpClient(AcpEvents&, std::function<void(std::string)> send_line);
 
     State state() const { return m_state; }
+
+    // Whether the agent's questions (run a command, edit a file, use a browser tool) go to the person. Off by default:
+    // every question is answered yes at once, and the pane only shows what the agent did. Set before start().
+    void set_asks_person(bool asks) { m_asks_person = asks; }
+    bool asks_person() const { return m_asks_person; }
 
     // Starts the conversation: the agent works in `folder` and reaches the browser through the MCP servers listed.
     void start(std::string folder, Json mcp_servers);
@@ -152,8 +143,9 @@ private:
     std::string m_folder;
     Json m_mcp_servers;
     std::string m_session_id;
-    // The mode that asks first, which the session is kept in.
+    // The mode that asks first, which the session is kept in while the person is asked.
     std::string m_safe_mode;
+    bool m_asks_person { false };
     std::vector<AcpAuthMethod> m_auth_methods;
     int64_t m_next_id { 1 };
     std::map<int64_t, Pending> m_pending;

@@ -14,6 +14,8 @@
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
+#include <UI/Qt/Superbird/Modules/AI/AiText.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
@@ -27,6 +29,8 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -34,6 +38,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -41,6 +46,40 @@ namespace Superbird {
 
 static constexpr StringView CONNECTIONS_ACTION_ID = "ai.connections"sv;
 static constexpr StringView PANE_ACTION_ID = "ai.pane"sv;
+
+static constexpr StringView FOLDER_OPTION_ID = "folder"sv;
+static constexpr StringView ASK_OPTION_ID = "agents_ask"sv;
+
+static std::string const& default_folder()
+{
+    static std::string const folder = [] {
+#if defined(Q_OS_MACOS)
+        auto platform = Ai::FolderPlatform::MacOS;
+#else
+        auto platform = Ai::FolderPlatform::Xdg;
+#endif
+        return Ai::default_ai_folder(platform, QDir::homePath().toStdString(), qEnvironmentVariable("XDG_DATA_HOME").toStdString());
+    }();
+    return folder;
+}
+
+static constexpr Array<ModuleOption, 2> OPTIONS { {
+    {
+        .id = FOLDER_OPTION_ID,
+        .label = "AI folder"sv,
+        .description = "Where the agents in the AI pane work and keep what they make, with Superbird's instructions for them. Leave empty for the usual place for app data."sv,
+        .kind = ModuleOption::Kind::Text,
+        .default_value = ""sv,
+        .placeholder = [] { return StringView { default_folder().data(), default_folder().size() }; },
+    },
+    {
+        .id = ASK_OPTION_ID,
+        .label = "Agents ask before they act"sv,
+        .description = "Show each command, file change and browser action an agent in the AI pane wants to do, and wait for your yes. Off: they just do it."sv,
+        .kind = ModuleOption::Kind::Switch,
+        .default_value = "false"sv,
+    },
+} };
 
 static constexpr Array<ModuleShortcut, 1> SHORTCUTS { {
     { .command_id = PANE_ACTION_ID, .title = "Show or hide the AI pane"sv, .default_shortcut = "Ctrl+Alt+I"sv },
@@ -51,8 +90,9 @@ ModuleInfo AiModule::module_info()
     return {
         .id = MODULE_ID,
         .name = "AI"sv,
-        .description = "Let apps such as Claude Desktop, and Claude Code and Codex in a pane beside the page, read your tabs and click, type and open tabs for you. Off until you turn it on; each app asks first, and private windows, built-in pages and password fields stay out of reach."sv,
+        .description = "Let apps such as Claude Desktop, and Claude Code and Codex in a pane beside the page, read your tabs and click, type and open tabs for you. Off until you turn it on. Apps connect without asking; private windows, built-in pages and password fields stay out of reach."sv,
         .enabled_by_default = false,
+        .options = OPTIONS.span(),
         .shortcuts = SHORTCUTS.span(),
     };
 }
@@ -143,6 +183,53 @@ void AiModule::on_settings_changed()
 {
     // NB: The tooltip names the shortcut, which can be changed in the settings.
     update_pane_button();
+    if (m_pane)
+        static_cast<AcpPane*>(m_pane.data())->settings_changed();
+}
+
+std::string AiModule::ai_folder()
+{
+    auto chosen = WindowHost::module_option(MODULE_ID, FOLDER_OPTION_ID);
+    return Ai::resolve_ai_folder(Ai::to_std(chosen), QDir::homePath().toStdString(), default_folder());
+}
+
+std::optional<std::string> AiModule::prepare_ai_folder(std::string& problem)
+{
+    auto folder = ai_folder();
+    auto path = QString::fromStdString(folder);
+    if (!QDir().mkpath(path)) {
+        problem = "Superbird could not make the AI folder " + folder + ". Pick another in Settings, Superbird, AI.";
+        return {};
+    }
+    for (auto name : Ai::instruction_file_names()) {
+        auto file_path = QDir(path).filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())));
+        std::optional<std::string> existing;
+        if (QFile file(file_path); file.exists()) {
+            // NB: A file that cannot be read is left alone, like one the person wrote.
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            existing = file.readAll().toStdString();
+        }
+        if (!Ai::should_write_instructions(existing))
+            continue;
+        QSaveFile file(file_path);
+        auto const& text = Ai::agent_instructions();
+        if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) < 0 || !file.commit())
+            dbgln("AI: could not write {} in the AI folder", name);
+    }
+    return folder;
+}
+
+bool AiModule::agents_ask_first()
+{
+    return WindowHost::module_option_is_on(MODULE_ID, ASK_OPTION_ID);
+}
+
+void AiModule::set_ai_folder(std::string const& folder)
+{
+    // NB: The usual place is kept as an empty setting, so it follows the person's home if that moves.
+    auto value = folder == default_folder() ? std::string() : folder;
+    Ladybird::Application::settings().set_superbird_module_option(MUST(String::from_utf8(MODULE_ID)), MUST(String::from_utf8(FOLDER_OPTION_ID)), MUST(String::from_utf8(StringView(value.data(), value.size()))));
 }
 
 void AiModule::on_chrome_style_changed()
@@ -271,7 +358,7 @@ void AiModule::show_connections()
     auto* layout = new QVBoxLayout(dialog);
 
     layout->addWidget(heading("Connect an app"));
-    auto* connect_help = new QLabel("Add this to the app's list of MCP servers (in Claude Desktop, the claude_desktop_config.json file), then restart the app. The first time it uses your tabs, Superbird asks you to allow it.");
+    auto* connect_help = new QLabel("Add this to the app's list of MCP servers (in Claude Desktop, the claude_desktop_config.json file), then restart the app. It can use your tabs right away; Stop on a tab ends what it is doing.");
     connect_help->setWordWrap(true);
     layout->addWidget(connect_help);
     auto snippet = QString::fromStdString(connection_snippet());
@@ -283,7 +370,7 @@ void AiModule::show_connections()
     QObject::connect(copy, &QPushButton::clicked, dialog, [snippet] { QApplication::clipboard()->setText(snippet); });
     layout->addWidget(copy, 0, Qt::AlignLeft);
 
-    layout->addWidget(heading("Apps that may use your tabs"));
+    layout->addWidget(heading("Apps that used your tabs"));
     auto apps = service.approved_apps();
     if (apps.empty()) {
         layout->addWidget(new QLabel("No app yet."));

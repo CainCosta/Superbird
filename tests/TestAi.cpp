@@ -187,8 +187,9 @@ static void test_skills()
     EXPECT(site_guide_text("make-a-script") == std::string(find_skill("make-a-script")->markdown));
     EXPECT(site_guide_text("") == std::string(site_overview()));
     EXPECT(site_guide_text("nonsense").empty());
-    // The skill says scripts ask and themes do not, which is what the connection does.
-    EXPECT(std::string(find_skill("make-a-script")->markdown).find("approve each save") != std::string::npos);
+    // The skill says scripts save without asking, like themes, which is what the connection does (Caio, 2026-12-02).
+    EXPECT(std::string(find_skill("make-a-script")->markdown).find("approve each save") == std::string::npos);
+    EXPECT(std::string(find_skill("make-a-script")->markdown).find("It saves without asking") != std::string::npos);
 }
 
 static void test_prompts_and_instructions()
