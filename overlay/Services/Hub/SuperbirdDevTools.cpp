@@ -163,11 +163,12 @@ struct Watch {
 
     // The text bodies the UI still takes, with what it has had of each.
     HashMap<u64, size_t> text_bodies;
-    // The JavaScript run for the AI that waits for its answer, and when it gives up. Answers to runs given up on may
-    // still come, first, and are not taken for the next run's.
+    // The JavaScript run for the AI that waits for its answer, and when it gives up. After it gives up, the callback
+    // stays to take the late answer, so it is never taken for the next run's, until that comes or a while passes.
     u64 evaluation { 0 };
     RefPtr<Core::Timer> evaluation_timer;
-    size_t abandoned_evaluations { 0 };
+    bool swallowing { false };
+    RefPtr<Core::Timer> swallow_timer;
 
     // The debugger, while the AI has it attached: where the page is paused, if it is, and the frames of that pause.
     bool debugger_attached { false };
@@ -421,6 +422,14 @@ static void handle_debugger_request(View& view, u64 view_id, u64 request_id, Str
         reply(view_id, request_id, JsonObject {});
         return;
     }
+    // NB: DevTools may have attached its own debugger and detached it since, which leaves the AI's off too.
+    if (state.debugger_attached && !view.on_debugger_paused) {
+        state.debugger_attached = false;
+        state.pause.clear();
+        state.frame_ids.clear();
+        if (state.auto_resume_timer)
+            state.auto_resume_timer->stop();
+    }
     // NB: Only a breakpoint attaches the debugger; asking how the tab stands does not.
     if (op == "set_breakpoint"sv)
         attach_debugger(view, view_id);
@@ -545,9 +554,11 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
         if (auto it = watches().find(view_id); it != watches().end()) {
             if (it->value->evaluation_timer)
                 it->value->evaluation_timer->stop();
-            // NB: A run that is still waiting gives the callback back.
-            if (it->value->evaluation != 0)
+            // NB: A run that is still waiting, or a late answer still awaited, gives the callback back.
+            if (it->value->evaluation != 0 || it->value->swallowing)
                 view.on_received_js_console_result = nullptr;
+            if (it->value->swallow_timer)
+                it->value->swallow_timer->stop();
             release_debugger(view, *it->value);
             watches().remove(it);
         }
@@ -567,10 +578,6 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
         auto& state = state_of(view_id);
         auto evaluation = ++state.evaluation;
         view.on_received_js_console_result = [&view, view_id, request_id, evaluation](WebView::DebuggerValue result) {
-            if (auto it = watches().find(view_id); it != watches().end() && it->value->abandoned_evaluations > 0) {
-                --it->value->abandoned_evaluations;
-                return;
-            }
             if (auto it = watches().find(view_id); it != watches().end() && it->value->evaluation == evaluation) {
                 if (it->value->evaluation_timer)
                     it->value->evaluation_timer->stop();
@@ -586,10 +593,27 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
             if (it == watches().end() || it->value->evaluation != evaluation)
                 return;
             it->value->evaluation = 0;
-            ++it->value->abandoned_evaluations;
-            if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value())
-                view->on_received_js_console_result = nullptr;
             reply_error(view_id, request_id, "The page did not answer in time."sv);
+            auto view = WebView::ViewImplementation::find_view_by_id(view_id);
+            if (!view.has_value())
+                return;
+            // NB: The late answer, if it comes, is dropped here; until then a new run waits its turn, for 30 s at most.
+            it->value->swallowing = true;
+            view->on_received_js_console_result = [view_id](WebView::DebuggerValue) {
+                if (auto it = watches().find(view_id); it != watches().end())
+                    it->value->swallowing = false;
+                if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value())
+                    view->on_received_js_console_result = nullptr;
+            };
+            it->value->swallow_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(30'000), [view_id] {
+                auto it = watches().find(view_id);
+                if (it == watches().end() || !it->value->swallowing)
+                    return;
+                it->value->swallowing = false;
+                if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value())
+                    view->on_received_js_console_result = nullptr;
+            });
+            it->value->swallow_timer->start();
         });
         state.evaluation_timer->start();
         view.js_console_input(code);
