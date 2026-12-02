@@ -11,6 +11,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/ThemeOptions.h>
 
 #ifdef SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS
 #    include <LibURL/PublicSuffixData.h>
@@ -50,6 +51,12 @@ bool AiService::run_site_tool(std::string const& name, Json const&, std::string 
 
 void AiService::end_trial() { }
 
+void AiService::add_offer_host(void const*, int64_t, std::function<bool(ThemeOffer)>) { }
+void AiService::remove_offer_host(void const*) { }
+void AiService::preview_theme_option(uint64_t, std::optional<size_t>) { }
+void AiService::pick_theme_option(uint64_t, size_t, std::function<void(std::optional<std::string>)> done) { done(std::nullopt); }
+void AiService::drop_theme_offer(uint64_t) { }
+
 #else
 
 namespace Sc = Web::Superbird::SiteCustomization;
@@ -57,6 +64,17 @@ using namespace SiteCustomizations;
 
 // How long a try stays on the page when nobody ends it.
 static constexpr int TRIAL_LIMIT_MS = 10 * 60'000;
+
+// Who put the try on the page: an agent's try_theme or try_script, or a preview of an offered option. Anything else in
+// the slot is the person's own, from Themes and Scripts, and the AI never replaces or clears it.
+static int const s_agent_trial_owner = 1;
+static int const s_offer_preview_owner = 2;
+
+static bool person_is_trying()
+{
+    auto owner = SiteCustomizationsModule::trial_owner();
+    return SiteCustomizationsModule::has_trial() && owner != &s_agent_trial_owner && owner != &s_offer_preview_owner;
+}
 
 static char const* kind_word(Sc::Kind kind)
 {
@@ -302,7 +320,9 @@ void AiService::end_trial()
     m_trial.reset();
     if (m_trial_timer)
         m_trial_timer->stop();
-    SiteCustomizationsModule::set_trial({});
+    // NB: The person may have put a try of their own in its place since; that one stays.
+    if (SiteCustomizationsModule::trial_owner() == &s_agent_trial_owner)
+        SiteCustomizationsModule::set_trial({});
     // A script has already run in the page, so only a reload takes it away.
     if (trial.is_script && trial.tab)
         trial.tab->view().reload();
@@ -314,7 +334,9 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
         done(ToolResult::error(*problem));
         return;
     }
-    if (!m_trial && SiteCustomizationsModule::has_trial()) {
+    if (person_is_trying()) {
+        // NB: Whatever the agent was trying gave way to it, so there is nothing of the agent's left to end.
+        m_trial.reset();
         done(ToolResult::error("The person is trying a theme or script of their own right now. Wait for them to finish."));
         return;
     }
@@ -362,6 +384,11 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
             return;
         }
         end_trial();
+        // NB: The person may have started a try of their own while the page or the libraries were read.
+        if (person_is_trying()) {
+            done(ToolResult::error("The person is trying a theme or script of their own right now. Wait for them to finish."));
+            return;
+        }
         auto entries = SiteCustomizationsModule::trial_entries(parsed, std::move(composed));
         // NB: A script is tried on the page that was checked for password fields and nowhere else: its address
         //     exactly, not every page its @match lines name.
@@ -370,7 +397,7 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
             for (auto& entry : entries)
                 entry.includes = { { Sc::PatternKind::Url, without_fragment } };
         }
-        SiteCustomizationsModule::set_trial(std::move(entries));
+        SiteCustomizationsModule::set_trial(std::move(entries), {}, &s_agent_trial_owner);
         m_trial = Trial { tab, is_script };
         if (!m_trial_timer) {
             m_trial_timer = new QTimer(this);
@@ -535,6 +562,197 @@ void AiService::set_customization_enabled(Json const& arguments, Done done)
     done(ToolResult::text(enabled ? "Switched on." : "Switched off."));
 }
 
+// MARK: Offering versions to compare
+
+
+void AiService::add_offer_host(void const* key, int64_t process_group, std::function<bool(ThemeOffer)> show)
+{
+    std::erase_if(m_offer_hosts, [&](auto const& host) { return host.key == key && host.process_group == process_group; });
+    m_offer_hosts.push_back({ key, process_group, std::move(show) });
+}
+
+void AiService::remove_offer_host(void const* key)
+{
+    std::erase_if(m_offer_hosts, [&](auto const& host) { return host.key == key; });
+    bool previewed = false;
+    std::erase_if(m_offers, [&](auto const& entry) {
+        bool gone = entry.second.host == key;
+        previewed = previewed || (gone && entry.first == m_previewing_offer);
+        return gone;
+    });
+    if (previewed)
+        preview_theme_option(m_previewing_offer, std::nullopt);
+}
+
+void AiService::preview_theme_option(uint64_t offer, std::optional<size_t> index)
+{
+    bool showing = SiteCustomizationsModule::trial_owner() == &s_offer_preview_owner;
+    auto it = m_offers.find(offer);
+    if (!index || it == m_offers.end() || *index >= it->second.sources.size()) {
+        // NB: Only this offer's own preview: another pane may be showing one of its own.
+        if (showing && offer == m_previewing_offer) {
+            SiteCustomizationsModule::set_trial({});
+            m_previewing_offer = 0;
+        }
+        return;
+    }
+    // NB: The person's own try, from Themes and Scripts, stays; the cards still save when clicked.
+    if (person_is_trying())
+        return;
+    // NB: The agent's own try gives way to what the person points at, and a tried script is reloaded away.
+    end_trial();
+    auto parsed = Sc::parse(Sc::Kind::Theme, it->second.sources[*index]);
+    if (!parsed.error.empty())
+        return;
+    Optional<int64_t> replacing;
+    if (it->second.replacing)
+        replacing = *it->second.replacing;
+    SiteCustomizationsModule::set_trial(SiteCustomizationsModule::trial_entries(parsed, {}), replacing, &s_offer_preview_owner);
+    m_previewing_offer = offer;
+}
+
+void AiService::drop_theme_offer(uint64_t offer)
+{
+    if (m_offers.erase(offer))
+        preview_theme_option(offer, std::nullopt);
+}
+
+void AiService::pick_theme_option(uint64_t offer, size_t index, std::function<void(std::optional<std::string>)> done)
+{
+    auto it = m_offers.find(offer);
+    if (it == m_offers.end() || index >= it->second.sources.size()) {
+        done(std::nullopt);
+        return;
+    }
+    auto pending = std::move(it->second);
+    m_offers.erase(it);
+    preview_theme_option(offer, std::nullopt);
+    auto source = pending.sources[index];
+    auto arguments = Json::object();
+    arguments.set("source", Json::string(source));
+    if (pending.replacing)
+        arguments.set("id", Json::integer(*pending.replacing));
+    auto replacing = pending.replacing;
+    // NB: Saved as the agent would save it, by the same rules, and as its own.
+    save_customization(false, arguments, pending.app_name, [source, index, replacing, done = std::move(done)](ToolResult result) {
+        if (result.is_error) {
+            done(theme_pick_message(index, false, std::nullopt));
+            return;
+        }
+        auto parsed = Sc::parse(Sc::Kind::Theme, source);
+        std::optional<int64_t> id = replacing;
+        if (!id) {
+            if (auto const* kept = Store::the().model().find_by_identity(Sc::Kind::Theme, parsed.name, parsed.name_space))
+                id = kept->id;
+        }
+        done(theme_pick_message(index, true, id));
+    });
+}
+
+void AiService::offer_theme_options(Json const& arguments, std::string const& app_name, Done done)
+{
+    if (auto problem = site_module_problem()) {
+        done(ToolResult::error(*problem));
+        return;
+    }
+    std::vector<std::string> sources;
+    std::vector<std::string> given_labels;
+    if (auto const* options = arguments.find("options")) {
+        for (auto const& option : options->items())
+            sources.push_back(option.as_string());
+    }
+    if (auto const* labels = arguments.find("labels")) {
+        for (auto const& label : labels->items())
+            given_labels.push_back(label.as_string());
+    }
+    if (auto problem = why_theme_options_are_refused(sources.size(), given_labels.size())) {
+        done(ToolResult::error(*problem));
+        return;
+    }
+
+    // The pane that runs this agent; an app outside Superbird has nowhere to show cards.
+    OfferHost const* host = nullptr;
+    auto lineage = lineage_of(m_current_client);
+    for (auto const& candidate : m_offer_hosts) {
+        if (std::find(lineage.begin(), lineage.end(), candidate.process_group) != lineage.end()) {
+            host = &candidate;
+            break;
+        }
+    }
+    if (!host) {
+        done(ToolResult::error("Theme options show only in Superbird's AI pane, and this app is not running in it. Try each version with try_theme, describe them, and let the person choose."));
+        return;
+    }
+
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    auto address = to_std(target->tab->url().serialize());
+    if (!is_web_address(address)) {
+        done(ToolResult::error("Themes apply only to web pages (http and https), and this tab is not one."));
+        return;
+    }
+    std::optional<int64_t> replacing;
+    if (auto id = arguments.integer_at("id")) {
+        auto const* item = Store::the().model().find(*id);
+        if (!item || item->kind != Sc::Kind::Theme) {
+            done(ToolResult::error("There is no theme with that id."));
+            return;
+        }
+        replacing = *id;
+    }
+
+    ThemeOffer offer;
+    offer.app_name = app_name;
+    PendingOffer pending;
+    pending.host = host->key;
+    pending.app_name = app_name;
+    pending.replacing = replacing;
+    for (size_t i = 0; i < sources.size(); ++i) {
+        auto which = "Option " + std::to_string(i + 1) + ": ";
+        auto parsed = Sc::parse(Sc::Kind::Theme, sources[i]);
+        if (!parsed.error.empty()) {
+            done(ToolResult::error(which + parsed.error));
+            return;
+        }
+        if (!Sc::applies(parsed, address)) {
+            done(ToolResult::error(which + "it does not apply to the tab's address, " + address + ". Check its @-moz-document rules."));
+            return;
+        }
+        if (auto problem = why_ai_theme_is_refused(parsed)) {
+            done(ToolResult::error(which + *problem));
+            return;
+        }
+        // NB: The options may share a @name, since only one is kept; a new one may not take the name of a kept one.
+        if (!replacing) {
+            if (auto const* existing = Store::the().model().find_by_identity(Sc::Kind::Theme, parsed.name, parsed.name_space)) {
+                done(ToolResult::error(which + already_named_text(Sc::Kind::Theme, parsed.name, existing->id)));
+                return;
+            }
+        }
+        std::string css;
+        for (auto const& section : parsed.sections)
+            css += section.css;
+        offer.options.push_back({ theme_option_label(i < given_labels.size() ? given_labels[i] : std::string(), parsed.name), parsed.description, theme_swatches(css) });
+    }
+    pending.sources = std::move(sources);
+    mark_driven(*target->tab, app_name);
+
+    offer.id = m_next_offer_id++;
+    auto count = offer.options.size();
+    auto id = offer.id;
+    m_offers.emplace(id, std::move(pending));
+    auto show = host->show;
+    if (!show(std::move(offer))) {
+        m_offers.erase(id);
+        done(ToolResult::error("Superbird could not tell which conversation in the AI pane this came from, as more than one is working. Try each version with try_theme, describe them, and let the person choose."));
+        return;
+    }
+    // NB: The agent's own try ends, so what the person points at is what the page shows.
+    end_trial();
+    done(ToolResult::text("The person sees " + std::to_string(count) + " options as cards in the AI pane. Pointing at one shows it on the page; nothing is saved until they click one. End your turn now and say in a sentence how the options differ. Their pick comes back as their next message: the option's number, counted from 1 in the order you gave, and the saved theme's id."));
+}
+
 bool AiService::run_site_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
 {
     if (name == "list_customizations")
@@ -559,6 +777,8 @@ bool AiService::run_site_tool(std::string const& name, Json const& arguments, st
         save_customization(true, arguments, app_name, std::move(done));
     else if (name == "set_enabled")
         set_customization_enabled(arguments, std::move(done));
+    else if (name == "offer_theme_options")
+        offer_theme_options(arguments, app_name, std::move(done));
     else
         return false;
     return true;

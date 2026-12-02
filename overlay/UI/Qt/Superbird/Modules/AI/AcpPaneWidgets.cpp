@@ -11,6 +11,8 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QEvent>
+#include <QFocusEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -19,8 +21,11 @@
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QTextBlock>
 #include <QApplication>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -443,6 +448,267 @@ bool EarlierList::eventFilter(QObject* watched, QEvent* event)
         hide();
     }
     return QWidget::eventFilter(watched, event);
+}
+
+// MARK: ThemeOptionCards
+
+static constexpr int OPTION_CARD_HEIGHT = 66;
+static constexpr int OPTION_CARD_GAP = 6;
+// The most rows that show at once; more scroll, so the conversation above keeps room.
+static constexpr int OPTION_VISIBLE_ROWS = 2;
+static constexpr int OPTION_SWATCH = 10;
+// How long the page keeps the last option after the pointer leaves a card, so moving to the next card does not flash
+// the page as it was.
+static constexpr int OPTION_LEAVE_DELAY_MS = 140;
+
+ThemeOptionCard::ThemeOptionCard(QString label, QString description, std::vector<QColor> swatches, QWidget* parent)
+    : QAbstractButton(parent)
+    , m_description(std::move(description))
+    , m_swatches(std::move(swatches))
+{
+    setText(label);
+    setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::TabFocus);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setAccessibleName(label);
+    setAccessibleDescription(m_description);
+    // NB: Superbird's tooltips show plain text, so markup the agent wrote is shown as written, never rendered.
+    setToolTip(m_description.isEmpty() ? label : label + "\n" + m_description);
+}
+
+QSize ThemeOptionCard::sizeHint() const
+{
+    return { 140, OPTION_CARD_HEIGHT };
+}
+
+void ThemeOptionCard::enterEvent(QEnterEvent*)
+{
+    m_hovered = true;
+    update();
+    if (on_pointed_at)
+        on_pointed_at(true);
+}
+
+void ThemeOptionCard::leaveEvent(QEvent*)
+{
+    m_hovered = false;
+    update();
+    if (on_pointed_at)
+        on_pointed_at(false);
+}
+
+void ThemeOptionCard::focusInEvent(QFocusEvent* event)
+{
+    QAbstractButton::focusInEvent(event);
+    // NB: The keyboard previews as the pointer does, so the cards can be compared without a mouse.
+    if (event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason) {
+        if (on_pointed_at)
+            on_pointed_at(true);
+    }
+}
+
+void ThemeOptionCard::focusOutEvent(QFocusEvent* event)
+{
+    QAbstractButton::focusOutEvent(event);
+    if (!m_hovered && on_pointed_at)
+        on_pointed_at(false);
+}
+
+void ThemeOptionCard::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto const& panel = Ladybird::Theme::panel(Ladybird::Theme::chrome_palette(*this));
+    auto lit = m_hovered || hasFocus();
+    auto box = QRectF(rect()).adjusted(1, 1, -1, -1);
+    constexpr qreal radius = 8;
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(isDown() ? panel.pressed : panel.control);
+    painter.drawRoundedRect(box, radius, radius);
+    // NB: A tint laid over the fill rather than mixed into it, as the panel's fills are see-through and mixing drops that.
+    if (lit) {
+        auto tint = Ladybird::Theme::accent();
+        tint.setAlphaF(0.10f);
+        painter.setBrush(tint);
+        painter.drawRoundedRect(box, radius, radius);
+    }
+    painter.setPen(QPen(lit ? Ladybird::Theme::accent() : panel.edge, lit ? 1.5 : 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(box, radius, radius);
+
+    // A few of the theme's colors, overlapping a little, as a glance at its palette.
+    auto inner = box.adjusted(10, 8, -10, -8);
+    qreal x = inner.left();
+    if (!m_swatches.empty()) {
+        for (auto const& color : m_swatches) {
+            // NB: Ringed in the text color, faintly, so a swatch the color of the card still shows.
+            auto ring = panel.text;
+            ring.setAlphaF(0.35f);
+            painter.setPen(QPen(ring, 1));
+            painter.setBrush(color);
+            painter.drawEllipse(QRectF(x, inner.top() + 2, OPTION_SWATCH, OPTION_SWATCH));
+            x += OPTION_SWATCH - 2;
+        }
+        x += 8;
+    }
+
+    auto title_font = font();
+    title_font.setPixelSize(12);
+    title_font.setWeight(QFont::DemiBold);
+    painter.setFont(title_font);
+    painter.setPen(panel.text);
+    QFontMetrics title_metrics(title_font);
+    auto title_rect = QRectF(x, inner.top(), inner.right() - x, title_metrics.height());
+    painter.drawText(title_rect, Qt::AlignLeft | Qt::AlignVCenter, title_metrics.elidedText(text(), Qt::ElideRight, static_cast<int>(title_rect.width())));
+
+    if (!m_description.isEmpty()) {
+        auto body_font = font();
+        body_font.setPixelSize(11);
+        painter.setFont(body_font);
+        painter.setPen(panel.muted);
+        QFontMetrics body_metrics(body_font);
+        // Two lines of it, the second cut short if it must be: a narrow card would otherwise show only a few words.
+        auto width = static_cast<int>(inner.width());
+        auto words = m_description.simplified().split(' ');
+        QString first;
+        qsizetype taken = 0;
+        while (taken < words.size()) {
+            auto longer = first.isEmpty() ? words[taken] : first + ' ' + words[taken];
+            if (body_metrics.horizontalAdvance(longer) > width)
+                break;
+            first = longer;
+            ++taken;
+        }
+        QString second = words.mid(taken).join(' ');
+        if (first.isEmpty()) {
+            first = body_metrics.elidedText(second, Qt::ElideRight, width);
+            second.clear();
+        }
+        auto line = QRectF(inner.left(), title_rect.bottom() + 3, inner.width(), body_metrics.height());
+        painter.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, first);
+        if (!second.isEmpty()) {
+            line.translate(0, body_metrics.height());
+            painter.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, body_metrics.elidedText(second, Qt::ElideRight, width));
+        }
+    }
+}
+
+ThemeOptionCards::ThemeOptionCards(QWidget* parent)
+    : QWidget(parent)
+{
+    hide();
+    setAccessibleName("Theme options");
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 4, 14, 6);
+    layout->setSpacing(6);
+
+    auto* header = new QHBoxLayout;
+    header->setSpacing(6);
+    m_title = new QLabel;
+    m_title->setObjectName("SuperbirdAiOptionsTitle");
+    m_title->setTextFormat(Qt::PlainText);
+    m_title->setText("Point at one to preview it, click to keep it");
+    header->addWidget(m_title, 1);
+    auto* none = new QPushButton("None of these");
+    none->setObjectName("LadybirdPopoverLink");
+    none->setCursor(Qt::PointingHandCursor);
+    none->setFocusPolicy(Qt::TabFocus);
+    QObject::connect(none, &QPushButton::clicked, this, [this] {
+        clear();
+        if (on_dismiss)
+            on_dismiss();
+    });
+    header->addWidget(none);
+    layout->addLayout(header);
+
+    m_scroll = new QScrollArea;
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->viewport()->setAutoFillBackground(false);
+    auto* cards = new QWidget;
+    cards->setAutoFillBackground(false);
+    m_grid = new QGridLayout(cards);
+    m_grid->setContentsMargins(0, 0, 0, 0);
+    m_grid->setHorizontalSpacing(OPTION_CARD_GAP);
+    m_grid->setVerticalSpacing(OPTION_CARD_GAP);
+    m_scroll->setWidget(cards);
+    layout->addWidget(m_scroll);
+
+    m_leave_timer = new QTimer(this);
+    m_leave_timer->setSingleShot(true);
+    m_leave_timer->setInterval(OPTION_LEAVE_DELAY_MS);
+    QObject::connect(m_leave_timer, &QTimer::timeout, this, [this] { point_at(std::nullopt); });
+}
+
+void ThemeOptionCards::point_at(std::optional<int> index)
+{
+    if (index)
+        m_leave_timer->stop();
+    if (m_previewing == index)
+        return;
+    m_previewing = index;
+    if (on_preview)
+        on_preview(index);
+}
+
+void ThemeOptionCards::show_options(std::vector<Option> const& options)
+{
+    clear();
+    // NB: Two to a row, or one when an odd last card would sit alone: the pane is narrow, and labels stay readable.
+    for (size_t i = 0; i < options.size(); ++i) {
+        auto const& option = options[i];
+        auto* card = new ThemeOptionCard(option.label, option.description, option.swatches, m_scroll->widget());
+        auto index = static_cast<int>(i);
+        card->on_pointed_at = [this, index](bool pointed_at) {
+            if (pointed_at)
+                point_at(index);
+            else if (m_previewing == index)
+                m_leave_timer->start();
+        };
+        QObject::connect(card, &QAbstractButton::clicked, this, [this, index] {
+            m_leave_timer->stop();
+            // NB: What was previewed is kept, so the page does not flash back before the saved theme applies.
+            m_previewing.reset();
+            auto pick = on_pick;
+            clear();
+            if (pick)
+                pick(index);
+        });
+        auto row = index / 2;
+        auto column = index % 2;
+        bool alone = i + 1 == options.size() && column == 0;
+        m_grid->addWidget(card, row, column, 1, alone ? 2 : 1);
+    }
+    m_grid->setColumnStretch(0, 1);
+    m_grid->setColumnStretch(1, 1);
+    auto rows = static_cast<int>((options.size() + 1) / 2);
+    auto shown = std::min(rows, OPTION_VISIBLE_ROWS);
+    // NB: Half of the next row peeks out when there are more, so it is plain that the cards scroll.
+    auto height = shown * OPTION_CARD_HEIGHT + (shown - 1) * OPTION_CARD_GAP + (rows > shown ? OPTION_CARD_HEIGHT / 2 + OPTION_CARD_GAP : 0);
+    m_scroll->setFixedHeight(height);
+    m_scroll->verticalScrollBar()->setValue(0);
+    show();
+}
+
+void ThemeOptionCards::clear()
+{
+    m_leave_timer->stop();
+    if (m_previewing) {
+        m_previewing.reset();
+        if (on_preview)
+            on_preview(std::nullopt);
+    }
+    while (auto* item = m_grid->takeAt(0)) {
+        // NB: Later, as the click of one of these cards may be what cleared them.
+        if (auto* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    hide();
 }
 
 }

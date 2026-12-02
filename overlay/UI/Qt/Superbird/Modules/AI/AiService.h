@@ -28,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,32 @@ public:
     // A page opened `tab` from `opener` (a link, window.open). `person_tab` was the window's current tab then. A tab
     // opened from one in the AI workspace joins it, so what an AI does never takes the person's window over.
     void note_opener(Ladybird::Tab& tab, Ladybird::Tab& opener, Ladybird::Tab* person_tab);
+
+    // Versions of a theme an agent offers the person to compare, with offer_theme_options. Each shows as a card in the
+    // AI pane that runs the agent; hovering one shows it on the page, and only the one the person clicks is saved.
+    struct ThemeOption {
+        std::string label;
+        std::string description;
+        // Colors the theme sets, as #rrggbb, for the card.
+        std::vector<std::string> swatches;
+    };
+    struct ThemeOffer {
+        uint64_t id { 0 };
+        std::string app_name;
+        std::vector<ThemeOption> options;
+    };
+    // The AI pane `key` runs an agent in the process group `process_group`: what that agent offers shows through `show`,
+    // which says whether the pane could tell which of its conversations the offer came from.
+    void add_offer_host(void const* key, int64_t process_group, std::function<bool(ThemeOffer)> show);
+    // Forgets the pane's agents, and the offers they made.
+    void remove_offer_host(void const* key);
+    // Shows an option of an offer on the page, without saving it, or takes the one showing away (index empty).
+    void preview_theme_option(uint64_t offer, std::optional<size_t> index);
+    // Saves an option of an offer as the person's theme and forgets the offer. Calls back with what to tell the agent,
+    // or nothing when the offer is gone.
+    void pick_theme_option(uint64_t offer, size_t index, std::function<void(std::optional<std::string> message)>);
+    // Forgets an offer the person did not pick from.
+    void drop_theme_offer(uint64_t offer);
 
 private:
     struct Client;
@@ -174,6 +201,9 @@ private:
     void end_try(Done);
     void save_customization(bool is_script, Json const&, std::string const& app_name, Done);
     void set_customization_enabled(Json const&, Done);
+    void offer_theme_options(Json const&, std::string const& app_name, Done);
+    // The process group and launching processes of a connected app, nearest first; empty when it is gone.
+    std::vector<int64_t> lineage_of(uint64_t client_id) const;
     // Takes the try in progress off the page, and reloads the tab if a script was being tried.
     void end_trial();
 
@@ -227,6 +257,26 @@ private:
     };
     std::optional<Trial> m_trial;
     QTimer* m_trial_timer { nullptr };
+
+    // The theme options agents offered that the person has not picked from yet, and the panes that show them.
+    struct PendingOffer {
+        void const* host { nullptr };
+        std::string app_name;
+        std::vector<std::string> sources;
+        std::optional<int64_t> replacing;
+    };
+    std::map<uint64_t, PendingOffer> m_offers;
+    // The offer whose option is on the page now, or 0.
+    uint64_t m_previewing_offer { 0 };
+    uint64_t m_next_offer_id { 1 };
+    struct OfferHost {
+        void const* key { nullptr };
+        int64_t process_group { 0 };
+        std::function<bool(ThemeOffer)> show;
+    };
+    std::vector<OfferHost> m_offer_hosts;
+    // The client the tool running now works for; 0 between calls.
+    uint64_t m_current_client { 0 };
 
     std::vector<std::unique_ptr<Driven>> m_driven;
     QTimer* m_sweep_timer { nullptr };

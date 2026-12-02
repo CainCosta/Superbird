@@ -356,6 +356,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/SiteSuggestions.h
         Superbird/Modules/AI/Core/Skills.cpp
         Superbird/Modules/AI/Core/Skills.h
+        Superbird/Modules/AI/Core/ThemeOptions.cpp
+        Superbird/Modules/AI/Core/ThemeOptions.h
         Superbird/Modules/AI/Core/PageSnapshot.h
         Superbird/Modules/AI/Core/Tools.cpp
         Superbird/Modules/AI/Core/Tools.h

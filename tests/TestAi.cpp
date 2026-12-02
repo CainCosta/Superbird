@@ -14,6 +14,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/ThemeOptions.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
 
@@ -127,7 +128,7 @@ static void test_json()
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 50);
+    EXPECT(specs.size() == 51);
 
     std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
@@ -138,7 +139,7 @@ static void test_tool_catalog()
             .push_back(spec.name);
     }
     EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "check_scope", "site_guide" }));
-    EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "set_enabled" }));
+    EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "offer_theme_options", "set_enabled" }));
     EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "list_downloads", "debugger_state", "get_scope", "performance_stats", "wait_for" }));
     EXPECT((tabs == std::vector<std::string_view> { "open_tab", "show_ai_workspace", "select_tab", "close_tab", "navigate" }));
     EXPECT((act == std::vector<std::string_view> { "click", "click_at", "drag", "type", "press_key", "select_option", "hover", "scroll", "keyboard_nav_audit", "set_breakpoint", "step", "resume", "detach_debugger", "evaluate", "handle_dialog" }));
@@ -1033,6 +1034,51 @@ static void test_site_suggestions()
     }
 }
 
+// Caio, 2026-12-02: the agent offers versions of a theme as cards (2 unless the person asks for more), and only the one
+// picked is saved.
+static void test_theme_options()
+{
+    EXPECT(why_theme_options_are_refused(1, 0).has_value());
+    EXPECT(!why_theme_options_are_refused(2, 0).has_value());
+    EXPECT(!why_theme_options_are_refused(5, 5).has_value());
+    EXPECT(!why_theme_options_are_refused(MAX_THEME_OPTIONS, 0).has_value());
+    EXPECT(why_theme_options_are_refused(MAX_THEME_OPTIONS + 1, 0).has_value());
+    EXPECT(why_theme_options_are_refused(3, 2).has_value());
+    EXPECT(!validate_arguments(*find_tool("offer_theme_options"), *Json::parse(R"({"options":["a","b"],"labels":["A","B"]})")).has_value());
+    EXPECT(validate_arguments(*find_tool("offer_theme_options"), Json::object()) == "Missing argument \"options\".");
+
+    EXPECT(theme_option_label("  Soft dark ", "Example dark") == "Soft dark");
+    EXPECT(theme_option_label("", "Example dark") == "Example dark");
+    EXPECT(theme_option_label("a\nb", "") == "a b");
+    auto long_label = theme_option_label(std::string(30, 'x') + " " + std::string(30, 'y'), "");
+    EXPECT(long_label.ends_with("…"));
+    EXPECT(long_label.size() == MAX_THEME_OPTION_LABEL + std::string("…").size());
+    // NB: Cut on characters, never inside one.
+    auto accented = theme_option_label(std::string(39, 'x') + "éé", "");
+    EXPECT(accented == std::string(39, 'x') + "é…");
+
+    auto swatches = theme_swatches(":root { --bg: #1B1B1F; --text:#eee; } #main { color: #1b1b1f; border: 1px solid #333a; } a{color:#8ab4f8}");
+    EXPECT((swatches == std::vector<std::string> { "#1b1b1f", "#eeeeee", "#333333", "#8ab4f8" }));
+    EXPECT(theme_swatches("#fade { color: red } .x{background:#000}").size() == 1);
+    EXPECT(theme_swatches("a{color:#12345}").empty());
+    EXPECT(theme_swatches("a{color:#111;background:#222;border-color:#333}", 2).size() == 2);
+    // url(#id) names an element, and a # in a comment is no color.
+    EXPECT(theme_swatches("a{fill:url(#abc);color:#123456}") == std::vector<std::string> { "#123456" });
+    EXPECT(theme_swatches("a{/* color:#abcdef; */color:#000}") == std::vector<std::string> { "#000000" });
+    // A huge theme is read in a moment: only its start, in one pass.
+    {
+        std::string huge = "a{color:#101010;}/* " + std::string(1 << 22, '#') + " */";
+        huge += "b{" + std::string(1 << 20, ' ');
+        for (int i = 0; i < 4096; ++i)
+            huge += " #";
+        EXPECT(theme_swatches(huge) == std::vector<std::string> { "#101010" });
+    }
+
+    EXPECT(theme_pick_message(1, true, 12) == "I picked option 2. Superbird saved it as theme id 12, and the other options were not saved.");
+    EXPECT(theme_pick_message(0, true, std::nullopt) == "I picked option 1. Superbird saved it, and the other options were not saved.");
+    EXPECT(theme_pick_message(2, false, std::nullopt).starts_with("I picked option 3, but Superbird could not save it."));
+}
+
 int main()
 {
     test_addresses();
@@ -1041,6 +1087,7 @@ int main()
     test_approvals();
     test_json();
     test_tool_catalog();
+    test_theme_options();
     test_argument_validation();
     test_site_argument_validation();
     test_page_inspector();

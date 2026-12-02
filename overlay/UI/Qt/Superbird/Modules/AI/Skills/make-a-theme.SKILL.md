@@ -13,6 +13,19 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 2. Look at the page. Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
 3. Write the theme and call `try_theme` with the whole file. It applies to the open tab at once and is never saved. Use `screenshot` to look at the result, change the file and call `try_theme` again until it is right.
 4. Call `check_scope` with the file and a few addresses, call `end_try`, then `save_theme` with the final file. Themes save without asking. Tell the person what you saved and that they can switch it off or restore an earlier version in Themes and Scripts (about:customizations).
+5. When the look is a matter of taste, offer versions instead of saving one; see "Offer versions to compare" below.
+
+## Offer versions to compare
+
+Some asks have more than one good answer, and the person can only tell which they like by seeing it. Dark mode is the usual one: a soft dark gray and a true black both work, and people differ. For those, let the person choose on the page instead of guessing:
+
+- Call `offer_theme_options` with the whole UserCSS file of each version in `options`, and a short `labels` entry for each, such as `Soft dark` and `True black`. Superbird shows them as cards in the AI pane. Pointing at a card shows that version on the open tab; moving away puts the page back; clicking one saves it as the theme, by the same rules as `save_theme`. Nothing is saved until they click, and only the one they pick.
+- Offer 2 by default. If the person asks for more ("give me 5 variations"), offer that many, up to 8.
+- Make the versions differ in one clear way the labels name (background depth, contrast, accent hue, text size), and follow every rule in this skill in each one. They may share one `@name`, since only one is kept. To change a theme you made, pass its `id`; the picked version replaces it.
+- Check each version with `try_theme` and `screenshot` first, then call `end_try` and offer them.
+- After the call, end your turn with one sentence on how the versions differ. The person's pick comes back as their next message: the option's number, counted from 1 in the order of `options`, and the saved theme's id. If they ask for changes instead, offer new versions. If they turn all of them down, their message says so and nothing was saved; ask what to change.
+- Use it for looks that are a matter of taste: dark mode, a palette, a font, density. Do not use it for a fix with one right answer, such as hiding a banner or making text bigger by an amount they named; save that one directly.
+- It works only for agents running in Superbird's AI pane. Anywhere else the tool says so; then try each version, describe them, and let the person choose in words.
 
 ## Choosing what to make, and how far it reaches
 
@@ -35,13 +48,22 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 @name        Calmer Example
 @namespace   superbird.example
 @version     1.0.0
-@description Softer colors for example.com
+@description Dark colors for example.com
 @author      Claude
 ==/UserStyle== */
 
 @-moz-document domain("example.com") {
-    body { background: #1b1b1f; color: #e6e6e6; }
-    a { color: #8ab4f8; }
+    :root {
+        color-scheme: dark;
+        --bg: #1b1b1f;
+        --surface: #242429;
+        --border: #3a3a42;
+        --text: #e6e6e6;
+        --link: #8ab4f8;
+    }
+    body { background: var(--bg); color: var(--text); }
+    .card, header { background: var(--surface); border-color: var(--border); }
+    a { color: var(--link); }
 }
 ```
 
@@ -50,13 +72,45 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 - A theme you make loads nothing from the network: `url()` only with a `data:` address, and no `@import`, `@font-face` or `image-set()`. CSS escapes outside strings are refused too.
 - Only http and https pages are touched. Superbird's own pages, local files and Reader View never get themes. Private windows get them only if the person turned that on.
 
-## Good practice
+## What to change, and what to leave alone
 
-- Change the least that does the job. Do not hide things the person did not ask about.
+Restyling someone else's site is not designing a new one. The person likes most of the site as it is, so a good theme is the smallest change that does what they asked.
+
+### Read the ask narrowly
+
+- Do what was asked and nothing beside it. "Dark mode" changes colors only. "Bigger text" changes font size and line height only. "Hide the banner" hides that element only.
+- Do not touch layout, fonts, spacing, corner radius, shadows or animation unless the ask is about them. Do not hide things the person did not ask about.
+- If the ask is open, such as "make it nicer", say in one line what you plan to change before you write the theme, or offer two versions with `offer_theme_options`.
+
+### Leave images and media alone
+
+- Do not change images, video, canvas, `picture`, SVG illustrations, iframes, embeds, maps, avatars, logos or emoji. Put no `filter`, `invert()`, `hue-rotate()`, `mix-blend-mode`, `opacity` or background on them.
+- Never put a `filter` on `html`, `body` or any element that holds images or video, and never make a page dark by inverting it. It turns photos into negatives and breaks parts of the page that were already dark.
+- The one exception is an icon that disappears on the new background, such as a black icon on dark gray. Confirm it in a screenshot, then fix only that icon, in this order: `fill: currentColor` or `color` for an inline SVG, a light backing behind a transparent image, and `filter: invert(1)` on that one selector as a last resort. Name the icons you changed when you tell the person what you saved.
+- If the person asks for dimmer or adjusted images, do it then, and only as much as they asked.
+
+### Dark mode, step by step
+
+1. Check whether the site has its own dark mode: `prefers-color-scheme` rules, a `[data-theme]` or `.dark` switch on `html` or `body`, or custom properties named for colors. If it does, turn that on (set its switch, or give its variables their dark values) instead of writing your own.
+2. If not, define a small palette once on `:root` by role: background, surface, raised surface, border, text, muted text, link and accent. Point the site's own custom properties at it first, then style backgrounds, borders and text by role. Set `color-scheme: dark` so form controls and scrollbars follow.
+3. Keep brand colors and code highlighting at their hue; change only their lightness, as much as contrast needs.
+
+### Colors that read well
+
+- Body text needs a contrast of at least 4.5:1 with its background. Large text, input borders, icons that carry meaning and focus rings need at least 3:1.
+- Use dark gray, not pure black, and two or three surface steps so cards, menus and dialogs still stand apart from the page.
+- Keep hover, focus, visited and selected states visible.
+- After `try_theme`, call `computed_style` on a few real elements (body text, a link, a button, a field) and check their colors against these numbers.
+
+### Other rules
+
 - Do not use `!important`; it is not needed.
-- Use `color-scheme: dark` and CSS variables the page already has when it has them.
-- Keep text readable: check contrast of the colors you choose.
+- Use the CSS variables the page already has when it has them.
 - Never try to hide or style password fields to make them look like text.
+
+### Say what you left alone
+
+When you tell the person what you saved, also say what you deliberately did not change, such as "Images and video are unchanged." Then they can ask for more if they want it.
 
 ## Limits
 
