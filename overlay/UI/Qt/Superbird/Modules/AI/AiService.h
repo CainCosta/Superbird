@@ -132,6 +132,8 @@ private:
     struct DevWatch;
     // Starts listening to the tab's console and network, the first time, and calls back once the page does.
     void watch_tab(Ladybird::Tab&, std::function<void(DevWatch*)>);
+    // Stops listening to every tab's console and network, and forgets what was kept, as when AI is turned off.
+    void forget_dev_watches();
     void console_logs(Json const&, std::string const& app_name, Done);
     void network_log(Json const&, std::string const& app_name, Done);
     void cookies(Json const&, std::string const& app_name, Done);

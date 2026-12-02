@@ -494,11 +494,13 @@ std::optional<Workspaces::WorkspaceId> WorkspacesModule::ai_workspace(bool make_
 {
     if (!is_enabled())
         return std::nullopt;
-    if (auto existing = m_model.find_by_name(AI_WORKSPACE_NAME))
+    // NB: By its mark, not its name: a workspace of the person's own may be called AI, and they may rename this one.
+    if (auto existing = m_model.ai_workspace())
         return existing;
     if (!make_if_missing)
         return std::nullopt;
     auto id = m_model.create_workspace(AI_WORKSPACE_NAME, {}, AI_WORKSPACE_TINT);
+    m_model.set_ai_workspace(id);
     changed();
     return id;
 }

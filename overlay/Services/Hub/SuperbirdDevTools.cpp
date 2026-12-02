@@ -16,6 +16,7 @@
 #include <Hub/SuperbirdDevTools.h>
 #include <Hub/View.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibHTTP/Cookie/Cookie.h>
 #include <LibRequests/NetworkError.h>
@@ -162,6 +163,9 @@ struct Watch {
 
     // The text bodies the UI still takes, with what it has had of each.
     HashMap<u64, size_t> text_bodies;
+    // The JavaScript run for the AI that waits for its answer, and when it gives up.
+    u64 evaluation { 0 };
+    RefPtr<Core::Timer> evaluation_timer;
 };
 
 static HashMap<u64, NonnullOwnPtr<Watch>>& watches()
@@ -170,13 +174,16 @@ static HashMap<u64, NonnullOwnPtr<Watch>>& watches()
     return watches;
 }
 
+static Watch& state_of(u64 view_id)
+{
+    return *watches().ensure(view_id, [] { return make<Watch>(); });
+}
+
 static void watch(View& view, u64 view_id)
 {
-    if (watches().contains(view_id)) {
-        view.superbird_watch_page();
+    if (view.superbird_is_watching_page())
         return;
-    }
-    watches().set(view_id, make<Watch>());
+    state_of(view_id);
     view.on_superbird_console_message = [view_id](WebView::ConsoleOutput const& output) {
         if (auto event = console_event(output); event.has_value())
             send_event(view_id, *event);
@@ -305,20 +312,49 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
         return;
     }
 
+    if (op == "unwatch"sv) {
+        view.superbird_unwatch_page();
+        if (auto it = watches().find(view_id); it != watches().end()) {
+            if (it->value->evaluation_timer)
+                it->value->evaluation_timer->stop();
+            watches().remove(it);
+        }
+        reply(view_id, request_id, JsonObject {});
+        return;
+    }
+
     if (op == "evaluate"sv) {
         auto code = request.get_string("code"sv).value_or({});
         // NB: The view answers console input through one callback, which DevTools sets too; it is put back after.
-        auto previous = std::make_shared<Function<void(WebView::DebuggerValue)>>(move(view.on_received_js_console_result));
-        view.on_received_js_console_result = [&view, view_id, request_id, previous](WebView::DebuggerValue result) {
+        // NB: The view answers console input through one callback. DevTools sets it while it waits for an answer, and
+        //     the AI never takes it from DevTools: it waits its turn instead.
+        if (view.on_received_js_console_result) {
+            reply_error(view_id, request_id, "DevTools or another call is running JavaScript in this tab; try again in a moment."sv);
+            return;
+        }
+        auto& state = state_of(view_id);
+        auto evaluation = ++state.evaluation;
+        view.on_received_js_console_result = [&view, view_id, request_id, evaluation](WebView::DebuggerValue result) {
+            if (auto it = watches().find(view_id); it != watches().end() && it->value->evaluation == evaluation) {
+                if (it->value->evaluation_timer)
+                    it->value->evaluation_timer->stop();
+                it->value->evaluation = 0;
+            }
             reply(view_id, request_id, value_json(result));
-            // NB: A callback cannot replace itself while it runs, so it is cleared now (which waits for it to return) and
-            //     the one it took the place of is put back on the next turn, if the view is still there.
+            // NB: Cleared from inside, which waits for this callback to return.
             view.on_received_js_console_result = nullptr;
-            Core::deferred_invoke([view_id, previous] {
-                if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value() && !view->on_received_js_console_result)
-                    view->on_received_js_console_result = move(*previous);
-            });
         };
+        // A page that never answers gives the callback back, so DevTools and the next call can use it.
+        state.evaluation_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(10'000), [view_id, request_id, evaluation] {
+            auto it = watches().find(view_id);
+            if (it == watches().end() || it->value->evaluation != evaluation)
+                return;
+            it->value->evaluation = 0;
+            if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value())
+                view->on_received_js_console_result = nullptr;
+            reply_error(view_id, request_id, "The page did not answer in time."sv);
+        });
+        state.evaluation_timer->start();
         view.js_console_input(code);
         return;
     }

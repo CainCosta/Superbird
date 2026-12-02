@@ -108,6 +108,24 @@ std::optional<WorkspaceId> WorkspaceModel::find_by_name(std::string_view name) c
     return std::nullopt;
 }
 
+std::optional<WorkspaceId> WorkspaceModel::ai_workspace() const
+{
+    for (auto const& workspace : m_workspaces) {
+        if (workspace.is_ai)
+            return workspace.id;
+    }
+    return std::nullopt;
+}
+
+bool WorkspaceModel::set_ai_workspace(WorkspaceId id)
+{
+    if (!index_of(id).has_value())
+        return false;
+    for (auto& workspace : m_workspaces)
+        workspace.is_ai = workspace.id == id;
+    return true;
+}
+
 WorkspaceId WorkspaceModel::create_workspace(std::string_view name, std::string_view icon, std::optional<uint32_t> tint)
 {
     Workspace workspace;
@@ -377,14 +395,22 @@ bool WorkspaceModel::adopt_reopened_tabs(Snapshot const& saved, std::span<std::p
         auto const* workspace = saved_workspace(saved_id);
         auto name = clean_name(workspace->name);
         std::optional<WorkspaceId> target;
+        // NB: The AI workspace's tabs go back to the AI workspace, whatever it is called now.
+        if (workspace->is_ai)
+            target = ai_workspace();
         for (auto const& existing : m_workspaces) {
-            if (existing.name == name) {
+            if (target.has_value())
+                break;
+            if (existing.name == name && !existing.is_ai) {
                 target = existing.id;
                 break;
             }
         }
-        if (!target.has_value())
+        if (!target.has_value()) {
             target = create_workspace(workspace->name, workspace->icon, workspace->tint);
+            if (workspace->is_ai)
+                set_ai_workspace(*target);
+        }
         add_tab(new_key, *target);
     }
     return true;
@@ -403,6 +429,7 @@ WorkspaceRows snapshot_to_rows(WindowKey window, WorkspaceModel::Snapshot const&
             .tint = workspace.tint,
             .position = static_cast<int64_t>(i),
             .is_active = workspace.id == snapshot.active,
+            .is_ai = workspace.is_ai,
         });
     }
     for (auto const& [tab, workspace] : snapshot.assignments)
@@ -420,7 +447,7 @@ WorkspaceModel::Snapshot rows_to_snapshot(WindowKey window, WorkspaceRows const&
     }
     std::stable_sort(mine.begin(), mine.end(), [](auto const& a, auto const& b) { return a.position < b.position; });
     for (auto const& row : mine) {
-        snapshot.workspaces.push_back({ .id = row.id, .name = row.name, .icon = row.icon, .tint = row.tint });
+        snapshot.workspaces.push_back({ .id = row.id, .name = row.name, .icon = row.icon, .tint = row.tint, .is_ai = row.is_ai });
         if (row.is_active)
             snapshot.active = row.id;
     }

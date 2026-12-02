@@ -292,6 +292,7 @@ void AiService::start_listening()
 void AiService::stop_listening()
 {
     end_trial();
+    forget_dev_watches();
     if (m_listen_fd < 0)
         return;
     delete m_listen_notifier;

@@ -57,6 +57,14 @@ ErrorOr<NonnullOwnPtr<WorkspaceStore>> WorkspaceStore::create(ByteString const& 
             )#",
             .backfill = {},
         },
+        {
+            // The AI workspace is known by this mark rather than by its name, which the person may change or use.
+            .version = 2,
+            .sql = R"#(
+                ALTER TABLE Workspaces ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
+            )#",
+            .backfill = {},
+        },
     });
 
     if (TRY(database->migrate(WORKSPACE_STORE_NAME, migrations)) != Database::MigrationOutcome::Success)
@@ -64,14 +72,14 @@ ErrorOr<NonnullOwnPtr<WorkspaceStore>> WorkspaceStore::create(ByteString const& 
 
     Statements statements {};
     statements.select_workspaces = TRY(database->prepare_statement(
-        "SELECT workspace_id, name, icon, tint, position, is_active FROM Workspaces WHERE session_window_id = :session_window_id ORDER BY position;"sv));
+        "SELECT workspace_id, name, icon, tint, position, is_active, is_ai FROM Workspaces WHERE session_window_id = :session_window_id ORDER BY position;"sv));
     statements.select_assignments = TRY(database->prepare_statement(
         "SELECT session_tab_id, workspace_id FROM WorkspaceTabs WHERE session_window_id = :session_window_id;"sv));
     statements.delete_workspaces = TRY(database->prepare_statement("DELETE FROM Workspaces WHERE session_window_id = :session_window_id;"sv));
     statements.delete_assignments = TRY(database->prepare_statement("DELETE FROM WorkspaceTabs WHERE session_window_id = :session_window_id;"sv));
     statements.insert_workspace = TRY(database->prepare_statement(
-        "INSERT INTO Workspaces (session_window_id, workspace_id, name, icon, tint, position, is_active) "
-        "VALUES (:session_window_id, :workspace_id, :name, :icon, :tint, :position, :is_active);"sv));
+        "INSERT INTO Workspaces (session_window_id, workspace_id, name, icon, tint, position, is_active, is_ai) "
+        "VALUES (:session_window_id, :workspace_id, :name, :icon, :tint, :position, :is_active, :is_ai);"sv));
     // NB: A tab that moved to another window takes its row along.
     statements.upsert_assignment = TRY(database->prepare_statement(
         "INSERT INTO WorkspaceTabs (session_tab_id, session_window_id, workspace_id) VALUES (:session_tab_id, :session_window_id, :workspace_id) "
@@ -149,6 +157,7 @@ Workspaces::WorkspaceRows WorkspaceStore::load_window(Workspaces::WindowKey wind
             .tint = tint.has_value() ? std::optional<uint32_t>(static_cast<uint32_t>(*tint & 0xFFFFFF)) : std::nullopt,
             .position = TRY(row.read_integer<i64>("position"sv)),
             .is_active = TRY(row.read_bool("is_active"sv)),
+            .is_ai = TRY(row.read_bool("is_ai"sv)),
         });
         return {};
     });
@@ -192,6 +201,7 @@ void WorkspaceStore::save_window(Workspaces::WindowKey window, Workspaces::Works
                 TRY(bind("tint"sv, row.tint.has_value() ? Optional<i64> { static_cast<i64>(*row.tint) } : Optional<i64> {}));
                 TRY(bind("position"sv, i64 { row.position }));
                 TRY(bind("is_active"sv, i64 { row.is_active ? 1 : 0 }));
+                TRY(bind("is_ai"sv, i64 { row.is_ai ? 1 : 0 }));
                 return {};
             }));
         }

@@ -155,6 +155,23 @@ void AiService::watch_tab(Ladybird::Tab& tab, std::function<void(DevWatch*)> cal
     });
 }
 
+void AiService::forget_dev_watches()
+{
+    auto watches = std::move(m_dev_watches);
+    m_dev_watches.clear();
+    for (auto it = watches.begin(); it != watches.end(); ++it) {
+        auto* view = it.key();
+        auto* watch = it.value();
+        view->on_superbird_devtools_event = nullptr;
+        // NB: The page stops reporting to the Hub, and the Hub forgets what it kept for it.
+        view->superbird_devtools("{\"op\":\"unwatch\"}"_string, [](String) { });
+        auto waiting = std::move(watch->waiting);
+        delete watch;
+        for (auto& waiter : waiting)
+            waiter(nullptr);
+    }
+}
+
 // MARK: Console and network
 
 void AiService::console_logs(Json const& arguments, std::string const& app_name, Done done)
