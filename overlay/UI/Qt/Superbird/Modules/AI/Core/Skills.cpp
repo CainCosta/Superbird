@@ -69,7 +69,7 @@ description: Make a per-site user script for the Superbird browser: JavaScript t
 
 # Make a user script for a site
 
-A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. Saves take effect right away and every one shows in Themes and Scripts, so tell the person what you saved.
+A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. A script you save is kept switched off and shows in Themes and Scripts, where the person reads it and switches it on; tell them what you saved and that it waits for them there.
 
 ## Steps
 
@@ -77,7 +77,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 2. Call `list_customizations` with the site's address in `url`. If a script for the site exists, call `get_customization` and update it with `save_script` and its `id`.
 3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
 4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
-5. Call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking; tell the person what the script does and that they can switch it off in Themes and Scripts.
+5. Call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking but switched off, and a script you replace is switched off again: tell the person what the script does and that it runs once they switch it on in Themes and Scripts (about:customizations).
 
 ## File format
 
@@ -115,8 +115,8 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 
 static constexpr std::string_view OVERVIEW = R"SKILL(Superbird keeps per-site themes (CSS) and user scripts (JavaScript) and applies them every time the person visits a matching site. Two skills explain how to make them well; read the one that fits before you start:
 - make-a-theme: restyle a site. Themes save without asking.
-- make-a-script: change what a site does. The person must allow each script in Superbird before it is saved or switched on.
-Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; set_enabled switches an item on or off. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
+- make-a-script: change what a site does. Scripts save switched off; the person switches each one on in Themes and Scripts.
+Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; set_enabled switches a theme on or off, or a script off. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
 
 std::vector<Skill> const& skills()
 {

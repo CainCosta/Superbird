@@ -5,7 +5,7 @@ description: Make a per-site user script for the Superbird browser: JavaScript t
 
 # Make a user script for a site
 
-A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. Saves take effect right away and every one shows in Themes and Scripts, so tell the person what you saved.
+A user script is a JavaScript file with the standard `==UserScript==` header Tampermonkey and Greasemonkey use. Superbird keeps it and runs it in the page's own JavaScript, at the moment the header asks for, on every normal-window tab whose address matches. A script you save is kept switched off and shows in Themes and Scripts, where the person reads it and switches it on; tell them what you saved and that it waits for them there.
 
 ## Steps
 
@@ -13,7 +13,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 2. Call `list_customizations` with the site's address in `url`. If a script for the site exists, call `get_customization` and update it with `save_script` and its `id`.
 3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
 4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
-5. Call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking; tell the person what the script does and that they can switch it off in Themes and Scripts.
+5. Call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking but switched off, and a script you replace is switched off again: tell the person what the script does and that it runs once they switch it on in Themes and Scripts (about:customizations).
 
 ## File format
 
