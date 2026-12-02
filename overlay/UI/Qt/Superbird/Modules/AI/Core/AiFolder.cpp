@@ -100,6 +100,11 @@ person types into forms, their cookies or their tokens.
     return text;
 }
 
+bool is_written_by_superbird(std::string_view text)
+{
+    return text.starts_with(MANAGED_MARKER);
+}
+
 bool should_write_instructions(std::optional<std::string> const& existing)
 {
     if (!existing.has_value())

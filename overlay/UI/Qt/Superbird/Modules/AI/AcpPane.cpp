@@ -154,7 +154,7 @@ public:
         QObject::connect(open_folder, &QPushButton::clicked, this, [] {
             std::string problem;
             if (auto folder = AiModule::prepare_ai_folder(problem))
-                QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(*folder)));
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(folder->path)));
         });
         folder_row->addWidget(open_folder);
         auto* choose_folder_button = new QPushButton("Change…");
@@ -239,11 +239,11 @@ public:
 
     void focus_input() { m_input->setFocus(); }
 
-    // The AI folder or whether agents ask first changed in Settings: an agent works in one folder, and is told how to
-    // ask, for its whole session, so a running one starts again with the next message.
+    // The AI folder or whether agents run commands without asking changed in Settings: an agent works in one folder, and
+    // in one mode, for its whole session, so a running one starts again with the next message.
     void settings_changed()
     {
-        if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->asks_person() != AiModule::agents_ask_first())) {
+        if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             end_process();
             note(QString("Settings changed. %1 starts again with your next message.").arg(agent_name()));
         }
@@ -327,9 +327,9 @@ private:
         QString status;
         switch (state) {
         case AcpClient::State::NotStarted:
-            status = AiModule::agents_ask_first()
-                ? QString("%1 starts when you send a message. It works in the AI folder and asks before it runs commands, changes files or uses your tabs.").arg(agent_name())
-                : QString("%1 starts when you send a message. It works in the AI folder and acts without asking; you see what it does here.").arg(agent_name());
+            status = AiModule::agents_run_freely()
+                ? QString("%1 starts when you send a message. It works in the AI folder and acts without asking; you see what it does here.").arg(agent_name())
+                : QString("%1 starts when you send a message. It works in the AI folder, and uses your tabs and the folder's files without asking; it asks before it runs a command or changes files elsewhere.").arg(agent_name());
             break;
         case AcpClient::State::Starting:
             status = m_signing_in ? QString("Waiting for you to finish signing in to %1…").arg(agent_name()) : QString("Starting %1…").arg(agent_name());
@@ -373,7 +373,11 @@ private:
             refresh();
             return;
         }
-        m_running_folder = *folder;
+        m_running_folder = folder->path;
+        // NB: In a folder of the person's own, Superbird leaves its instructions out; the agent still reads them from
+        //     the browser's site guide.
+        if (!folder->has_instructions)
+            note("This folder is not Superbird's, so Superbird did not put its instructions for agents in it. They come from the browser's site guide instead.");
         m_client.reset(new AcpClient(*this, [this](std::string line) {
             if (m_process) {
                 line += '\n';
@@ -381,7 +385,7 @@ private:
             }
         }));
         // NB: Not a child of the page: an ended agent is left to quit, and its process is deleted when it has.
-        m_client->set_asks_person(AiModule::agents_ask_first());
+        m_client->set_runs_freely(AiModule::agents_run_freely());
         m_process = new QProcess;
         auto arguments = acp_launch_arguments(m_agent);
         // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,
@@ -392,7 +396,7 @@ private:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
         m_process->setProcessEnvironment(environment);
-        m_process->setWorkingDirectory(QString::fromStdString(*folder));
+        m_process->setWorkingDirectory(QString::fromStdString(folder->path));
         auto shell = qEnvironmentVariable("SHELL", "/bin/sh");
         m_process->setProgram(shell);
         m_process->setArguments({ "-l", "-c", "exec " + command.join(' ') });
@@ -419,7 +423,7 @@ private:
             m_client->process_ended(why.toStdString());
         });
         m_process->start();
-        m_client->start(*folder, browser_connection());
+        m_client->start(folder->path, browser_connection());
         refresh();
     }
 

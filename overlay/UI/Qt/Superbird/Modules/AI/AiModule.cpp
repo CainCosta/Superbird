@@ -48,7 +48,7 @@ static constexpr StringView CONNECTIONS_ACTION_ID = "ai.connections"sv;
 static constexpr StringView PANE_ACTION_ID = "ai.pane"sv;
 
 static constexpr StringView FOLDER_OPTION_ID = "folder"sv;
-static constexpr StringView ASK_OPTION_ID = "agents_ask"sv;
+static constexpr StringView RUN_FREELY_OPTION_ID = "agents_run_freely"sv;
 
 static std::string const& default_folder()
 {
@@ -67,15 +67,15 @@ static constexpr Array<ModuleOption, 2> OPTIONS { {
     {
         .id = FOLDER_OPTION_ID,
         .label = "AI folder"sv,
-        .description = "Where the agents in the AI pane work and keep what they make, with Superbird's instructions for them. Leave empty for the usual place for app data."sv,
+        .description = "Where the agents in the AI pane work and keep what they make. Superbird puts its instructions for them (AGENTS.md, CLAUDE.md) in the usual place, or in a folder that is new or empty; it leaves any other folder as it is. Leave empty for the usual place for app data."sv,
         .kind = ModuleOption::Kind::Text,
         .default_value = ""sv,
         .placeholder = [] { return StringView { default_folder().data(), default_folder().size() }; },
     },
     {
-        .id = ASK_OPTION_ID,
-        .label = "Agents ask before they act"sv,
-        .description = "Show each command, file change and browser action an agent in the AI pane wants to do, and wait for your yes. Off: they just do it."sv,
+        .id = RUN_FREELY_OPTION_ID,
+        .label = "Agents run commands without asking"sv,
+        .description = "Off: an agent in the AI pane asks you before it runs a command, or changes files outside the AI folder. What it does in your tabs, and with the files in the AI folder, never asks. On: it never asks."sv,
         .kind = ModuleOption::Kind::Switch,
         .default_value = "false"sv,
     },
@@ -193,36 +193,62 @@ std::string AiModule::ai_folder()
     return Ai::resolve_ai_folder(Ai::to_std(chosen), QDir::homePath().toStdString(), default_folder());
 }
 
-std::optional<std::string> AiModule::prepare_ai_folder(std::string& problem)
+std::optional<AiModule::PreparedFolder> AiModule::prepare_ai_folder(std::string& problem)
 {
     auto folder = ai_folder();
     auto path = QString::fromStdString(folder);
+    QDir dir(path);
+    // NB: Superbird's instructions go only into a folder that is Superbird's: the usual one, one it makes now, one that
+    //     is empty, or one that has them already. A folder of the person's own (their home, a project) is left as it
+    //     is, as agents in its folders would read them too.
+    bool is_superbirds = folder == default_folder() || !dir.exists() || dir.isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     if (!QDir().mkpath(path)) {
         problem = "Superbird could not make the AI folder " + folder + ". Pick another in Settings, Superbird, AI.";
         return {};
     }
-    for (auto name : Ai::instruction_file_names()) {
-        auto file_path = QDir(path).filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())));
+    // NB: Never the home folder itself, whose files every agent the person runs anywhere below it would read.
+    if (QDir(path).canonicalPath() == QDir(QDir::homePath()).canonicalPath())
+        return PreparedFolder { folder, false };
+    struct Instructions {
+        QString path;
+        std::string_view name;
         std::optional<std::string> existing;
-        if (QFile file(file_path); file.exists()) {
+        bool readable { true };
+    };
+    std::vector<Instructions> files;
+    for (auto name : Ai::instruction_file_names()) {
+        Instructions entry { dir.filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))), name, {}, true };
+        if (QFile file(entry.path); file.exists()) {
             // NB: A file that cannot be read is left alone, like one the person wrote.
-            if (!file.open(QIODevice::ReadOnly))
-                continue;
-            existing = file.readAll().toStdString();
+            entry.readable = file.open(QIODevice::ReadOnly);
+            if (entry.readable)
+                entry.existing = file.readAll().toStdString();
         }
-        if (!Ai::should_write_instructions(existing))
+        if (entry.existing && Ai::is_written_by_superbird(*entry.existing))
+            is_superbirds = true;
+        files.push_back(std::move(entry));
+    }
+    bool has_instructions = false;
+    for (auto const& entry : files) {
+        if (!entry.readable)
             continue;
-        QSaveFile file(file_path);
+        if (!is_superbirds || !Ai::should_write_instructions(entry.existing)) {
+            has_instructions = has_instructions || (entry.existing && Ai::is_written_by_superbird(*entry.existing));
+            continue;
+        }
+        QSaveFile file(entry.path);
         auto const& text = Ai::agent_instructions();
         if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) < 0 || !file.commit())
-            dbgln("AI: could not write {} in the AI folder", StringView { name.data(), name.size() });
+            dbgln("AI: could not write {} in the AI folder", StringView { entry.name.data(), entry.name.size() });
+        else
+            has_instructions = true;
     }
-    return folder;
+    return PreparedFolder { folder, has_instructions };
 }
 
-bool AiModule::agents_ask_first()
+bool AiModule::agents_run_freely()
 {
-    return WindowHost::module_option_is_on(MODULE_ID, ASK_OPTION_ID);
+    return WindowHost::module_option_is_on(MODULE_ID, RUN_FREELY_OPTION_ID);
 }
 
 void AiModule::set_ai_folder(std::string const& folder)

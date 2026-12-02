@@ -34,6 +34,13 @@ AcpAgent const* find_acp_agent(std::string_view id);
 // Homebrew or nvm is found.
 std::vector<std::string> acp_launch_arguments(AcpAgent const&);
 
+// The MCP server of a Claude Code tool name, mcp__<server>__<tool>; nothing for any other name.
+std::optional<std::string> mcp_server_of_tool_name(std::string_view);
+
+// Whether `path` (absolute, or relative to `folder`) is in `folder` or one of its folders, once symbolic links and .. are
+// followed, so neither can lead out of it. A file that does not exist yet is judged by the folders it would be in.
+bool path_is_inside_folder(std::string_view path, std::string_view folder);
+
 struct AcpAuthMethod {
     std::string id;
     std::string name;
@@ -96,10 +103,12 @@ public:
 
     State state() const { return m_state; }
 
-    // Whether the agent's questions (run a command, edit a file, use a browser tool) go to the person. Off by default:
+    // Whether the agent runs commands without asking. Off by default: the session is kept in the agent's mode that asks
+    // first, and its questions go to the person, except those about the browser (the MCP servers given to start()) and
+    // about reading or changing files inside the folder given to start(), which are answered yes for that once. On:
     // every question is answered yes at once, and the pane only shows what the agent did. Set before start().
-    void set_asks_person(bool asks) { m_asks_person = asks; }
-    bool asks_person() const { return m_asks_person; }
+    void set_runs_freely(bool runs_freely) { m_runs_freely = runs_freely; }
+    bool runs_freely() const { return m_runs_freely; }
 
     // Starts the conversation: the agent works in `folder` and reaches the browser through the MCP servers listed.
     void start(std::string folder, Json mcp_servers);
@@ -133,6 +142,10 @@ private:
     void handle_response(Pending, Json const& message);
     void handle_update(Json const& params);
     void handle_agent_request(Json const& message);
+    // Whether a question is answered yes without the person: a browser tool, or reading or changing files that are all
+    // inside the folder.
+    bool is_answered_for_the_person(Json const& params) const;
+    bool is_browser_server(std::string_view name) const;
     void create_session();
     void answer_all_permissions_with_no();
     void withdraw_permissions();
@@ -143,9 +156,11 @@ private:
     std::string m_folder;
     Json m_mcp_servers;
     std::string m_session_id;
-    // The mode that asks first, which the session is kept in while the person is asked.
+    // The mode that asks first, which the session is kept in unless the agent runs freely.
     std::string m_safe_mode;
-    bool m_asks_person { false };
+    bool m_runs_freely { false };
+    // The MCP server each tool call of the turn uses, by its id, for a question that names only the call.
+    std::map<std::string, std::string> m_tool_servers;
     std::vector<AcpAuthMethod> m_auth_methods;
     int64_t m_next_id { 1 };
     std::map<int64_t, Pending> m_pending;

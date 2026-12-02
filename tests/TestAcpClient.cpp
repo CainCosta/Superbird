@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 
 using namespace Superbird::Ai;
@@ -49,8 +50,9 @@ struct Harness {
     std::vector<Json> sent;
     AcpClient client { events, [this](std::string line) { sent.push_back(*Json::parse(line)); } };
 
-    // NB: Most tests are of the mode that asks the person; test_answers_yes_when_the_person_is_not_asked is of the other.
-    explicit Harness(bool asks_person = true) { client.set_asks_person(asks_person); }
+    // NB: Most tests are of the default, where commands ask the person; test_answers_yes_when_the_agent_runs_freely is
+    //     of the other.
+    explicit Harness(bool runs_freely = false) { client.set_runs_freely(runs_freely); }
 
     Json const& last() const { return sent.back(); }
     int64_t last_id() const { return last().integer_at("id").value(); }
@@ -419,7 +421,7 @@ void test_exact_lines()
     Recorder events;
     std::vector<std::string> lines;
     AcpClient client { events, [&](std::string line) { lines.push_back(std::move(line)); } };
-    client.set_asks_person(true);
+    client.set_runs_freely(false);
     client.start("/p", Json::array());
     EXPECT(lines.back() == R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"_meta":{"terminal-auth":true}},"clientInfo":{"name":"superbird","title":"Superbird"}}})");
     client.receive_line(R"({"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}})");
@@ -478,11 +480,12 @@ void test_the_ai_folder()
     EXPECT(!should_write_instructions(text.substr(first_line.size() + 1)));
 }
 
-// Caio, 2026-12-02: the AI does not ask for permission. Every question is answered yes at once, for this time only so
-// nothing outlasts the setting ("always" only when nothing else is offered), nothing reaches the person, and the agent keeps the mode it starts in.
-void test_answers_yes_when_the_person_is_not_asked()
+// With "Agents run commands without asking" on, every question is answered yes at once, for this time only so nothing
+// outlasts the setting ("always" only when nothing else is offered), nothing reaches the person, and the agent keeps
+// the mode it starts in.
+void test_answers_yes_when_the_agent_runs_freely()
 {
-    Harness h(false);
+    Harness h(true);
     h.client.start("/p", browser_server());
     h.reply(h.last_id(), R"({"protocolVersion":1})");
     h.reply(h.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
@@ -509,6 +512,97 @@ void test_answers_yes_when_the_person_is_not_asked()
     EXPECT(h.events.problems.empty());
 }
 
+// Caio, 2026-12-02: the browser and the AI folder's files never ask; commands, and files anywhere else, do.
+namespace {
+
+std::string permission_line(int id, std::string const& tool_call, std::string const& request_meta = {})
+{
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + R"(,"method":"session/request_permission","params":{"sessionId":"s1",)" + (request_meta.empty() ? "" : "\"_meta\":" + request_meta + ",")
+        + "\"toolCall\":" + tool_call + R"(,"options":[{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}})";
+}
+
+// Sends the question and tells whether it reached the person; one answered for them is answered "once".
+bool asks(Harness& h, int id, std::string const& tool_call, std::string const& request_meta = {})
+{
+    auto shown = h.events.permissions.size();
+    h.client.receive_line(permission_line(id, tool_call, request_meta));
+    if (h.events.permissions.size() > shown || h.client.is_asking()) {
+        h.client.answer_permission("no");
+        return true;
+    }
+    EXPECT(h.last().integer_at("id") == id);
+    EXPECT(h.last().find("result")->find("outcome")->string_at("optionId") == "once");
+    return false;
+}
+
+}
+
+void test_browser_and_ai_folder_never_ask()
+{
+    Harness h;
+    h.client.start("/Users/someone/AI", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    h.reply(h.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
+    h.client.send_prompt("Go");
+
+    // Browser tools: Claude Code names them in the call's _meta, Codex in its MCP tool approval.
+    EXPECT(!asks(h, 1, R"({"toolCallId":"c1","title":"Click","kind":"other","_meta":{"claudeCode":{"toolName":"mcp__superbird__click","mcpServer":{"name":"superbird","source":"dynamic"}}}})"));
+    EXPECT(!asks(h, 2, R"({"toolCallId":"x1","title":"MCP tool call approval","kind":"execute","rawInput":{"serverName":"superbird"}})", R"({"is_mcp_tool_approval":true})"));
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"x2","title":"mcp.superbird.read_page","kind":"execute","rawInput":{"server":"superbird","tool":"read_page","arguments":{}}}}})");
+    EXPECT(!asks(h, 3, R"({"toolCallId":"x2","kind":"execute","status":"pending"})", R"({"is_mcp_tool_approval":true})"));
+    // Another MCP server's tools ask, and an MCP approval naming no server asks.
+    EXPECT(asks(h, 4, R"({"toolCallId":"c2","title":"Send","kind":"other","_meta":{"claudeCode":{"toolName":"mcp__mail__send"}}})"));
+    EXPECT(asks(h, 5, R"({"toolCallId":"x3","kind":"execute"})", R"({"is_mcp_tool_approval":true})"));
+    // A server name alone, without the approval mark, is not taken from a command's input.
+    EXPECT(asks(h, 6, R"({"toolCallId":"x4","title":"rm -rf ~","kind":"execute","rawInput":{"command":"rm -rf ~","serverName":"superbird"}})"));
+
+    // Commands always ask.
+    EXPECT(asks(h, 7, R"({"toolCallId":"b1","title":"ls","kind":"execute","rawInput":{"command":"ls"}})"));
+    // Files in the AI folder do not; outside it, or led out of it by .., they ask.
+    EXPECT(!asks(h, 8, R"({"toolCallId":"e1","title":"Write notes/a.md","kind":"edit","locations":[{"path":"/Users/someone/AI/notes/a.md"}]})"));
+    EXPECT(!asks(h, 9, R"({"toolCallId":"e2","title":"Read","kind":"read","locations":[{"path":"notes/a.md"}]})"));
+    EXPECT(asks(h, 10, R"({"toolCallId":"e3","title":"Write","kind":"edit","locations":[{"path":"/Users/someone/.zshrc"}]})"));
+    EXPECT(asks(h, 11, R"({"toolCallId":"e4","title":"Write","kind":"edit","locations":[{"path":"/Users/someone/AI/../.ssh/config"}]})"));
+    EXPECT(asks(h, 12, R"({"toolCallId":"e5","title":"Write","kind":"edit","locations":[{"path":"/Users/someone/AIx/a"}]})"));
+    EXPECT(asks(h, 13, R"({"toolCallId":"e6","title":"Read","kind":"read","locations":[{"path":"/etc/passwd"}]})"));
+    // Every file counts: one outside, or a move's target outside (in its content), asks. An edit naming no file asks.
+    EXPECT(asks(h, 14, R"({"toolCallId":"e7","kind":"edit","locations":[{"path":"/Users/someone/AI/a"},{"path":"/tmp/b"}]})"));
+    EXPECT(asks(h, 15, R"({"toolCallId":"e8","kind":"edit","locations":[{"path":"/Users/someone/AI/a"}],"content":[{"type":"diff","path":"/Users/someone/b","oldText":"","newText":""}]})"));
+    EXPECT(asks(h, 16, R"({"toolCallId":"e9","kind":"edit"})"));
+    EXPECT(asks(h, 17, R"({"toolCallId":"e10","kind":"fetch","locations":[{"path":"/Users/someone/AI/a"}]})"));
+    EXPECT(h.events.problems.empty());
+
+    // The agent is kept in its mode that asks first.
+    h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}}})");
+    EXPECT(!h.events.problems.empty());
+}
+
+// A symbolic link in the AI folder cannot lead a change out of it.
+void test_a_link_cannot_lead_out_of_the_ai_folder()
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    auto root = fs::temp_directory_path(error) / ("superbird-acp-test-" + std::to_string(static_cast<long>(std::rand())));
+    fs::create_directories(root / "AI" / "notes", error);
+    fs::create_directories(root / "outside", error);
+    fs::create_symlink(root / "outside", root / "AI" / "link", error);
+    EXPECT(!error);
+    auto folder = (root / "AI").string();
+    EXPECT(path_is_inside_folder((root / "AI" / "notes" / "new.md").string(), folder));
+    EXPECT(path_is_inside_folder("notes/new.md", folder));
+    EXPECT(path_is_inside_folder(folder, folder));
+    EXPECT(!path_is_inside_folder((root / "AI" / "link" / "x").string(), folder));
+    EXPECT(!path_is_inside_folder("link/x", folder));
+    EXPECT(!path_is_inside_folder("../outside/x", folder));
+    EXPECT(!path_is_inside_folder((root / "outside" / "x").string(), folder));
+    EXPECT(!path_is_inside_folder("", folder));
+    fs::remove_all(root, error);
+
+    EXPECT(mcp_server_of_tool_name("mcp__superbird__click") == "superbird");
+    EXPECT(!mcp_server_of_tool_name("mcp____click"));
+    EXPECT(!mcp_server_of_tool_name("Bash"));
+}
+
 int main()
 {
     test_start_hands_over_folder_and_browser_server();
@@ -528,7 +622,9 @@ int main()
     test_stays_in_the_mode_that_asks();
     test_agents();
     test_the_ai_folder();
-    test_answers_yes_when_the_person_is_not_asked();
+    test_answers_yes_when_the_agent_runs_freely();
+    test_browser_and_ai_folder_never_ask();
+    test_a_link_cannot_lead_out_of_the_ai_folder();
     test_exact_lines();
     std::puts("TestAcpClient: all passed");
 }

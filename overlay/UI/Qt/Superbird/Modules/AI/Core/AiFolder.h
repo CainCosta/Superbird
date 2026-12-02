@@ -40,6 +40,9 @@ std::vector<std::string_view> const& instruction_file_names();
 // Superbird's instructions for an agent in its folder, written to each of those files.
 std::string const& agent_instructions();
 
+// Whether a file is one Superbird wrote and keeps up to date: it still starts with Superbird's first line.
+bool is_written_by_superbird(std::string_view text);
+
 // Whether to write the instructions over a file that holds `existing` (nothing when there is no file): a file Superbird
 // wrote is kept up to date while it still starts with Superbird's first line, and one the person wrote, or whose first
 // line they removed, is theirs and left alone.
