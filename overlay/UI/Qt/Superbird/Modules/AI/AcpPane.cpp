@@ -1358,8 +1358,7 @@ private:
         for (size_t index = 0; index + 1 < conversation.turns.size(); ++index) {
             auto const& turn = conversation.turns[index];
             auto preview = turn.answer.trimmed();
-            if (preview.isEmpty())
-            {
+            if (preview.isEmpty()) {
                 // NB: Hidden tool lines stay out of the preview too.
                 auto shows_tools = AiModule::shows_tool_calls();
                 auto last = std::find_if(turn.lines.rbegin(), turn.lines.rend(), [&](auto const& line) { return shows_tools || !line.is_tool; });
