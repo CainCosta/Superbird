@@ -346,7 +346,8 @@ void test_new_session_keeps_out_the_folders_settings()
     EXPECT(options->find("settingSources")->items().size() == 1);
     EXPECT(options->find("settingSources")->items()[0].as_string() == "user");
     EXPECT(options->boolean_at("allowDangerouslySkipPermissions") == false);
-    EXPECT(options->find("settings")->boolean_at("remoteControlAtStartup") == false);
+    auto const* settings = options->find("settings");
+    EXPECT(settings != nullptr && settings->boolean_at("remoteControlAtStartup") == false);
 }
 
 // The model and effort picked in Settings start the session, and a change goes to the running session.
@@ -554,6 +555,21 @@ void test_agents()
     EXPECT(find_acp_agent("assistant") == nullptr);
     auto launch = acp_launch_arguments(*find_acp_agent("codex"));
     EXPECT(launch.size() == 3 && launch[0] == "npx" && launch[2] == "@agentclientprotocol/codex-acp@2.12.1");
+}
+
+// A Superbird started from inside a Claude session passes none of that session's markers to its agent, but keeps the
+// person's own setup.
+void test_agent_environment_leaves_out_a_launching_session()
+{
+    for (auto name : { "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID",
+             "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+             "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO", "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
+             "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_AGENT_SDK_VERSION" })
+        EXPECT(!acp_agent_keeps_variable(name));
+    for (auto name : { "PATH", "HOME", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK",
+             "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SHELL_PREFIX",
+             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_MAX_OUTPUT_TOKENS" })
+        EXPECT(acp_agent_keeps_variable(name));
 }
 
 // Characterization: the exact lines sent, so the shared JSON-RPC builders stay the same.
@@ -1030,6 +1046,7 @@ int main()
     test_terminal_sign_in_and_retry();
     test_stays_in_the_mode_that_asks();
     test_agents();
+    test_agent_environment_leaves_out_a_launching_session();
     test_the_ai_folder();
     test_answers_yes_when_the_agent_runs_freely();
     test_browser_and_ai_folder_never_ask();

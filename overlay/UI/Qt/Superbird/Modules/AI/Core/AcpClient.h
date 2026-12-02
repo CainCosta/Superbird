@@ -44,6 +44,11 @@ AcpAgent const* find_acp_agent(std::string_view id);
 // The program and arguments that start the adapter, to be run through the person's shell so that a Node.js from
 // Homebrew or nvm is found.
 std::vector<std::string> acp_launch_arguments(AcpAgent const&);
+// Whether the adapter keeps an environment variable that Superbird itself was started with. A Superbird started from
+// inside a Claude Code session (a terminal, or Claude's own desktop app) carries that session's markers, and an agent
+// that inherits them runs as its child, tied to that session and its tools; those are left out. The person's own
+// setup (which provider, sign-in token, shell wrapper, opt-outs) is kept.
+bool acp_agent_keeps_variable(std::string_view name);
 
 // The MCP server of a Claude Code tool name, mcp__<server>__<tool>; nothing for any other name.
 std::optional<std::string> mcp_server_of_tool_name(std::string_view);
