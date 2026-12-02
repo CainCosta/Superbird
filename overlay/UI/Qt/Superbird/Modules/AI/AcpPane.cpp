@@ -641,6 +641,7 @@ public:
                 auto& conversation = this->conversation(key);
                 give_back_waiting(conversation);
                 m_client->close_session(key);
+                let_go_of_site(key);
                 conversation.loading = false;
                 restore_before_load(conversation);
                 refresh();
@@ -736,7 +737,7 @@ public:
         // NB: A site with an earlier conversation picks up where it left off, which takes the agent; one without waits
         //     for the person's first message.
         // NB: Only on screen: a hidden pane that follows the tabs does not start the agent; it picks up when shown.
-        if (m_active && m_pane.isVisible() && conversation.turns.empty() && !conversation.loading && earlier_chat(key))
+        if (m_active && m_pane.isVisible() && conversation.turns.empty() && !conversation.loading && !held_elsewhere(key) && earlier_chat(key))
             open_conversation(key);
         update_header();
         update_notes();
@@ -870,6 +871,9 @@ private:
         // Whether the agent is telling the earlier conversation again; the turns shown before go back if it cannot.
         bool loading { false };
         std::vector<Turn> before_load;
+        // Whether this window holds the site's kept conversation, the one site-chats.json names; a site open in
+        // another window too has a conversation here that is not kept.
+        bool kept { false };
         // When the person or the agent last did something in it.
         qint64 last_active { 0 };
     };
@@ -925,6 +929,51 @@ private:
         auto store = std::make_shared<SiteChats>(path);
         stores[path] = store;
         return store;
+    }
+
+    // NB: Each window runs an agent of its own, and a site's kept conversation can be open in only one of them: the
+    //     first to open it holds it until it lets it go. Another window gets a conversation of its own, not kept.
+    static std::map<std::string, AgentPage const*>& site_holders()
+    {
+        static std::map<std::string, AgentPage const*> holders;
+        return holders;
+    }
+
+    std::string holder_key(std::string const& key) const
+    {
+        return AiModule::ai_folder() + '\n' + std::string(m_agent.id) + '\n' + key;
+    }
+
+    bool held_elsewhere(std::string const& key) const
+    {
+        auto it = site_holders().find(holder_key(key));
+        return it != site_holders().end() && it->second != this;
+    }
+
+    bool hold_site(std::string const& key)
+    {
+        if (held_elsewhere(key))
+            return false;
+        site_holders()[holder_key(key)] = this;
+        return true;
+    }
+
+    void let_go_of_site(std::string const& key)
+    {
+        auto& conversation = this->conversation(key);
+        if (!conversation.kept)
+            return;
+        conversation.kept = false;
+        auto it = site_holders().find(holder_key(key));
+        if (it != site_holders().end() && it->second == this)
+            site_holders().erase(it);
+    }
+
+    void let_go_of_all_sites()
+    {
+        for (auto& [key, conversation] : m_conversations)
+            conversation.kept = false;
+        std::erase_if(site_holders(), [this](auto const& entry) { return entry.second == this; });
     }
 
     std::optional<SiteChat> earlier_chat(std::string const& key)
@@ -1189,8 +1238,12 @@ private:
         auto& conversation = this->conversation(key);
         if (m_client)
             m_client->close_session(key);
-        chats().forget(m_agent.id, key);
-        chats().save();
+        // NB: Only the window that holds the site's kept conversation forgets it; another window's is its own.
+        if (conversation.kept || !held_elsewhere(key)) {
+            chats().forget(m_agent.id, key);
+            chats().save();
+        }
+        let_go_of_site(key);
         auto draft = m_input->toPlainText();
         conversation = Conversation {};
         conversation.draft = draft;
@@ -1317,9 +1370,12 @@ private:
         auto& conversation = this->conversation(key);
         AcpSessionSetup setup;
         setup.instructions = site_instructions(key);
+        conversation.kept = hold_site(key);
+        if (!conversation.kept)
+            add_line(key, QString("%1 is open in another window, so this conversation starts fresh and is not kept.").arg(QString::fromStdString(site_label(key))), false);
         // NB: Until the agent says whether it can load, it is taken to; one that cannot starts a new conversation.
         auto can_load = m_client->state() != AcpClient::State::Ready || m_client->can_load_sessions();
-        if (auto earlier = earlier_chat(key); earlier && can_load) {
+        if (auto earlier = conversation.kept ? earlier_chat(key) : std::nullopt; earlier && can_load) {
             setup.load_id = earlier->session_id;
             // NB: The agent tells the turns again; those shown come back if it cannot.
             conversation.loading = true;
@@ -1374,8 +1430,10 @@ private:
             conversation.turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = false, .site = asked_on, .told = {} });
             m_client->send_prompt(key, text.toStdString(), context_for(key));
             prompt_sent(conversation);
-            chats().touch(m_agent.id, key, now_seconds());
-            chats().save();
+            if (conversation.kept) {
+                chats().touch(m_agent.id, key, now_seconds());
+                chats().save();
+            }
         } else {
             // NB: Starting ends any earlier process and forgets what waited for it, so the agent starts before the
             //     message waits for it. One that cannot start gives the text back, so nothing the person wrote is lost.
@@ -1657,6 +1715,7 @@ private:
         }
         for (auto const& key : idle) {
             m_client->close_session(key);
+            let_go_of_site(key);
             // NB: Its turns are told again when it loads; until then the pane keeps showing them.
         }
     }
@@ -1775,6 +1834,7 @@ private:
             conversation.phase = Phase::None;
             conversation.tool_title.clear();
         }
+        let_go_of_all_sites();
         m_signing_in = false;
         m_start_timer->stop();
     }
@@ -1835,8 +1895,10 @@ private:
             conversation.queued.clear();
             m_client->send_prompt(key, text.toStdString(), context_for(key));
             prompt_sent(conversation);
-            chats().touch(m_agent.id, key, now_seconds());
-            chats().save();
+            if (conversation.kept) {
+                chats().touch(m_agent.id, key, now_seconds());
+                chats().save();
+            }
         }
         refresh();
         schedule_render();
@@ -1905,8 +1967,10 @@ private:
     void on_session_opened(std::string const& key, std::string const& session_id, bool loaded) override
     {
         auto& conversation = this->conversation(key);
-        chats().remember(m_agent.id, key, { session_id, now_seconds() });
-        chats().save();
+        if (conversation.kept) {
+            chats().remember(m_agent.id, key, { session_id, now_seconds() });
+            chats().save();
+        }
         bool tried_to_load = conversation.loading;
         conversation.loading = false;
         conversation.last_active = now_ms();
