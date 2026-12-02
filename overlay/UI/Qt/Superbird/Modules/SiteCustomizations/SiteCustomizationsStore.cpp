@@ -319,14 +319,20 @@ void Store::notify()
     }
 }
 
-Outcome Store::install(Kind kind, std::string source, std::string made_by)
+Outcome Store::install(Kind kind, std::string source, std::string made_by, bool switched_off)
 {
-    return persisted(m_model.add_or_replace(kind, move(source), move(made_by), now_ms()));
+    auto outcome = m_model.add_or_replace(kind, move(source), move(made_by), now_ms());
+    if (outcome.ok() && switched_off)
+        m_model.set_enabled(outcome.id, false);
+    return persisted(move(outcome));
 }
 
-Outcome Store::update(int64_t id, std::string source, std::string made_by)
+Outcome Store::update(int64_t id, std::string source, std::string made_by, bool switched_off)
 {
-    return persisted(m_model.update(id, move(source), move(made_by), now_ms()));
+    auto outcome = m_model.update(id, move(source), move(made_by), now_ms());
+    if (outcome.ok() && switched_off)
+        m_model.set_enabled(outcome.id, false);
+    return persisted(move(outcome));
 }
 
 Outcome Store::restore(int64_t id, int64_t version_id, std::string made_by)

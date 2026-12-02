@@ -35,8 +35,9 @@ public:
 
     Model const& model() const { return m_model; }
 
-    Outcome install(Kind, std::string source, std::string made_by);
-    Outcome update(int64_t id, std::string source, std::string made_by);
+    // `switched_off` saves the item off, before anything sees it on: an AI's script waits for the person.
+    Outcome install(Kind, std::string source, std::string made_by, bool switched_off = false);
+    Outcome update(int64_t id, std::string source, std::string made_by, bool switched_off = false);
     Outcome restore(int64_t id, int64_t version_id, std::string made_by);
     void set_enabled(int64_t id, bool enabled);
     // Words to tell the person when the item is gone only until they quit; empty when it's gone for good.

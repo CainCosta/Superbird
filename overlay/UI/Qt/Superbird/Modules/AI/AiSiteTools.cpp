@@ -514,18 +514,18 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
                     return;
                 }
             }
-            auto outcome = id ? store.update(*id, source, author) : store.install(kind, source, author);
+            // NB: An AI's script runs only once the person has switched it on, having seen it in Themes and Scripts: a
+            //     page the AI read could have told it what to write. A new script is saved off, and one replaced is
+            //     switched off again, as its new code is not what they switched on. Off before anything sees it on.
+            bool switched_off = kind == Sc::Kind::Script;
+            auto outcome = id ? store.update(*id, source, author, switched_off) : store.install(kind, source, author, switched_off);
             if (!outcome.ok()) {
                 done(ToolResult::error(outcome.error));
                 return;
             }
             auto stored = store.set_libraries(outcome.id, std::move(libraries));
             auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
-            // NB: An AI's script runs only once the person has switched it on, having seen it in Themes and Scripts: a
-            //     page the AI read could have told it what to write. A new script is saved off, and one replaced is
-            //     switched off again, as its new code is not what they switched on.
-            if (kind == Sc::Kind::Script) {
-                store.set_enabled(outcome.id, false);
+            if (switched_off) {
                 done(ToolResult::text("Saved script “" + name + "” with id " + std::to_string(outcome.id) + ", switched off. Tell the person what it does, and that it runs once they switch it on in Themes and Scripts (about:customizations)." + (warning.empty() ? "" : " Note: " + warning)));
                 return;
             }
