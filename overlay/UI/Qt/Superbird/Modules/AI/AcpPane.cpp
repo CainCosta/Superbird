@@ -25,9 +25,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
-#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -788,7 +786,7 @@ public:
         render();
     }
 
-    // The AI folder or whether agents run commands without asking changed in Settings: an agent works in one folder, and
+    // The AI folder, whether agents run commands without asking, or whether tool lines show changed in Settings: an agent works in one folder, and
     // in one mode, for its whole run, so a running one starts again with the next message, and picks the conversations
     // up again then. A new model or effort goes to the running conversations as they are; one handed back to the agent's
     // own default needs a new run too, as a conversation cannot be told "your default".
@@ -825,6 +823,8 @@ public:
         }
         update_notes();
         refresh();
+        // NB: Tool lines show or hide as the setting changes, in what is on screen now too.
+        schedule_render();
     }
 
     // Takes the interface theme's colors: the orb and its glow take the accent, lighter on a dark ground, where its dots
@@ -1138,8 +1138,8 @@ private:
 
         m_more = new QToolButton;
         m_more->setObjectName("SuperbirdAiIconButton");
-        m_more->setAccessibleName("Agent and AI folder");
-        m_more->setToolTip("Agent and AI folder");
+        m_more->setAccessibleName("Agent");
+        m_more->setToolTip("Agent");
         m_more->setIconSize(QSize(16, 16));
         m_more->setCursor(Qt::PointingHandCursor);
         QObject::connect(m_more, &QToolButton::clicked, this, [this] { show_more_menu(); });
@@ -1313,13 +1313,9 @@ private:
         render();
     }
 
-    // The agent and the AI folder: which agent the pane uses, the folder's path, and ways to open it or pick another.
+    // Which agent the pane uses. The AI folder is in Settings, Superbird, AI.
     void show_more_menu()
     {
-        auto folder = QString::fromStdString(m_client ? m_running_folder : AiModule::ai_folder());
-        auto shown = folder;
-        if (auto home = QDir::homePath(); shown.startsWith(home + "/"))
-            shown = "~" + shown.mid(home.size());
         // NB: Without a parent, so the menu is the system's own rather than one drawn with the pane's style sheet.
         QMenu menu;
         auto const& agents = acp_agents();
@@ -1330,11 +1326,6 @@ private:
             action->setChecked(static_cast<int>(index) == m_pane.agent_index());
             agent_actions.push_back(action);
         }
-        menu.addSeparator();
-        auto* path = menu.addAction(QFontMetrics(menu.font()).elidedText(shown, Qt::ElideMiddle, 320));
-        path->setEnabled(false);
-        auto* open = menu.addAction("Open AI folder");
-        auto* change = menu.addAction("Change folder…");
         QPointer<AgentPage> page = this;
         QPointer<AcpPane> pane = &m_pane;
         auto* chosen = menu.exec(m_more->mapToGlobal(QPoint(m_more->width() - menu.sizeHint().width(), m_more->height() + 2)));
@@ -1347,24 +1338,6 @@ private:
                 return;
             }
         }
-        if (chosen == open) {
-            std::string problem;
-            if (auto prepared = AiModule::prepare_ai_folder(problem))
-                QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(prepared->path)));
-            else
-                note(QString::fromStdString(problem));
-        } else if (chosen == change) {
-            choose_folder();
-        }
-    }
-
-    void choose_folder()
-    {
-        auto chosen = QFileDialog::getExistingDirectory(this, "AI folder", QString::fromStdString(AiModule::ai_folder()));
-        if (chosen.isEmpty())
-            return;
-        // NB: Every window's pane follows the setting, this one included, through settings_changed().
-        AiModule::set_ai_folder(chosen.toStdString());
     }
 
     void show_earlier()
@@ -1386,7 +1359,12 @@ private:
             auto const& turn = conversation.turns[index];
             auto preview = turn.answer.trimmed();
             if (preview.isEmpty())
-                preview = turn.lines.empty() ? QStringLiteral("No answer") : turn.lines.back().text;
+            {
+                // NB: Hidden tool lines stay out of the preview too.
+                auto shows_tools = AiModule::shows_tool_calls();
+                auto last = std::find_if(turn.lines.rbegin(), turn.lines.rend(), [&](auto const& line) { return shows_tools || !line.is_tool; });
+                preview = last == turn.lines.rend() ? QStringLiteral("No answer") : last->text;
+            }
             rows.push_back({ turn.question, preview });
         }
         // Over the top of the conversation, just under the button.
@@ -1676,12 +1654,14 @@ private:
         }
         // NB: Only the last few tools of a turn, as a long run of them would push the answer out of sight.
         constexpr int SHOWN_TOOLS = 3;
+        // NB: None unless the person asked to see them in Settings.
+        auto shown_tools = AiModule::shows_tool_calls() ? SHOWN_TOOLS : 0;
         int tools = 0;
         for (auto const& line : *lines)
             tools += line.is_tool ? 1 : 0;
         int tool_index = 0;
         for (auto const& line : *lines) {
-            if (line.is_tool && tool_index++ < tools - SHOWN_TOOLS)
+            if (line.is_tool && tool_index++ < tools - shown_tools)
                 continue;
             html += QString("<p style=\"margin-top:6px; margin-bottom:0; color:%1; font-size:12px; white-space:pre-wrap;\">%2</p>").arg(opaque(panel.muted), escaped(line.text));
         }

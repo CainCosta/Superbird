@@ -35,22 +35,28 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
 
 namespace Superbird {
 
@@ -59,6 +65,9 @@ static constexpr StringView PANE_ACTION_ID = "ai.pane"sv;
 
 static constexpr StringView FOLDER_OPTION_ID = "folder"sv;
 static constexpr StringView RUN_FREELY_OPTION_ID = "agents_run_freely"sv;
+static constexpr StringView SHOW_TOOL_CALLS_OPTION_ID = "show_tool_calls"sv;
+static constexpr StringView OPEN_FOLDER_BUTTON_ID = "open_folder"sv;
+static constexpr StringView CHANGE_FOLDER_BUTTON_ID = "change_folder"sv;
 static constexpr StringView CLAUDE_MODEL_OPTION_ID = "claude_model"sv;
 static constexpr StringView CLAUDE_EFFORT_OPTION_ID = "claude_effort"sv;
 static constexpr StringView CODEX_MODEL_OPTION_ID = "codex_model"sv;
@@ -109,7 +118,12 @@ static std::string const& default_folder()
     return folder;
 }
 
-static constexpr Array<ModuleOption, 6> OPTIONS { {
+static constexpr Array<ModuleButton, 2> FOLDER_BUTTONS { {
+    { OPEN_FOLDER_BUTTON_ID, "Open AI folder"sv },
+    { CHANGE_FOLDER_BUTTON_ID, "Change folder\u2026"sv },
+} };
+
+static constexpr Array<ModuleOption, 7> OPTIONS { {
     {
         .id = FOLDER_OPTION_ID,
         .label = "AI folder"sv,
@@ -117,6 +131,7 @@ static constexpr Array<ModuleOption, 6> OPTIONS { {
         .kind = ModuleOption::Kind::Text,
         .default_value = ""sv,
         .placeholder = [] { return StringView { default_folder().data(), default_folder().size() }; },
+        .buttons = FOLDER_BUTTONS.span(),
     },
     {
         .id = RUN_FREELY_OPTION_ID,
@@ -124,6 +139,13 @@ static constexpr Array<ModuleOption, 6> OPTIONS { {
         .description = "Off: an agent in the AI pane asks you before it runs a command, or changes files outside the AI folder. What it does in your tabs, and with the files in the AI folder, never asks. On: it never asks."sv,
         .kind = ModuleOption::Kind::Switch,
         .default_value = "true"sv,
+    },
+    {
+        .id = SHOW_TOOL_CALLS_OPTION_ID,
+        .label = "Show tool calls"sv,
+        .description = "Show the browser tools an agent in the AI pane uses as it works, such as \"superbird: computed_style\", and the ones that fail. Off: you see only what the agent says."sv,
+        .kind = ModuleOption::Kind::Switch,
+        .default_value = "false"sv,
     },
     {
         .id = CLAUDE_MODEL_OPTION_ID,
@@ -231,11 +253,28 @@ static QIcon create_brain_icon(QColor color, int size)
     return icon;
 }
 
+// Whether a button in Settings was pressed since the last look: about:settings stores a new value under its id at each
+// press. NB: Once for the app, not per window, as every window's module hears of the change. The first look only learns
+// the value, so a press stored before the browser started does nothing.
+static bool take_button_press(StringView button_id)
+{
+    static std::map<std::string, std::string, std::less<>> seen;
+    auto stored = WindowHost::stored_module_option(AiModule::MODULE_ID, button_id);
+    auto value = stored.has_value() ? Ai::to_std(*stored) : std::string();
+    auto [entry, is_new] = seen.try_emplace(std::string(button_id.characters_without_null_termination(), button_id.length()), value);
+    if (is_new || entry->second == value)
+        return false;
+    entry->second = std::move(value);
+    return true;
+}
+
 AiModule::AiModule(Ladybird::BrowserWindow& window)
     : m_window(window)
 {
     AiService::the().add_window(*this);
     update_pane_button();
+    take_button_press(OPEN_FOLDER_BUTTON_ID);
+    take_button_press(CHANGE_FOLDER_BUTTON_ID);
 }
 
 AiModule::~AiModule()
@@ -265,6 +304,11 @@ void AiModule::on_enabled_changed(bool enabled)
 
 void AiModule::on_settings_changed()
 {
+    // NB: Later, as the folder picker runs its own event loop, which must not be inside a settings change.
+    if (take_button_press(OPEN_FOLDER_BUTTON_ID))
+        QTimer::singleShot(0, [] { open_ai_folder(); });
+    if (take_button_press(CHANGE_FOLDER_BUTTON_ID))
+        QTimer::singleShot(0, [] { choose_ai_folder(); });
     follow_site_customizations();
     // NB: The tooltip names the shortcut, which can be changed in the settings.
     update_pane_button();
@@ -364,6 +408,30 @@ std::vector<Ai::AcpConfigValue> AiModule::agent_config_values(Ai::AcpAgent const
     add(agent.model_config_id, model_option);
     add(agent.effort_config_id, effort_option);
     return values;
+}
+
+void AiModule::open_ai_folder()
+{
+    std::string problem;
+    if (auto prepared = prepare_ai_folder(problem)) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(prepared->path)));
+        return;
+    }
+    QMessageBox::warning(QApplication::activeWindow(), "AI folder", QString::fromStdString(problem));
+}
+
+void AiModule::choose_ai_folder()
+{
+    auto chosen = QFileDialog::getExistingDirectory(QApplication::activeWindow(), "AI folder", QString::fromStdString(ai_folder()));
+    if (chosen.isEmpty())
+        return;
+    // NB: Every window's pane follows the setting through on_settings_changed(), and about:settings shows it.
+    set_ai_folder(chosen.toStdString());
+}
+
+bool AiModule::shows_tool_calls()
+{
+    return WindowHost::module_option_is_on(MODULE_ID, SHOW_TOOL_CALLS_OPTION_ID);
 }
 
 void AiModule::set_ai_folder(std::string const& folder)

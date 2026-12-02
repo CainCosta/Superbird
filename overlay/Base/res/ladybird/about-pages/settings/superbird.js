@@ -318,6 +318,25 @@ const ensureSuperbirdStyles = () => {
             max-width: 50%;
             flex-shrink: 1;
         }
+        .superbird-option-group {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+            width: 280px;
+            max-width: 50%;
+            flex-shrink: 1;
+        }
+        .superbird-option-group .superbird-text {
+            width: 100%;
+            max-width: none;
+        }
+        .superbird-option-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            gap: 8px;
+        }
         .superbird-slider {
             display: flex;
             align-items: center;
@@ -534,6 +553,27 @@ const renderOption = (moduleInfo, option, container) => {
         toggle.checked = optionValue(moduleInfo, option) === "true";
         toggle.addEventListener("change", () => setOptionValue(moduleInfo, option, toggle.checked ? "true" : "false"));
         row.appendChild(toggle);
+    }
+    const buttons = option.buttons || [];
+    if (buttons.length > 0) {
+        // The option's control, with its buttons under it. A press stores a new value under the button's id, which is
+        // what the module acts on.
+        const control = row.lastElementChild;
+        const group = document.createElement("div");
+        group.className = "superbird-option-group";
+        group.appendChild(control);
+        const buttonRow = document.createElement("div");
+        buttonRow.className = "superbird-option-buttons";
+        for (const button of buttons) {
+            const element = document.createElement("button");
+            element.type = "button";
+            element.className = "secondary-button";
+            element.textContent = button.label;
+            element.addEventListener("click", () => setOptionValue(moduleInfo, button, String(Date.now())));
+            buttonRow.appendChild(element);
+        }
+        group.appendChild(buttonRow);
+        row.appendChild(group);
     }
     container.appendChild(row);
     return row;

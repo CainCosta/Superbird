@@ -84,6 +84,18 @@ std::string module_settings_schema_json(ModuleInfo const& info)
             builder += range;
             append_member(builder, "unit"sv, option.unit);
         }
+        if (!option.buttons.is_empty()) {
+            builder += ",\"buttons\":[";
+            for (size_t button_index = 0; button_index < option.buttons.size(); ++button_index) {
+                if (button_index > 0)
+                    builder += ',';
+                builder += '{';
+                append_member(builder, "id"sv, option.buttons[button_index].id, true);
+                append_member(builder, "label"sv, option.buttons[button_index].label);
+                builder += '}';
+            }
+            builder += ']';
+        }
         builder += ",\"choices\":[";
         for (size_t choice_index = 0; choice_index < option.choices.size(); ++choice_index) {
             if (choice_index > 0)

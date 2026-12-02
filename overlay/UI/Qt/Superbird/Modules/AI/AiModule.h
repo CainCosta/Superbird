@@ -82,8 +82,13 @@ public:
     // The model and effort picked in Settings for an agent, as the values of its session's config options, the model
     // first. A choice left to the agent is left out.
     static std::vector<Ai::AcpConfigValue> agent_config_values(Ai::AcpAgent const&);
-    // Sets the folder in Settings, as a folder picked in the pane does.
+    // Sets the folder in Settings.
     static void set_ai_folder(std::string const&);
+    // Shows the AI folder in the file manager, or picks another, for the buttons beside it in Settings.
+    static void open_ai_folder();
+    static void choose_ai_folder();
+    // Whether the pane shows the tools agents use, and the ones that fail. Off unless the person turns it on in Settings.
+    static bool shows_tool_calls();
 
 private:
     // The tab that is opening the next one, and the tab the person had then.
