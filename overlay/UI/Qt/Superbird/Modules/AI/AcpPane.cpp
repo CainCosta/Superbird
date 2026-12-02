@@ -771,8 +771,11 @@ public:
                     config_dropped = true;
             }
         }
-        if (m_chats_folder != AiModule::ai_folder())
+        if (m_chats_folder != AiModule::ai_folder()) {
             m_chats.reset();
+            for (auto& [key, conversation] : m_conversations)
+                conversation.saved_id.clear();
+        }
         if (m_client && (config_dropped || m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
             auto& shown = this->shown();
@@ -931,6 +934,11 @@ private:
     {
         auto folder = AiModule::ai_folder();
         if (!m_chats || m_chats_folder != folder) {
+            // NB: What this window saved belongs to the folder it saved it in.
+            if (m_chats) {
+                for (auto& [key, conversation] : m_conversations)
+                    conversation.saved_id.clear();
+            }
             m_chats_folder = folder;
             m_chats = shared_site_chats((std::filesystem::path(folder) / ".superbird" / "site-chats.json").string());
         }
@@ -1256,12 +1264,12 @@ private:
         auto& conversation = this->conversation(key);
         if (m_client)
             m_client->close_session(key);
-        // NB: Only the window that holds the site's kept conversation, or saved the one still kept, forgets it; another
-        //     window's is its own.
+        // NB: Only the window that holds the site's kept conversation, or saved the one still kept while no other window
+        //     holds it, forgets it: another window may have loaded that same conversation since, and it is now its.
         if (conversation.kept) {
             chats().forget(m_agent.id, key);
             chats().save();
-        } else if (!conversation.saved_id.empty() && chats().forget_if(m_agent.id, key, conversation.saved_id)) {
+        } else if (!conversation.saved_id.empty() && !held_elsewhere(key) && chats().forget_if(m_agent.id, key, conversation.saved_id)) {
             chats().save();
         }
         let_go_of_site(key);
