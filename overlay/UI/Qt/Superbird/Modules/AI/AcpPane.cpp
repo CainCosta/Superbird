@@ -10,6 +10,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 #include <UI/Qt/Superbird/Modules/AI/OrbWidget.h>
 #include <UI/Qt/Theme.h>
 
@@ -17,12 +18,15 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -32,6 +36,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStackedWidget>
@@ -49,8 +54,10 @@
 #if defined(Q_OS_MACOS)
 #    include <sys/xattr.h>
 #endif
+#include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unistd.h>
 
 namespace Superbird {
@@ -58,6 +65,39 @@ namespace Superbird {
 using namespace Ai;
 
 namespace {
+
+// A one-line label that ends in an ellipsis, with the whole text in its tooltip, when it is wider than its room.
+class ElidedLabel final : public QLabel {
+public:
+    ElidedLabel()
+    {
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    void set_full_text(QString const& text)
+    {
+        m_full_text = text;
+        update_elided();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        update_elided();
+    }
+
+private:
+    void update_elided()
+    {
+        auto elided = fontMetrics().elidedText(m_full_text, Qt::ElideMiddle, std::max(0, width() - std::max(0, indent())));
+        setText(elided);
+        setToolTip(elided == m_full_text ? QString {} : m_full_text);
+    }
+
+    QString m_full_text;
+};
 
 // How long an agent has to start (fetch its adapter, answer, open a session) before the pane gives up on it. A sign-in
 // the person is doing has no limit; they can cancel it.
@@ -120,10 +160,13 @@ Json browser_connection()
 }
 
 
-// A small icon drawn on a 16-point grid in the given color: the agent picker's chevron, or the three dots of a menu.
+// A small icon drawn on a 16-point grid in the given color: a chevron, the three dots of a menu, the arrow of "Follow
+// me", or the plus of "New".
 enum class PaneIcon {
     Chevron,
     More,
+    Follow,
+    Plus,
 };
 
 QIcon pane_icon(PaneIcon kind, QColor const& color)
@@ -139,6 +182,15 @@ QIcon pane_icon(PaneIcon kind, QColor const& color)
             painter.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             QPointF points[] { { 5, 6.5 }, { 8, 9.5 }, { 11, 6.5 } };
             painter.drawPolyline(points, 3);
+        } else if (kind == PaneIcon::Follow) {
+            // A navigation arrow, pointing up and right, the way a map shows where you are going.
+            painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            QPointF points[] { { 2.5, 7.5 }, { 13.5, 2.5 }, { 8.5, 13.5 }, { 7.3, 8.7 } };
+            painter.drawPolygon(points, 4);
+        } else if (kind == PaneIcon::Plus) {
+            painter.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(QPointF(8, 3.5), QPointF(8, 12.5));
+            painter.drawLine(QPointF(3.5, 8), QPointF(12.5, 8));
         } else {
             painter.setPen(Qt::NoPen);
             painter.setBrush(color);
@@ -159,7 +211,7 @@ QString css(QColor const& color)
 
 // The pane's style sheet, from the interface theme alone: the toolbar's color as its ground, the panel's colors for its
 // text, rows, chips and cards, and the accent for what it marks.
-QString pane_style_sheet(Ladybird::Theme::PanelColors const& panel)
+QString pane_style_sheet(Ladybird::Theme::PanelColors const& panel, QColor const& accent)
 {
     QString sheet = R"(
 QLabel {
@@ -176,6 +228,68 @@ QLabel#SuperbirdAiSiteHost {
     color: {text};
     font-size: 13px;
     font-weight: 600;
+}
+
+QLabel#SuperbirdAiSiteName {
+    color: {text};
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#SuperbirdAiFollowing {
+    color: {accent};
+    font-size: 11px;
+}
+
+QToolButton#SuperbirdAiHeaderButton {
+    color: {muted};
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    padding: 3px 7px 3px 5px;
+    font-size: 12px;
+}
+
+QToolButton#SuperbirdAiHeaderButton:hover {
+    color: {text};
+}
+
+QToolButton#SuperbirdAiHeaderButton:checked {
+    color: {accent};
+    background: {accent_soft};
+}
+
+QPushButton#SuperbirdAiNotes {
+    color: {muted};
+    background: transparent;
+    border: 0;
+    padding: 2px 4px;
+    font-size: 11px;
+    text-align: left;
+}
+
+QPushButton#SuperbirdAiNotes:hover {
+    color: {text};
+}
+
+QFrame#SuperbirdAiToast {
+    background: {surface};
+    border: 1px solid {edge};
+    border-radius: 10px;
+}
+
+QFrame#SuperbirdAiToast QLabel {
+    color: {text};
+    font-size: 12px;
+}
+
+QFrame#SuperbirdAiToast QPushButton {
+    color: {text};
+    background: {control};
+    border: 1px solid {edge};
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
 }
 
 QLabel#LadybirdSiteSettingsDetail {
@@ -360,6 +474,10 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     background: transparent;
 }
 )";
+    auto soft = accent;
+    soft.setAlphaF(0.14f);
+    sheet.replace("{accent_soft}", css(soft));
+    sheet.replace("{accent}", css(accent));
     sheet.replace("{text}", css(panel.text));
     sheet.replace("{body}", css(panel.body));
     sheet.replace("{muted}", css(panel.muted));
@@ -380,14 +498,15 @@ constexpr std::array<char const*, 3> SUGGESTIONS { {
 
 }
 
-// One agent's page: its conversation and the program it runs in, in the AI folder.
+// One agent's page: the program it runs in, in the AI folder, and its conversations, one per site.
 class AgentPage final
     : public QWidget
     , private AcpEvents {
 public:
-    explicit AgentPage(AcpAgent const& agent, QWidget* parent)
+    AgentPage(AcpAgent const& agent, AcpPane& pane, QWidget* parent)
         : QWidget(parent)
         , m_agent(agent)
+        , m_pane(pane)
     {
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -430,7 +549,7 @@ public:
         m_exchange->setFrameShape(QFrame::NoFrame);
         m_exchange->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_exchange->document()->setDocumentMargin(4);
-        QObject::connect(m_exchange->verticalScrollBar(), &QAbstractSlider::actionTriggered, this, [this] { m_follow = false; });
+        QObject::connect(m_exchange->verticalScrollBar(), &QAbstractSlider::actionTriggered, this, [this] { m_follow_answer = false; });
         exchange_row->addWidget(m_exchange);
         layout->addLayout(exchange_row, 1);
 
@@ -486,28 +605,59 @@ public:
         cards->addWidget(m_permission_box);
         layout->addLayout(cards);
 
+        // What the agent keeps in its notes on the site, a click from the file.
+        auto* notes_row = new QHBoxLayout;
+        notes_row->setContentsMargins(14, 2, 14, 0);
+        m_notes = new QPushButton;
+        m_notes->setObjectName("SuperbirdAiNotes");
+        m_notes->setCursor(Qt::PointingHandCursor);
+        m_notes->setFocusPolicy(Qt::NoFocus);
+        m_notes->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+        QObject::connect(m_notes, &QPushButton::clicked, this, [this] {
+            auto path = notes_file(shown_key());
+            if (!path.isEmpty() && QFileInfo::exists(path))
+                QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        });
+        notes_row->addWidget(m_notes);
+        notes_row->addStretch(1);
+        layout->addLayout(notes_row);
+
         m_input = new InputBox([this] { send(); });
         m_input->setObjectName("SuperbirdAiInput");
-        m_input->setPlaceholderText(QString("Ask %1…").arg(agent_name()));
         m_send = new SendButton;
         QObject::connect(m_send, &QAbstractButton::clicked, this, [this] {
+            auto key = shown_key();
             auto state = m_client ? m_client->state() : AcpClient::State::NotStarted;
-            if (state == AcpClient::State::Working) {
-                m_client->stop();
+            auto session = m_client ? m_client->session_state(key) : AcpClient::SessionState::Closed;
+            if (session == AcpClient::SessionState::Working) {
+                m_client->stop(key);
             } else if (state == AcpClient::State::Starting || state == AcpClient::State::NeedsSignIn) {
                 // Gives up on a start or a sign-in that is taking too long, such as a browser sign-in left unfinished.
                 end_process();
                 note(QString("Stopped starting %1.").arg(agent_name()));
                 refresh();
+            } else if (session == AcpClient::SessionState::Opening) {
+                // Gives up on this site's conversation only; the agent goes on with the others.
+                auto& conversation = this->conversation(key);
+                give_back_waiting(conversation);
+                // NB: The hold stays: the agent may still be loading the conversation, which another window must not
+                //     load too. It ends with New, with the agent, or as the conversation opens again here.
+                m_client->close_session(key);
+                conversation.loading = false;
+                restore_before_load(conversation);
+                refresh();
+                render();
             } else {
                 send();
             }
         });
         auto* compose = new ComposeBox(*m_input, *m_send);
         auto* compose_row = new QHBoxLayout;
-        compose_row->setContentsMargins(12 - ComposeBox::RING, 8 - ComposeBox::RING, 12 - ComposeBox::RING, 12 - ComposeBox::RING);
+        compose_row->setContentsMargins(12 - ComposeBox::RING, 4 - ComposeBox::RING, 12 - ComposeBox::RING, 12 - ComposeBox::RING);
         compose_row->addWidget(compose);
         layout->addLayout(compose_row);
+
+        build_toast();
 
         m_start_timer = new QTimer(this);
         m_start_timer->setSingleShot(true);
@@ -520,18 +670,46 @@ public:
             refresh();
         });
 
-        refresh();
-        render();
+        // NB: Conversations left alone a while are let go, to spare the agent's memory; the agent keeps them, and they
+        //     load again when the person comes back to their site.
+        m_idle_timer = new QTimer(this);
+        m_idle_timer->setInterval(IDLE_CHECK_MS);
+        QObject::connect(m_idle_timer, &QTimer::timeout, this, [this] { let_go_of_idle_conversations(); });
+        m_idle_timer->start();
+
+        m_toast_timer = new QTimer(this);
+        m_toast_timer->setSingleShot(true);
+        QObject::connect(m_toast_timer, &QTimer::timeout, this, [this] { m_toast->hide(); });
+
+        m_returning_timer = new QTimer(this);
+        m_returning_timer->setSingleShot(true);
+        QObject::connect(m_returning_timer, &QTimer::timeout, this, [this] {
+            m_returning_site.clear();
+            m_pane.marked_site_changed();
+        });
+
+        m_shown = shown_key();
+        site_changed();
     }
 
     ~AgentPage() override
     {
         end_process();
-        // NB: The buttons beside the agent picker belong to the pane's header, and call this page.
+        // NB: The buttons beside the site's name belong to the pane's header, and call this page.
         delete m_header_tools.data();
     }
 
     QWidget* header_tools() { return m_header_tools; }
+
+    // Whether this agent is the one the pane shows; only it starts to pick up a site's earlier conversation.
+    void set_active(bool active)
+    {
+        if (m_active == active)
+            return;
+        m_active = active;
+        if (active)
+            site_changed();
+    }
 
     void focus_input() { m_input->setFocus(); }
 
@@ -542,10 +720,36 @@ public:
         m_input->setFocus();
     }
 
+    // The site whose tabs are marked: the home of the conversation that follows the person, or of the one that just
+    // went back there.
+    std::string marked_site() const
+    {
+        if (!m_follow_site.empty())
+            return m_follow_site == m_pane.site() ? std::string {} : m_follow_site;
+        return m_returning_site;
+    }
+
+    // The person went to another tab or another site: the pane shows that site's conversation, unless one follows them.
+    void site_changed()
+    {
+        switch_shown();
+        auto key = shown_key();
+        auto& conversation = this->conversation(key);
+        // NB: A site with an earlier conversation picks up where it left off, which takes the agent; one without waits
+        //     for the person's first message.
+        // NB: Only on screen: a hidden pane that follows the tabs does not start the agent; it picks up when shown.
+        if (m_active && m_pane.isVisible() && conversation.turns.empty() && !conversation.loading && !held_elsewhere(key) && earlier_chat(key))
+            open_conversation(key);
+        update_header();
+        update_notes();
+        refresh();
+        render();
+    }
+
     // The AI folder or whether agents run commands without asking changed in Settings: an agent works in one folder, and
-    // in one mode, for its whole session, so a running one starts again with the next message. A new model or effort
-    // goes to the running session as it is; one handed back to the agent's own default needs a new session too, as a
-    // session cannot be told "your default".
+    // in one mode, for its whole run, so a running one starts again with the next message, and picks the conversations
+    // up again then. A new model or effort goes to the running conversations as they are; one handed back to the agent's
+    // own default needs a new run too, as a conversation cannot be told "your default".
     void settings_changed()
     {
         auto config = AiModule::agent_config_values(m_agent);
@@ -556,11 +760,14 @@ public:
                     config_dropped = true;
             }
         }
+        if (m_chats_folder != AiModule::ai_folder())
+            m_chats.reset();
         if (m_client && (config_dropped || m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
-            auto waiting = m_queued;
+            auto& shown = this->shown();
+            auto waiting = shown.queued;
             if (!waiting.isEmpty())
-                drop_waiting_turn();
+                drop_waiting_turn(shown);
             end_process();
             if (!waiting.isEmpty()) {
                 if (auto typed = m_input->toPlainText().trimmed(); !typed.isEmpty())
@@ -571,6 +778,7 @@ public:
         } else if (m_client && config != m_client->config_values()) {
             m_client->update_config_values(std::move(config));
         }
+        update_notes();
         refresh();
     }
 
@@ -605,10 +813,20 @@ public:
         m_permission_detail->setPalette(detail_palette);
 
         m_more->setIcon(pane_icon(PaneIcon::More, panel.muted));
+        m_new->setIcon(pane_icon(PaneIcon::Plus, panel.muted));
+        m_follow_icon_off = pane_icon(PaneIcon::Follow, panel.muted);
+        m_follow_icon_on = pane_icon(PaneIcon::Follow, accent);
+        update_header();
         render();
     }
 
 private:
+    // A conversation not on screen and quiet this long is let go; it loads again when its site comes back.
+    static constexpr int IDLE_CHECK_MS = 5 * 60'000;
+    static constexpr qint64 LET_GO_AFTER_MS = 15 * 60'000;
+    static constexpr int TOAST_MS = 6000;
+    static constexpr int RETURN_MARK_MS = 1600;
+
     struct Line {
         QString text;
         bool is_tool { false };
@@ -620,6 +838,10 @@ private:
         std::vector<Line> lines;
         // Not sent yet: it waits for the agent to finish the turn before it.
         bool waiting { false };
+        // The site the person was on, when not the conversation's own: the conversation followed them there.
+        QString site;
+        // What the agent told again of the person's words, Superbird's blocks and all, while the conversation loads.
+        QString told;
     };
     // What the agent is doing within a turn, as the orb and the status line show it.
     enum class Phase {
@@ -629,15 +851,211 @@ private:
         Tool,
         Answering,
     };
+    // One site's conversation, as the pane shows it.
+    struct Conversation {
+        std::vector<Turn> turns;
+        // Notes from before the first turn.
+        std::vector<Line> loose_notes;
+        // The turn the agent is answering, or -1.
+        int answering { -1 };
+        // The earlier turn the person is looking at, or -1 for the latest.
+        int view { -1 };
+        Phase phase { Phase::None };
+        QString tool_title;
+        std::map<std::string, std::string> titles;
+        // Messages written while the agent was busy or starting, sent as one when it can take them.
+        QStringList queued;
+        // What the person had written in the box when they left the site.
+        QString draft;
+        // The agent's question waiting for the person, while this conversation is not on screen too.
+        std::optional<AcpPermissionRequest> asking;
+        // Whether the agent is telling the earlier conversation again; the turns shown before go back if it cannot.
+        bool loading { false };
+        std::vector<Turn> before_load;
+        // Whether this window holds the site's kept conversation, the one site-chats.json names; a site open in
+        // another window too has a conversation here that is not kept.
+        bool kept { false };
+        // A conversation that began while another window held the site stays one of its own until it is started over,
+        // so it never turns into the kept one with its own turns in it.
+        bool apart { false };
+        // When the person or the agent last did something in it.
+        qint64 last_active { 0 };
+    };
 
     QString agent_name() const { return to_qt(m_agent.name); }
+
+    static qint64 now_ms() { return QDateTime::currentMSecsSinceEpoch(); }
+    static int64_t now_seconds() { return QDateTime::currentSecsSinceEpoch(); }
+
+    // The conversation on screen: the one that follows the person, or the current site's.
+    std::string shown_key() const { return m_follow_site.empty() ? m_pane.site() : m_follow_site; }
+    Conversation& conversation(std::string const& key) { return m_conversations[key]; }
+    Conversation& shown() { return conversation(shown_key()); }
+
+    // NB: Each site keeps what the person had started to write, and its own place in its turns.
+    void switch_shown()
+    {
+        auto key = shown_key();
+        if (key == m_shown)
+            return;
+        conversation(m_shown).draft = m_input->toPlainText();
+        m_shown = key;
+        auto& conversation = this->conversation(key);
+        m_input->setPlainText(conversation.draft);
+        m_input->moveCursor(QTextCursor::End);
+        if (m_earlier_list)
+            m_earlier_list->hide();
+        m_follow_answer = false;
+        m_exchange->verticalScrollBar()->setValue(0);
+        if (conversation.asking)
+            show_permission(*conversation.asking);
+        else
+            m_permission_box->hide();
+    }
+
+    SiteChats& chats()
+    {
+        auto folder = AiModule::ai_folder();
+        if (!m_chats || m_chats_folder != folder) {
+            m_chats_folder = folder;
+            m_chats = shared_site_chats((std::filesystem::path(folder) / ".superbird" / "site-chats.json").string());
+        }
+        return *m_chats;
+    }
+
+    // NB: One store for each file, which every agent and every window shares: each writes the whole file, so separate
+    //     stores would write over each other's conversations.
+    static std::shared_ptr<SiteChats> shared_site_chats(std::string const& path)
+    {
+        static std::map<std::string, std::weak_ptr<SiteChats>> stores;
+        if (auto store = stores[path].lock())
+            return store;
+        auto store = std::make_shared<SiteChats>(path);
+        stores[path] = store;
+        return store;
+    }
+
+    // NB: Each window runs an agent of its own, and a site's kept conversation can be open in only one of them: the
+    //     first to open it holds it until it lets it go. Another window gets a conversation of its own, not kept.
+    static std::map<std::string, AgentPage const*>& site_holders()
+    {
+        static std::map<std::string, AgentPage const*> holders;
+        return holders;
+    }
+
+    std::string holder_key(std::string const& key) const
+    {
+        return AiModule::ai_folder() + '\n' + std::string(m_agent.id) + '\n' + key;
+    }
+
+    bool held_elsewhere(std::string const& key) const
+    {
+        auto it = site_holders().find(holder_key(key));
+        return it != site_holders().end() && it->second != this;
+    }
+
+    bool hold_site(std::string const& key)
+    {
+        if (held_elsewhere(key))
+            return false;
+        site_holders()[holder_key(key)] = this;
+        return true;
+    }
+
+    void let_go_of_site(std::string const& key)
+    {
+        auto& conversation = this->conversation(key);
+        if (!conversation.kept)
+            return;
+        conversation.kept = false;
+        auto it = site_holders().find(holder_key(key));
+        if (it != site_holders().end() && it->second == this)
+            site_holders().erase(it);
+    }
+
+    void let_go_of_all_sites()
+    {
+        for (auto& [key, conversation] : m_conversations)
+            conversation.kept = false;
+        std::erase_if(site_holders(), [this](auto const& entry) { return entry.second == this; });
+    }
+
+    std::optional<SiteChat> earlier_chat(std::string const& key)
+    {
+        return chats().find(m_agent.id, key, now_seconds());
+    }
+
+    // NB: Only a file of its own inside the AI folder: a link that leads elsewhere is neither shown nor opened.
+    QString notes_file(std::string const& key) const
+    {
+        auto relative = site_notes_path(key);
+        if (relative.empty())
+            return {};
+        auto folder = QString::fromStdString(m_client ? m_running_folder : AiModule::ai_folder());
+        auto path = QDir(folder).filePath(QString::fromStdString(relative));
+        QFileInfo info(path);
+        if (info.isSymLink())
+            return {};
+        if (!info.exists())
+            return path;
+        auto root = QFileInfo(folder).canonicalFilePath();
+        if (info.isSymLink() || !info.isFile() || root.isEmpty() || !info.canonicalFilePath().startsWith(root + "/"))
+            return {};
+        return path;
+    }
+
+    // "Remembers 3 things about Outlook", from the lines of the site's notes file.
+    void update_notes()
+    {
+        auto key = shown_key();
+        auto path = notes_file(key);
+        QFile file(path);
+        int count = 0;
+        QString preview;
+        if (!path.isEmpty() && file.open(QIODevice::ReadOnly | QIODevice::Text) && file.size() < 256 * 1024) {
+            for (auto const& line : QString::fromUtf8(file.readAll()).split('\n')) {
+                auto text = line.trimmed();
+                if (text.isEmpty() || text.startsWith('#'))
+                    continue;
+                ++count;
+                if (count <= 8)
+                    preview += text + "\n";
+            }
+        }
+        m_notes->setVisible(count > 0);
+        auto label = QString::fromStdString(site_label(key));
+        m_notes->setText(count == 1 ? QString("Remembers 1 thing about %1").arg(label) : QString("Remembers %1 things about %2").arg(count).arg(label));
+        m_notes->setToolTip(preview.trimmed() + "\n\nClick to open the notes file.");
+    }
 
     void build_header_tools()
     {
         m_header_tools = new QWidget;
-        auto* tools = new QHBoxLayout(m_header_tools);
+        auto* rows = new QVBoxLayout(m_header_tools);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(0);
+        auto* tools = new QHBoxLayout;
         tools->setContentsMargins(0, 0, 0, 0);
-        tools->setSpacing(4);
+        tools->setSpacing(2);
+        rows->addLayout(tools);
+
+        // The site the conversation belongs to: its icon and name, and while it follows the person, where they are, on
+        // a line of its own under them, which has the width of the header and not only what the buttons leave.
+        m_site_icon = new QLabel;
+        m_site_icon->setFixedSize(16, 16);
+        tools->addWidget(m_site_icon);
+        m_site_icon_gap = new QWidget;
+        m_site_icon_gap->setFixedWidth(5);
+        tools->addWidget(m_site_icon_gap);
+        m_site_name = new QLabel;
+        m_site_name->setObjectName("SuperbirdAiSiteName");
+        m_site_name->setTextFormat(Qt::PlainText);
+        m_site_name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        tools->addWidget(m_site_name, 1);
+        m_site_following = new ElidedLabel;
+        m_site_following->setObjectName("SuperbirdAiFollowing");
+        rows->addWidget(m_site_following);
+
         m_earlier = new QPushButton;
         m_earlier->setObjectName("SuperbirdAiPill");
         m_earlier->setCursor(Qt::PointingHandCursor);
@@ -646,18 +1064,201 @@ private:
         m_earlier->setFocusPolicy(Qt::NoFocus);
         QObject::connect(m_earlier, &QPushButton::clicked, this, [this] { show_earlier(); });
         tools->addWidget(m_earlier);
+
+        auto header_button = [&](QString const& text) {
+            auto* button = new QToolButton;
+            button->setObjectName("SuperbirdAiHeaderButton");
+            button->setText(text);
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            button->setIconSize(QSize(12, 12));
+            button->setCursor(Qt::PointingHandCursor);
+            button->setFocusPolicy(Qt::NoFocus);
+            tools->addWidget(button);
+            return button;
+        };
+        m_follow = header_button("Follow me");
+        m_follow->setCheckable(true);
+        QObject::connect(m_follow, &QToolButton::clicked, this, [this] { toggle_follow(); });
+        m_new = header_button("New");
+        m_new->setToolTip("Start this site's conversation over. Its notes stay.");
+        QObject::connect(m_new, &QToolButton::clicked, this, [this] { start_over(); });
+
         m_more = new QToolButton;
         m_more->setObjectName("SuperbirdAiIconButton");
-        m_more->setAccessibleName("AI folder");
-        m_more->setToolTip("AI folder");
+        m_more->setAccessibleName("Agent and AI folder");
+        m_more->setToolTip("Agent and AI folder");
         m_more->setIconSize(QSize(16, 16));
         m_more->setCursor(Qt::PointingHandCursor);
-        QObject::connect(m_more, &QToolButton::clicked, this, [this] { show_folder_menu(); });
+        QObject::connect(m_more, &QToolButton::clicked, this, [this] { show_more_menu(); });
         tools->addWidget(m_more);
     }
 
-    // The AI folder's path, and ways to open it or pick another.
-    void show_folder_menu()
+    void update_header()
+    {
+        auto key = shown_key();
+        m_site_name->setText(QString::fromStdString(site_label(key)));
+        m_site_name->setToolTip(key == BROWSER_SITE ? QString("Superbird's own pages") : QString::fromStdString(key));
+        auto icon = m_pane.window_hooks().site_icon ? m_pane.window_hooks().site_icon(key) : QIcon {};
+        m_site_icon->setPixmap(icon.isNull() ? QPixmap {} : icon.pixmap(QSize(16, 16), devicePixelRatioF()));
+        m_site_icon->setVisible(!icon.isNull());
+        m_site_icon_gap->setVisible(!icon.isNull());
+        // NB: The line under the name starts where the name does.
+        m_site_following->setIndent(icon.isNull() ? 0 : 16 + 5);
+
+        bool following = !m_follow_site.empty();
+        m_follow->setChecked(following);
+        m_follow->setText(following ? "Following" : "Follow me");
+        m_follow->setIcon(following ? m_follow_icon_on : m_follow_icon_off);
+        auto here = m_pane.site();
+        auto home_label = QString::fromStdString(site_label(m_follow_site));
+        m_follow->setToolTip(following
+                ? (here == m_follow_site ? QString("Stop following. This conversation stays with %1.").arg(home_label)
+                                         : QString("Stop following: %1 goes back to its tabs, and you see %2.").arg(home_label, QString::fromStdString(site_label(here))))
+                : QString("Keep this conversation with you while you switch sites"));
+        bool away = following && here != m_follow_site;
+        m_site_following->set_full_text(away ? QString("Following you to %1").arg(here == BROWSER_SITE ? QString("Superbird pages") : QString::fromStdString(here)) : QString {});
+        m_site_following->setVisible(away);
+
+        m_input->setPlaceholderText(away ? QString("Ask about %1 (in %2)").arg(QString::fromStdString(here), home_label)
+                                         : QString("Ask about %1…").arg(key == BROWSER_SITE ? QString("this page") : QString::fromStdString(key)));
+    }
+
+    // "Follow me": the conversation on screen stays there as the person goes to other sites. Stopping sends it back to
+    // its own site, with what was done elsewhere, and the pane shows the current site's conversation.
+    void toggle_follow()
+    {
+        if (m_follow_site.empty()) {
+            m_follow_site = m_pane.site();
+            m_returning_site.clear();
+        } else {
+            auto home = m_follow_site;
+            m_follow_site.clear();
+            switch_shown();
+            if (home != m_pane.site())
+                went_home(home);
+            site_changed();
+        }
+        update_header();
+        refresh();
+        m_pane.marked_site_changed();
+    }
+
+    // Shows the conversation going back to its site: its name flies off toward the tabs, the site's tabs stay marked a
+    // moment, and a note says where it went, with a button that goes there.
+    void went_home(std::string const& home)
+    {
+        auto label = QString::fromStdString(site_label(home));
+        m_returning_site = home;
+        m_returning_timer->start(RETURN_MARK_MS);
+        fly_home(label);
+        show_toast(QString("%1 went back to its tabs, with what you did here. You're now in %2.").arg(label, QString::fromStdString(site_label(m_pane.site()))),
+            home == BROWSER_SITE ? std::string {} : home);
+    }
+
+    void fly_home(QString const& label)
+    {
+        auto* top = window();
+        if (!top || !m_site_name->isVisible())
+            return;
+        auto* flight = new QLabel(label, top);
+        flight->setTextFormat(Qt::PlainText);
+        auto accent = Ladybird::Theme::accent();
+        auto soft = accent;
+        soft.setAlphaF(0.18f);
+        flight->setStyleSheet(QString("QLabel { color: %1; background: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-size: 12px; font-weight: 600; }")
+                .arg(css(Ladybird::Theme::panel(Ladybird::Theme::chrome_palette(*this)).text), css(soft), css(accent)));
+        flight->adjustSize();
+        auto start = m_site_name->mapTo(top, QPoint(0, 0));
+        flight->move(start);
+        flight->show();
+        flight->raise();
+        // NB: Toward the tabs: up and to the left, where both the tab strip and the tab tree are.
+        auto end = QPoint(std::max(start.x() - top->width() / 3, 24), 6);
+        auto* move = new QPropertyAnimation(flight, "pos", flight);
+        move->setDuration(650);
+        move->setStartValue(start);
+        move->setEndValue(end);
+        move->setEasingCurve(QEasingCurve::InOutCubic);
+        auto* effect = new QGraphicsOpacityEffect(flight);
+        flight->setGraphicsEffect(effect);
+        auto* fade = new QPropertyAnimation(effect, "opacity", flight);
+        fade->setDuration(650);
+        fade->setStartValue(1.0);
+        fade->setKeyValueAt(0.6, 0.9);
+        fade->setEndValue(0.0);
+        QObject::connect(move, &QPropertyAnimation::finished, flight, &QObject::deleteLater);
+        move->start();
+        fade->start();
+    }
+
+    void build_toast()
+    {
+        m_toast = new QFrame(this);
+        m_toast->setObjectName("SuperbirdAiToast");
+        auto* row = new QHBoxLayout(m_toast);
+        row->setContentsMargins(12, 8, 8, 8);
+        row->setSpacing(10);
+        m_toast_text = new QLabel;
+        m_toast_text->setWordWrap(true);
+        m_toast_text->setTextFormat(Qt::PlainText);
+        row->addWidget(m_toast_text, 1);
+        m_toast_go = new QPushButton("Go there");
+        m_toast_go->setCursor(Qt::PointingHandCursor);
+        m_toast_go->setFocusPolicy(Qt::NoFocus);
+        QObject::connect(m_toast_go, &QPushButton::clicked, this, [this] {
+            m_toast->hide();
+            if (m_pane.window_hooks().go_to_site)
+                m_pane.window_hooks().go_to_site(m_toast_site);
+        });
+        row->addWidget(m_toast_go);
+        m_toast->hide();
+    }
+
+    // A short note over the bottom of the conversation, with a button to a site's tab when `site` is given.
+    void show_toast(QString const& text, std::string const& site)
+    {
+        m_toast_text->setText(text);
+        m_toast_site = site;
+        m_toast_go->setVisible(!site.empty());
+        place_toast();
+        m_toast->show();
+        m_toast->raise();
+        m_toast_timer->start(TOAST_MS);
+    }
+
+    void place_toast()
+    {
+        auto width = std::max(this->width() - 24, 120);
+        m_toast->setFixedWidth(width);
+        m_toast->adjustSize();
+        // NB: Just over the message box.
+        m_toast->move(12, std::max(height() - 64 - m_toast->height(), 0));
+    }
+
+    // Starts the site's conversation over: the agent lets the old one go, and the site's notes stay.
+    void start_over()
+    {
+        auto key = shown_key();
+        auto& conversation = this->conversation(key);
+        if (m_client)
+            m_client->close_session(key);
+        // NB: Only the window that holds the site's kept conversation forgets it; another window's is its own.
+        if (conversation.kept) {
+            chats().forget(m_agent.id, key);
+            chats().save();
+        }
+        let_go_of_site(key);
+        auto draft = m_input->toPlainText();
+        conversation = Conversation {};
+        conversation.draft = draft;
+        m_permission_box->hide();
+        show_toast(QString("Started fresh on %1. Its notes stay.").arg(QString::fromStdString(site_label(key))), {});
+        refresh();
+        render();
+    }
+
+    // The agent and the AI folder: which agent the pane uses, the folder's path, and ways to open it or pick another.
+    void show_more_menu()
     {
         auto folder = QString::fromStdString(m_client ? m_running_folder : AiModule::ai_folder());
         auto shown = folder;
@@ -665,16 +1266,31 @@ private:
             shown = "~" + shown.mid(home.size());
         // NB: Without a parent, so the menu is the system's own rather than one drawn with the pane's style sheet.
         QMenu menu;
+        auto const& agents = acp_agents();
+        std::vector<QAction*> agent_actions;
+        for (size_t index = 0; index < agents.size(); ++index) {
+            auto* action = menu.addAction(to_qt(agents[index].name));
+            action->setCheckable(true);
+            action->setChecked(static_cast<int>(index) == m_pane.agent_index());
+            agent_actions.push_back(action);
+        }
+        menu.addSeparator();
         auto* path = menu.addAction(QFontMetrics(menu.font()).elidedText(shown, Qt::ElideMiddle, 320));
         path->setEnabled(false);
-        menu.addSeparator();
         auto* open = menu.addAction("Open AI folder");
         auto* change = menu.addAction("Change folder…");
         QPointer<AgentPage> page = this;
+        QPointer<AcpPane> pane = &m_pane;
         auto* chosen = menu.exec(m_more->mapToGlobal(QPoint(m_more->width() - menu.sizeHint().width(), m_more->height() + 2)));
         // NB: The page may be gone by the time the menu closes, as when AI is turned off meanwhile.
-        if (!page || !chosen)
+        if (!page || !pane || !chosen)
             return;
+        for (size_t index = 0; index < agent_actions.size(); ++index) {
+            if (chosen == agent_actions[index]) {
+                pane->select_agent(static_cast<int>(index));
+                return;
+            }
+        }
         if (chosen == open) {
             std::string problem;
             if (auto prepared = AiModule::prepare_ai_folder(problem))
@@ -697,7 +1313,8 @@ private:
 
     void show_earlier()
     {
-        if (m_turns.size() < 2)
+        auto& conversation = shown();
+        if (conversation.turns.size() < 2)
             return;
         // The button opens the list and closes it again.
         if (m_earlier_list && m_earlier_list->isVisible()) {
@@ -709,8 +1326,8 @@ private:
             m_earlier_list->on_pick = [this](int index) { show_turn(index); };
         }
         std::vector<EarlierList::Row> rows;
-        for (size_t index = 0; index + 1 < m_turns.size(); ++index) {
-            auto const& turn = m_turns[index];
+        for (size_t index = 0; index + 1 < conversation.turns.size(); ++index) {
+            auto const& turn = conversation.turns[index];
             auto preview = turn.answer.trimmed();
             if (preview.isEmpty())
                 preview = turn.lines.empty() ? QStringLiteral("No answer") : turn.lines.back().text;
@@ -723,12 +1340,80 @@ private:
     // Shows a turn: an earlier one by its index, or the latest with -1.
     void show_turn(int index)
     {
-        m_view = index >= 0 && static_cast<size_t>(index) + 1 < m_turns.size() ? index : -1;
+        auto& conversation = shown();
+        conversation.view = index >= 0 && static_cast<size_t>(index) + 1 < conversation.turns.size() ? index : -1;
         // NB: Each turn starts at its top.
-        m_follow = false;
+        m_follow_answer = false;
         m_exchange->verticalScrollBar()->setValue(0);
         refresh();
         render();
+    }
+
+    // What goes before a message sent from another site than the conversation's own.
+    std::string context_for(std::string const& key) const
+    {
+        auto here = m_pane.site();
+        auto text = site_context(key, here);
+        if (text.empty())
+            return {};
+        return superbird_context_block(here, text);
+    }
+
+    // Opens a site's conversation with the agent: the earlier one when there is one to go on with, or a new one.
+    bool needs_process() const
+    {
+        return !m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted;
+    }
+
+    void open_conversation(std::string const& key)
+    {
+        if (needs_process())
+            start_process();
+        if (!m_client || m_client->session_state(key) != AcpClient::SessionState::Closed)
+            return;
+        auto& conversation = this->conversation(key);
+        AcpSessionSetup setup;
+        setup.instructions = site_instructions(key);
+        conversation.kept = !conversation.apart && hold_site(key);
+        if (!conversation.kept && !conversation.apart) {
+            conversation.apart = true;
+            add_line(key, QString("%1 is open in another window, so this conversation starts fresh and is not kept.").arg(QString::fromStdString(site_label(key))), false);
+        }
+        // NB: Until the agent says whether it can load, it is taken to; one that cannot starts a new conversation.
+        auto can_load = m_client->state() != AcpClient::State::Ready || m_client->can_load_sessions();
+        if (auto earlier = conversation.kept ? earlier_chat(key) : std::nullopt; earlier && can_load) {
+            setup.load_id = earlier->session_id;
+            // NB: Turns kept from an earlier try that did not finish come back first, so none are lost.
+            restore_before_load(conversation);
+            // NB: The agent tells the turns again; those shown come back if it cannot.
+            conversation.loading = true;
+            conversation.before_load = std::move(conversation.turns);
+            conversation.turns.clear();
+            conversation.answering = -1;
+            conversation.view = -1;
+            conversation.titles.clear();
+            // NB: Messages that wait are kept, and go once the conversation is open; they move out of what comes back
+            //     if it cannot be loaded, which takes them again from the turns.
+            for (auto& turn : conversation.before_load) {
+                if (turn.waiting)
+                    conversation.turns.push_back(std::move(turn));
+            }
+            std::erase_if(conversation.before_load, [](Turn const& turn) { return turn.waiting; });
+        }
+        m_client->open_session(key, std::move(setup));
+    }
+
+    void restore_before_load(Conversation& conversation)
+    {
+        if (conversation.before_load.empty())
+            return;
+        auto waiting = std::move(conversation.turns);
+        conversation.turns = std::move(conversation.before_load);
+        conversation.before_load.clear();
+        for (auto& turn : waiting) {
+            if (turn.waiting)
+                conversation.turns.push_back(std::move(turn));
+        }
     }
 
     void send()
@@ -737,87 +1422,132 @@ private:
         if (text.isEmpty())
             return;
         m_input->clear();
+        auto key = shown_key();
+        auto& conversation = this->conversation(key);
+        conversation.draft.clear();
+        conversation.last_active = now_ms();
         // A new message always brings the pane back to now, and the view follows the answer as it comes in.
-        m_view = -1;
+        conversation.view = -1;
         if (m_earlier_list)
             m_earlier_list->close();
-        m_follow = true;
-        if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
-            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it. One
-            //     that cannot start gives the text back, so nothing the person wrote is lost.
-            start_process();
-            if (!m_client) {
-                m_input->setPlainText(text);
-                refresh();
-                schedule_render();
-                return;
+        m_follow_answer = true;
+        auto here = m_pane.site();
+        auto asked_on = here != key ? QString::fromStdString(here) : QString {};
+        auto session = m_client ? m_client->session_state(key) : AcpClient::SessionState::Closed;
+        if (session == AcpClient::SessionState::Ready && m_client->state() == AcpClient::State::Ready) {
+            conversation.turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = false, .site = asked_on, .told = {} });
+            m_client->send_prompt(key, text.toStdString(), context_for(key));
+            prompt_sent(conversation);
+            if (conversation.kept) {
+                chats().touch(m_agent.id, key, now_seconds());
+                chats().save();
             }
-            m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true });
-            m_queued = { text };
-            refresh();
-            schedule_render();
-            return;
-        }
-        if (m_client->state() == AcpClient::State::Ready) {
-            m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = false });
-            m_client->send_prompt(text.toStdString());
-            prompt_sent();
         } else {
-            // Messages sent while the agent is busy go to it as one, so they are one turn too.
-            if (!m_turns.empty() && m_turns.back().waiting)
-                m_turns.back().question += "\n\n" + text;
+            // NB: Starting ends any earlier process and forgets what waited for it, so the agent starts before the
+            //     message waits for it. One that cannot start gives the text back, so nothing the person wrote is lost.
+            if (session == AcpClient::SessionState::Closed && needs_process()) {
+                start_process();
+                if (!m_client) {
+                    m_input->setPlainText(text);
+                    refresh();
+                    schedule_render();
+                    return;
+                }
+            }
+            // Messages sent while the agent is busy or starting go to it as one, so they are one turn too.
+            if (!conversation.turns.empty() && conversation.turns.back().waiting)
+                conversation.turns.back().question += "\n\n" + text;
             else
-                m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true });
-            m_queued << text;
+                conversation.turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true, .site = asked_on, .told = {} });
+            conversation.queued << text;
+            if (session == AcpClient::SessionState::Closed)
+                open_conversation(key);
         }
         refresh();
         schedule_render();
+    }
+
+    // The messages that waited for a conversation to open go after the turns the agent told again as it loaded, as one
+    // turn, which the agent's answer then goes to.
+    static void settle_waiting(Conversation& conversation)
+    {
+        std::vector<Turn> told;
+        std::optional<Turn> waiting;
+        for (auto& turn : conversation.turns) {
+            if (!turn.waiting) {
+                told.push_back(std::move(turn));
+            } else if (!waiting) {
+                waiting = std::move(turn);
+            } else {
+                waiting->question += "\n\n" + turn.question;
+            }
+        }
+        if (waiting)
+            told.push_back(std::move(*waiting));
+        conversation.turns = std::move(told);
     }
 
     // Takes back the turn of messages that were never sent, as their text goes back in the box.
-    void drop_waiting_turn()
+    void drop_waiting_turn(Conversation& conversation)
     {
-        if (!m_turns.empty() && m_turns.back().waiting)
-            m_turns.pop_back();
-        if (m_answering >= static_cast<int>(m_turns.size()))
-            m_answering = -1;
+        if (!conversation.turns.empty() && conversation.turns.back().waiting)
+            conversation.turns.pop_back();
+        conversation.queued.clear();
+        if (conversation.answering >= static_cast<int>(conversation.turns.size()))
+            conversation.answering = -1;
+    }
+
+    // Puts the messages that waited back in the box, as they will not be sent.
+    void give_back_waiting(Conversation& conversation)
+    {
+        if (conversation.queued.isEmpty())
+            return;
+        auto waiting = conversation.queued;
+        drop_waiting_turn(conversation);
+        if (auto typed = m_input->toPlainText().trimmed(); !typed.isEmpty())
+            waiting << typed;
+        m_input->setPlainText(waiting.join("\n\n"));
     }
 
     // The agent has the person's words; what it says next belongs to the latest question.
-    void prompt_sent()
+    void prompt_sent(Conversation& conversation)
     {
-        if (!m_turns.empty())
-            m_turns.back().waiting = false;
-        m_answering = m_turns.empty() ? -1 : static_cast<int>(m_turns.size()) - 1;
-        m_phase = Phase::Reading;
-        m_tool_title.clear();
+        if (!conversation.turns.empty())
+            conversation.turns.back().waiting = false;
+        conversation.answering = conversation.turns.empty() ? -1 : static_cast<int>(conversation.turns.size()) - 1;
+        conversation.phase = Phase::Reading;
+        conversation.tool_title.clear();
     }
 
     // The turn the agent's words, tools and problems go to.
-    Turn* output_turn()
+    static Turn* output_turn(Conversation& conversation)
     {
-        if (m_answering >= 0 && static_cast<size_t>(m_answering) < m_turns.size())
-            return &m_turns[static_cast<size_t>(m_answering)];
-        return m_turns.empty() ? nullptr : &m_turns.back();
+        if (conversation.answering >= 0 && static_cast<size_t>(conversation.answering) < conversation.turns.size())
+            return &conversation.turns[static_cast<size_t>(conversation.answering)];
+        return conversation.turns.empty() ? nullptr : &conversation.turns.back();
     }
 
-    void add_line(QString const& text, bool is_tool)
+    void add_line(std::string const& key, QString const& text, bool is_tool)
     {
-        if (auto* turn = output_turn())
+        auto& conversation = this->conversation(key);
+        if (auto* turn = output_turn(conversation))
             turn->lines.push_back({ text, is_tool });
         else
-            m_loose_notes.push_back({ text, is_tool });
-        schedule_render();
+            conversation.loose_notes.push_back({ text, is_tool });
+        if (key == shown_key())
+            schedule_render();
     }
 
-    void note(QString const& text) { add_line(text, false); }
+    void note(QString const& text) { add_line(shown_key(), text, false); }
 
-    void set_phase(Phase phase)
+    void set_phase(std::string const& key, Phase phase)
     {
-        if (m_phase == phase && phase != Phase::Tool)
+        auto& conversation = this->conversation(key);
+        if (conversation.phase == phase && phase != Phase::Tool)
             return;
-        m_phase = phase;
-        refresh();
+        conversation.phase = phase;
+        if (key == shown_key())
+            refresh();
     }
 
     void schedule_render()
@@ -831,8 +1561,9 @@ private:
         });
     }
 
-    // Writes the shown turn into the exchange: the question, small and muted behind a rule, the tools and notes, and the
-    // answer. The view stays at the end while the person reads along, and where they left it if they scrolled back.
+    // Writes the shown turn into the exchange: the site it was asked on when the conversation followed the person
+    // there, the question, small and muted behind a rule, the tools and notes, and the answer. The view stays at the end
+    // while the person reads along, and where they left it if they scrolled back.
     void render()
     {
         auto palette = Ladybird::Theme::chrome_palette(*this);
@@ -841,23 +1572,29 @@ private:
         // NB: Rich text takes opaque colors best, so the panel's translucent ones are laid over the pane's ground.
         auto opaque = [&](QColor const& color) { return Ladybird::ChromeStyle::mix(chrome.toolbar, QColor(color.red(), color.green(), color.blue()), color.alphaF()).name(); };
         auto escaped = [](QString const& text) { return text.toHtmlEscaped(); };
+        auto& conversation = shown();
 
-        std::vector<Line> const* lines = &m_loose_notes;
+        std::vector<Line> const* lines = &conversation.loose_notes;
         Turn const* turn = nullptr;
         // NB: Now is the turn being answered, while messages that wait for it show as a note under it.
         Turn const* waiting = nullptr;
-        if (m_view >= 0 && static_cast<size_t>(m_view) < m_turns.size()) {
-            turn = &m_turns[static_cast<size_t>(m_view)];
-        } else if (m_answering >= 0 && static_cast<size_t>(m_answering) + 1 < m_turns.size() && m_turns.back().waiting) {
-            turn = &m_turns[static_cast<size_t>(m_answering)];
-            waiting = &m_turns.back();
-        } else if (!m_turns.empty()) {
-            turn = &m_turns.back();
+        auto const& turns = conversation.turns;
+        if (conversation.view >= 0 && static_cast<size_t>(conversation.view) < turns.size()) {
+            turn = &turns[static_cast<size_t>(conversation.view)];
+        } else if (conversation.answering >= 0 && static_cast<size_t>(conversation.answering) + 1 < turns.size() && turns.back().waiting) {
+            turn = &turns[static_cast<size_t>(conversation.answering)];
+            waiting = &turns.back();
+        } else if (!turns.empty()) {
+            turn = &turns.back();
         }
         if (turn)
             lines = &turn->lines;
 
         QString html;
+        if (turn && !turn->site.isEmpty()) {
+            html += QString("<p style=\"margin-top:0; margin-bottom:4px; color:%1; font-size:11px;\">on %2</p>")
+                        .arg(opaque(panel.muted), escaped(turn->site == QString::fromUtf8(BROWSER_SITE.data(), BROWSER_SITE.size()) ? QString("Superbird pages") : turn->site));
+        }
         if (turn && !turn->question.isEmpty()) {
             html += QString("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr><td width=\"2\" style=\"background-color:%1;\"></td>"
                             "<td style=\"padding-left:10px; color:%2; font-size:13px; white-space:pre-wrap;\">%3</td></tr></table>")
@@ -881,7 +1618,7 @@ private:
             html += QString("<p style=\"margin-top:10px; margin-bottom:0; color:%1; font-size:12px; white-space:pre-wrap;\">Sends next: %2</p>").arg(opaque(panel.muted), escaped(waiting->question));
 
         auto* bar = m_exchange->verticalScrollBar();
-        auto at_end = m_follow || bar->value() >= bar->maximum() - 4;
+        auto at_end = m_follow_answer || bar->value() >= bar->maximum() - 4;
         auto position = bar->value();
         m_exchange->setHtml(html);
         bar->setValue(at_end ? bar->maximum() : position);
@@ -889,24 +1626,24 @@ private:
 
     void refresh()
     {
+        auto key = shown_key();
+        auto& conversation = shown();
         auto state = m_client ? m_client->state() : AcpClient::State::NotStarted;
+        auto session = m_client ? m_client->session_state(key) : AcpClient::SessionState::Closed;
         QString status;
         auto orb = OrbState::Idle;
-        switch (state) {
-        case AcpClient::State::NotStarted:
-            status = "Starts when you send a message";
-            break;
-        case AcpClient::State::Starting:
-            status = m_signing_in ? QStringLiteral("Waiting for you to sign in…") : QStringLiteral("Starting…");
+        if (state == AcpClient::State::NotStarted) {
+            status = QString("%1 starts when you send a message").arg(agent_name());
+        } else if (state == AcpClient::State::Starting || (state == AcpClient::State::Ready && session == AcpClient::SessionState::Opening)) {
+            status = m_signing_in ? QStringLiteral("Waiting for you to sign in…") : conversation.loading ? QStringLiteral("Picking up where you left off…")
+                                                                                                         : QStringLiteral("Starting…");
             orb = OrbState::Working;
-            break;
-        case AcpClient::State::NeedsSignIn:
+        } else if (state == AcpClient::State::NeedsSignIn) {
             status = QString("Sign in to %1 to go on").arg(agent_name());
-            break;
-        case AcpClient::State::Ready:
-            break;
-        case AcpClient::State::Working:
-            switch (m_phase) {
+        } else if (state == AcpClient::State::Failed) {
+            status = QString("%1 stopped. Send a message to start it again.").arg(agent_name());
+        } else if (session == AcpClient::SessionState::Working) {
+            switch (conversation.phase) {
             case Phase::None:
             case Phase::Reading:
                 status = "Reading the page";
@@ -917,7 +1654,7 @@ private:
                 orb = OrbState::Reasoning;
                 break;
             case Phase::Tool:
-                status = m_tool_title.isEmpty() ? QStringLiteral("Working") : m_tool_title;
+                status = conversation.tool_title.isEmpty() ? QStringLiteral("Working") : conversation.tool_title;
                 orb = OrbState::Working;
                 break;
             case Phase::Answering:
@@ -925,10 +1662,8 @@ private:
                 orb = OrbState::Speaking;
                 break;
             }
-            break;
-        case AcpClient::State::Failed:
-            status = QString("%1 stopped. Send a message to start it again.").arg(agent_name());
-            break;
+        } else {
+            status = agent_name();
         }
         m_status->setText(m_status->fontMetrics().elidedText(status, Qt::ElideRight, std::max(width() - 32, 80)));
         m_status->setToolTip(status != m_status->text() ? status : QString {});
@@ -938,15 +1673,18 @@ private:
                 : QString("%1 works in the AI folder, and uses your tabs and the folder's files without asking; it asks before it runs a command or changes files elsewhere.").arg(agent_name()));
         m_stage->orb().set_state(orb);
 
-        m_send->set_mode(state == AcpClient::State::Working ? SendButton::Mode::Stop : (state == AcpClient::State::Starting || state == AcpClient::State::NeedsSignIn) ? SendButton::Mode::Cancel : SendButton::Mode::Send);
+        auto starting = state == AcpClient::State::Starting || state == AcpClient::State::NeedsSignIn || (state == AcpClient::State::Ready && session == AcpClient::SessionState::Opening);
+        m_send->set_mode(state == AcpClient::State::Ready && session == AcpClient::SessionState::Working ? SendButton::Mode::Stop : starting ? SendButton::Mode::Cancel
+                                                                                                                                             : SendButton::Mode::Send);
         m_sign_in_box->setVisible(state == AcpClient::State::NeedsSignIn);
-        auto idle = state == AcpClient::State::NotStarted || state == AcpClient::State::Ready || state == AcpClient::State::Failed;
-        m_chips->setVisible(idle && m_view < 0 && m_queued.isEmpty());
+        auto idle = state == AcpClient::State::NotStarted || state == AcpClient::State::Failed || (state == AcpClient::State::Ready && (session == AcpClient::SessionState::Ready || session == AcpClient::SessionState::Closed));
+        m_chips->setVisible(idle && conversation.view < 0 && conversation.queued.isEmpty());
 
-        auto earlier = static_cast<int>(m_turns.size()) - 1;
+        auto earlier = static_cast<int>(conversation.turns.size()) - 1;
         m_earlier->setText(QString("%1 earlier").arg(earlier));
         m_earlier->setVisible(earlier > 0);
-        m_back_to_now->setVisible(m_view >= 0);
+        m_back_to_now->setVisible(conversation.view >= 0);
+        m_new->setEnabled(!conversation.turns.empty() || session != AcpClient::SessionState::Closed || earlier_chat(key).has_value());
 
         if (state == AcpClient::State::Starting && !m_signing_in) {
             if (!m_start_timer->isActive())
@@ -965,6 +1703,29 @@ private:
         QWidget::resizeEvent(event);
         // NB: The status line is cut to the pane's width.
         refresh();
+        if (m_toast->isVisible())
+            place_toast();
+    }
+
+    // Lets go of conversations off screen and quiet a while, when the agent can load them again.
+    void let_go_of_idle_conversations()
+    {
+        if (!m_client || !m_client->can_load_sessions())
+            return;
+        auto shown = shown_key();
+        auto cutoff = now_ms() - LET_GO_AFTER_MS;
+        std::vector<std::string> idle;
+        for (auto const& [key, conversation] : m_conversations) {
+            if ((key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
+                continue;
+            if (m_client->session_state(key) == AcpClient::SessionState::Ready)
+                idle.push_back(key);
+        }
+        for (auto const& key : idle) {
+            m_client->close_session(key);
+            let_go_of_site(key);
+            // NB: Its turns are told again when it loads; until then the pane keeps showing them.
+        }
     }
 
     void start_process()
@@ -973,7 +1734,6 @@ private:
         std::string problem;
         auto folder = AiModule::prepare_ai_folder(problem);
         if (!folder) {
-            m_queued.clear();
             note(QString::fromStdString(problem));
             refresh();
             return;
@@ -1057,15 +1817,32 @@ private:
         m_client.reset();
         m_buffer.clear();
         m_errors.clear();
-        m_queued.clear();
-        m_titles.clear();
         m_permission_box->hide();
-        // NB: What waited is no longer going to the agent; its question stays, with the note that says why.
-        if (!m_turns.empty())
-            m_turns.back().waiting = false;
-        m_answering = -1;
-        m_phase = Phase::None;
-        m_tool_title.clear();
+        for (auto& [key, conversation] : m_conversations) {
+            // NB: Messages that waited on a site not on screen go back to its box, as the text of the one on screen
+            //     does; nothing the person wrote is lost.
+            if (!conversation.queued.isEmpty() && key != m_shown) {
+                auto text = conversation.queued.join("\n\n");
+                drop_waiting_turn(conversation);
+                conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
+            }
+            // NB: A conversation that was loading shows its turns again, with what waited after them, before what
+            //     waited is marked as not going to the agent.
+            if (conversation.loading) {
+                conversation.loading = false;
+                restore_before_load(conversation);
+            }
+            conversation.queued.clear();
+            conversation.titles.clear();
+            conversation.asking.reset();
+            // NB: What waited is no longer going to the agent; its question stays, with the note that says why.
+            if (!conversation.turns.empty())
+                conversation.turns.back().waiting = false;
+            conversation.answering = -1;
+            conversation.phase = Phase::None;
+            conversation.tool_title.clear();
+        }
+        let_go_of_all_sites();
         m_signing_in = false;
         m_start_timer->stop();
     }
@@ -1102,22 +1879,37 @@ private:
                 }
             });
         }
-        if (m_client && m_client->state() == AcpClient::State::Ready && !m_queued.isEmpty()) {
-            // Everything sent while the agent was busy goes as one message, in order.
-            // NB: Once this call returns, as the client reports the end of the turn just after it reports Ready; the
-            //     message that waited must not be taken for the turn that ended.
+        // Everything sent while a conversation was busy or opening goes as one message, in order.
+        // NB: Once this call returns, as the client reports the end of the turn just after it reports Ready; the message
+        //     that waited must not be taken for the turn that ended.
+        if (m_client && m_client->state() == AcpClient::State::Ready && !m_send_pending) {
+            m_send_pending = true;
             QTimer::singleShot(0, this, [this] {
-                if (!m_client || m_client->state() != AcpClient::State::Ready || m_queued.isEmpty())
-                    return;
-                auto text = m_queued.join("\n\n");
-                m_queued.clear();
-                m_client->send_prompt(text.toStdString());
-                prompt_sent();
-                refresh();
-                schedule_render();
+                m_send_pending = false;
+                send_waiting();
             });
         }
         refresh();
+    }
+
+    void send_waiting()
+    {
+        if (!m_client || m_client->state() != AcpClient::State::Ready)
+            return;
+        for (auto& [key, conversation] : m_conversations) {
+            if (conversation.queued.isEmpty() || m_client->session_state(key) != AcpClient::SessionState::Ready)
+                continue;
+            auto text = conversation.queued.join("\n\n");
+            conversation.queued.clear();
+            m_client->send_prompt(key, text.toStdString(), context_for(key));
+            prompt_sent(conversation);
+            if (conversation.kept) {
+                chats().touch(m_agent.id, key, now_seconds());
+                chats().save();
+            }
+        }
+        refresh();
+        schedule_render();
     }
 
     void on_sign_in_needed(std::vector<AcpAuthMethod> const& methods) override
@@ -1180,41 +1972,91 @@ private:
         refresh();
     }
 
-    void on_agent_text(std::string const& text) override
+    void on_session_opened(std::string const& key, std::string const& session_id, bool loaded) override
     {
-        auto* turn = output_turn();
+        auto& conversation = this->conversation(key);
+        if (conversation.kept) {
+            chats().remember(m_agent.id, key, { session_id, now_seconds() });
+            chats().save();
+        }
+        bool tried_to_load = conversation.loading;
+        conversation.loading = false;
+        conversation.last_active = now_ms();
+        if (!loaded && tried_to_load) {
+            restore_before_load(conversation);
+            add_line(key, QString("%1 could not pick up the earlier conversation, so this one starts fresh. Its notes on the site are kept.").arg(agent_name()), false);
+        }
+        conversation.before_load.clear();
+        settle_waiting(conversation);
+        // NB: Each turn the agent told again is complete; what comes next belongs to the person's next message.
+        conversation.answering = -1;
+        if (key == shown_key()) {
+            refresh();
+            schedule_render();
+        }
+    }
+
+    void on_user_text(std::string const& key, std::string const& text) override
+    {
+        auto& conversation = this->conversation(key);
+        // NB: Superbird's block and the person's words are separate blocks of one message, which the agent may tell
+        //     one after the other; they make one turn.
+        bool joins = !conversation.turns.empty() && conversation.turns.back().answer.isEmpty() && conversation.turns.back().lines.empty() && !conversation.turns.back().told.isEmpty();
+        if (!joins)
+            conversation.turns.push_back(Turn {});
+        auto& turn = conversation.turns.back();
+        turn.told += QString::fromStdString(text);
+        auto words = user_words_of(turn.told.toStdString());
+        turn.question = QString::fromStdString(words.text);
+        turn.site = words.site.empty() || words.site == key ? QString {} : QString::fromStdString(words.site);
+        if (key == shown_key())
+            schedule_render();
+    }
+
+    void on_agent_text(std::string const& key, std::string const& text) override
+    {
+        auto& conversation = this->conversation(key);
+        auto* turn = output_turn(conversation);
         if (!turn) {
-            m_turns.push_back({});
-            turn = &m_turns.back();
+            conversation.turns.push_back({});
+            turn = &conversation.turns.back();
         }
         turn->answer += QString::fromStdString(text);
-        set_phase(Phase::Answering);
-        schedule_render();
+        if (!conversation.loading) {
+            conversation.last_active = now_ms();
+            set_phase(key, Phase::Answering);
+        }
+        if (key == shown_key())
+            schedule_render();
     }
 
-    void on_agent_thought(std::string const&) override
+    void on_agent_thought(std::string const& key, std::string const&) override
     {
-        set_phase(Phase::Thinking);
+        set_phase(key, Phase::Thinking);
     }
 
-    void on_tool(std::string const& id, std::string const& title, std::string const& status) override
+    void on_tool(std::string const& key, std::string const& id, std::string const& title, std::string const& status) override
     {
-        auto [known, is_new] = m_titles.try_emplace(id, title.empty() ? id : title);
+        auto& conversation = this->conversation(key);
+        auto [known, is_new] = conversation.titles.try_emplace(id, title.empty() ? id : title);
         if (is_new)
-            add_line("• " + QString::fromStdString(known->second), true);
+            add_line(key, "• " + QString::fromStdString(known->second), true);
         else if (!title.empty())
             known->second = title;
         if (status == "failed")
-            add_line("  failed: " + QString::fromStdString(known->second), true);
+            add_line(key, "  failed: " + QString::fromStdString(known->second), true);
+        if (conversation.loading)
+            return;
+        conversation.last_active = now_ms();
         if (status == "completed" || status == "failed") {
-            set_phase(Phase::Thinking);
+            set_phase(key, Phase::Thinking);
         } else {
-            m_tool_title = QString::fromStdString(known->second);
-            set_phase(Phase::Tool);
+            conversation.tool_title = QString::fromStdString(known->second);
+            set_phase(key, Phase::Tool);
         }
     }
 
-    void on_permission_request(AcpPermissionRequest const& request) override
+    void show_permission(AcpPermissionRequest const& request)
     {
         m_permission_title->setText(QString("%1 asks to: %2").arg(agent_name(), QString::fromStdString(request.title)));
         m_permission_detail->setPlainText(QString::fromStdString(request.detail));
@@ -1227,6 +2069,7 @@ private:
             }
             delete item;
         }
+        auto key = shown_key();
         for (auto const& option : request.options) {
             auto* button = new QPushButton(QString::fromStdString(option.kind == "allow_once" ? "Allow" : "Deny"));
             // NB: Off for a moment, so the second click of a double click on the last question's buttons does not
@@ -1234,60 +2077,118 @@ private:
             button->setEnabled(false);
             QTimer::singleShot(std::max(QApplication::doubleClickInterval(), 400), button, [button] { button->setEnabled(true); });
             auto id = option.id;
-            QObject::connect(button, &QPushButton::clicked, this, [this, id] {
+            QObject::connect(button, &QPushButton::clicked, this, [this, key, id] {
                 m_permission_box->hide();
+                conversation(key).asking.reset();
                 if (m_client)
-                    m_client->answer_permission(id);
+                    m_client->answer_permission(key, id);
             });
             m_permission_buttons->addWidget(button);
         }
         m_permission_box->show();
     }
 
-    void on_permission_withdrawn() override { m_permission_box->hide(); }
-
-    void on_turn_ended(std::string const&) override
+    void on_permission_request(std::string const& key, AcpPermissionRequest const& request) override
     {
-        m_answering = -1;
-        m_phase = Phase::None;
-        m_tool_title.clear();
-        refresh();
-        schedule_render();
+        auto& conversation = this->conversation(key);
+        conversation.asking = request;
+        if (key == shown_key()) {
+            show_permission(request);
+            return;
+        }
+        // NB: A conversation off screen waits for the person; they are told, with a way to its site.
+        show_toast(QString("%1 is waiting for your OK before it goes on.").arg(QString::fromStdString(site_label(key))), key);
     }
 
-    void on_problem(std::string const& problem) override
+    void on_permission_withdrawn(std::string const& key) override
     {
-        note(QString::fromStdString(problem));
+        conversation(key).asking.reset();
+        if (key == shown_key())
+            m_permission_box->hide();
+    }
+
+    void on_turn_ended(std::string const& key, std::string const&) override
+    {
+        auto& conversation = this->conversation(key);
+        conversation.answering = -1;
+        conversation.phase = Phase::None;
+        conversation.tool_title.clear();
+        conversation.last_active = now_ms();
+        if (key == shown_key()) {
+            update_notes();
+            refresh();
+            schedule_render();
+        }
+    }
+
+    void on_problem(std::string const& key, std::string const& problem) override
+    {
+        // NB: A conversation the agent let go as it opened shows its earlier turns again, and what waited for it goes
+        //     back to its box, as it will not be sent; the next message opens it again.
+        if (!key.empty() && m_client && m_client->session_state(key) == AcpClient::SessionState::Closed) {
+            if (auto it = m_conversations.find(key); it != m_conversations.end()) {
+                auto& conversation = it->second;
+                if (conversation.loading) {
+                    conversation.loading = false;
+                    restore_before_load(conversation);
+                }
+                if (!conversation.queued.isEmpty()) {
+                    if (key == shown_key()) {
+                        give_back_waiting(conversation);
+                    } else {
+                        auto text = conversation.queued.join("\n\n");
+                        drop_waiting_turn(conversation);
+                        conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
+                    }
+                }
+                let_go_of_site(key);
+            }
+        }
+        add_line(key.empty() ? shown_key() : key, QString::fromStdString(problem), false);
+        if (key == shown_key())
+            refresh();
     }
 
     AcpAgent const& m_agent;
+    AcpPane& m_pane;
     // The folder the running agent works in.
     std::string m_running_folder;
     std::unique_ptr<AcpClient> m_client;
     QProcess* m_process { nullptr };
     QByteArray m_buffer;
     QByteArray m_errors;
-    QStringList m_queued;
     bool m_signing_in { false };
+    bool m_send_pending { false };
+    bool m_active { false };
     QTimer* m_start_timer { nullptr };
-    std::map<std::string, std::string> m_titles;
+    QTimer* m_idle_timer { nullptr };
 
-    // Every turn of the conversation, oldest first, and the notes from before the first.
-    std::vector<Turn> m_turns;
-    std::vector<Line> m_loose_notes;
-    // The turn the agent is answering, or -1.
-    int m_answering { -1 };
-    // The earlier turn the person is looking at, or -1 for the latest.
-    int m_view { -1 };
-    Phase m_phase { Phase::None };
-    QString m_tool_title;
+    // Every site's conversation, by its site.
+    std::map<std::string, Conversation> m_conversations;
+    // The conversation on screen last, whose draft is kept when another takes its place.
+    std::string m_shown;
+    // The site of the conversation that follows the person, or empty.
+    std::string m_follow_site;
+    // The site a conversation just went back to, whose tabs stay marked a moment.
+    std::string m_returning_site;
+    QTimer* m_returning_timer { nullptr };
+    std::shared_ptr<SiteChats> m_chats;
+    std::string m_chats_folder;
     bool m_render_pending { false };
     // Whether the exchange keeps to the end of the answer, until the person scrolls it.
-    bool m_follow { false };
+    bool m_follow_answer { false };
 
     QPointer<QWidget> m_header_tools;
+    QLabel* m_site_icon { nullptr };
+    QLabel* m_site_name { nullptr };
+    ElidedLabel* m_site_following { nullptr };
+    QWidget* m_site_icon_gap { nullptr };
     QPushButton* m_earlier { nullptr };
+    QToolButton* m_follow { nullptr };
+    QToolButton* m_new { nullptr };
     QToolButton* m_more { nullptr };
+    QIcon m_follow_icon_off;
+    QIcon m_follow_icon_on;
     QPointer<EarlierList> m_earlier_list;
     OrbStage* m_stage { nullptr };
     QLabel* m_status { nullptr };
@@ -1300,12 +2201,20 @@ private:
     QLabel* m_permission_title { nullptr };
     QPlainTextEdit* m_permission_detail { nullptr };
     QHBoxLayout* m_permission_buttons { nullptr };
+    QPushButton* m_notes { nullptr };
     InputBox* m_input { nullptr };
     SendButton* m_send { nullptr };
+    QFrame* m_toast { nullptr };
+    QLabel* m_toast_text { nullptr };
+    QPushButton* m_toast_go { nullptr };
+    std::string m_toast_site;
+    QTimer* m_toast_timer { nullptr };
 };
 
-AcpPane::AcpPane(QWidget* parent)
+AcpPane::AcpPane(Window window, QWidget* parent)
     : QWidget(parent)
+    , m_window(std::move(window))
+    , m_site(BROWSER_SITE)
 {
     setObjectName("SuperbirdAiPane");
     m_layout = new QVBoxLayout(this);
@@ -1313,28 +2222,17 @@ AcpPane::AcpPane(QWidget* parent)
     m_layout->setContentsMargins(1, 0, 0, 0);
     m_layout->setSpacing(0);
 
+    // One slim row: the site's name, and the agent's buttons for it.
     auto* header = new QHBoxLayout;
-    header->setContentsMargins(12, 8, 12, 0);
+    header->setContentsMargins(14, 6, 8, 0);
     header->setSpacing(4);
-    m_agent_picker = new QToolButton;
-    m_agent_picker->setObjectName("SuperbirdAiAgentPicker");
-    m_agent_picker->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    // NB: Right to left, so the chevron follows the name.
-    m_agent_picker->setLayoutDirection(Qt::RightToLeft);
-    m_agent_picker->setIconSize(QSize(12, 12));
-    m_agent_picker->setCursor(Qt::PointingHandCursor);
-    m_agent_picker->setToolTip("Pick the agent");
-    QObject::connect(m_agent_picker, &QToolButton::clicked, this, [this] { show_agent_menu(); });
-    header->addWidget(m_agent_picker);
-    header->addStretch(1);
     m_header_tools = new QStackedWidget;
-    m_header_tools->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
-    header->addWidget(m_header_tools);
+    header->addWidget(m_header_tools, 1);
     m_layout->addLayout(header);
 
     m_pages = new QStackedWidget;
     for (auto const& agent : acp_agents()) {
-        auto* page = new AgentPage(agent, m_pages);
+        auto* page = new AgentPage(agent, *this, m_pages);
         m_pages->addWidget(page);
         m_header_tools->addWidget(page->header_tools());
     }
@@ -1352,25 +2250,38 @@ void AcpPane::select_agent(int index)
         return;
     m_pages->setCurrentIndex(index);
     m_header_tools->setCurrentIndex(index);
-    m_agent_picker->setText(to_qt(agents[static_cast<size_t>(index)].name));
-    m_agent_picker->setAccessibleName(QString("Agent: %1").arg(m_agent_picker->text()));
+    for (int other = 0; other < m_pages->count(); ++other)
+        static_cast<AgentPage*>(m_pages->widget(other))->set_active(other == index);
+    marked_site_changed();
 }
 
-void AcpPane::show_agent_menu()
+int AcpPane::agent_index() const
 {
-    // NB: Without a parent, so the menu is the system's own rather than one drawn with the pane's style sheet.
-    QMenu menu;
-    auto const& agents = acp_agents();
-    for (size_t index = 0; index < agents.size(); ++index) {
-        auto* action = menu.addAction(to_qt(agents[index].name));
-        action->setCheckable(true);
-        action->setChecked(static_cast<int>(index) == m_pages->currentIndex());
-        action->setData(static_cast<int>(index));
-    }
-    QPointer<AcpPane> pane = this;
-    auto* chosen = menu.exec(m_agent_picker->mapToGlobal(QPoint(0, m_agent_picker->height() + 2)));
-    if (pane && chosen)
-        select_agent(chosen->data().toInt());
+    return m_pages->currentIndex();
+}
+
+void AcpPane::set_site(std::string const& site)
+{
+    auto key = site.empty() ? std::string(BROWSER_SITE) : site;
+    if (key == m_site)
+        return;
+    m_site = key;
+    for (int index = 0; index < m_pages->count(); ++index)
+        static_cast<AgentPage*>(m_pages->widget(index))->site_changed();
+    marked_site_changed();
+}
+
+std::string AcpPane::marked_site() const
+{
+    if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
+        return page->marked_site();
+    return {};
+}
+
+void AcpPane::marked_site_changed()
+{
+    if (m_window.marked_site_changed)
+        m_window.marked_site_changed();
 }
 
 void AcpPane::set_site_section(QWidget* section)
@@ -1413,9 +2324,8 @@ void AcpPane::restyle()
     m_restyle_pending = false;
     auto const& panel = Ladybird::Theme::panel(Ladybird::Theme::chrome_palette(*this));
     // NB: Set only when it changes, as setting a style sheet sends the events that ask for a restyle.
-    if (auto sheet = pane_style_sheet(panel); sheet != styleSheet())
+    if (auto sheet = pane_style_sheet(panel, Ladybird::Theme::accent()); sheet != styleSheet())
         setStyleSheet(sheet);
-    m_agent_picker->setIcon(pane_icon(PaneIcon::Chevron, panel.muted));
     for (int index = 0; index < m_pages->count(); ++index)
         static_cast<AgentPage*>(m_pages->widget(index))->restyle();
     update();
@@ -1423,6 +2333,13 @@ void AcpPane::restyle()
 
 bool AcpPane::event(QEvent* event)
 {
+    // NB: A pane shown again picks up the earlier conversation of the site it shows, which it left while hidden.
+    if (event->type() == QEvent::Show) {
+        QTimer::singleShot(0, this, [this] {
+            if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()); page && isVisible())
+                page->site_changed();
+        });
+    }
     // NB: Light or dark, the color theme and the contrast reach the pane as a new palette, or as it is put in a window.
     //     The restyle waits for the change to settle, and comes once however many arrive.
     if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::ParentChange) && !m_restyle_pending) {

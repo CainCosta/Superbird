@@ -9,6 +9,7 @@
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Core/Module.h>
 
+#include <QMetaObject>
 #include <QPointer>
 
 #include <optional>
@@ -104,6 +105,14 @@ private:
     QPointer<QToolButton> m_pane_button;
     SiteCustomizationsModule* m_site_customizations { nullptr };
     bool m_follows_site_customizations { false };
+
+    // The pane shows the conversation of the current tab's site, which can change with the tab or as it goes elsewhere.
+    void follow_current_site();
+    void update_pane_site();
+    QPointer<Ladybird::Tab> m_site_tab;
+    QMetaObject::Connection m_site_title_connection;
+    QMetaObject::Connection m_site_loading_connection;
+    QMetaObject::Connection m_site_icon_connection;
 };
 
 }
