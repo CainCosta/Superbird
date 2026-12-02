@@ -907,7 +907,6 @@ bool AcpClient::is_browser_server(std::string_view name) const
     return false;
 }
 
-
 bool AcpClient::is_answered_for_the_person(Session const& session, Json const& params) const
 {
     auto const* call = params.find("toolCall");

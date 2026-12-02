@@ -9,9 +9,9 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <cstdlib>
 #include <set>
 
 using namespace Superbird::Ai;
@@ -945,6 +945,14 @@ void test_site_chats_are_kept()
     EXPECT(chats.find("claude-code", "outlook.com", 1000 + SITE_CHAT_IDLE_SECONDS + 1));
     chats.forget("claude-code", "outlook.com");
     EXPECT(!chats.find("claude-code", "outlook.com", 2000));
+    // A window forgets only the conversation it saved, not one another window saved since.
+    chats.remember("claude-code", "outlook.com", { "o2", 2000 });
+    EXPECT(!chats.forget_if("claude-code", "outlook.com", "o1"));
+    EXPECT(chats.find("claude-code", "outlook.com", 2000)->session_id == "o2");
+    EXPECT(chats.forget_if("claude-code", "outlook.com", "o2"));
+    EXPECT(!chats.find("claude-code", "outlook.com", 2000));
+    EXPECT(!chats.forget_if("claude-code", "outlook.com", "o2"));
+    EXPECT(!chats.forget_if("nobody", "outlook.com", "o2"));
     // A file that is not Superbird's is taken as empty.
     {
         std::ofstream(path) << "not json";

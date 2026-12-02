@@ -12,6 +12,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
 #include <UI/Qt/Superbird/Modules/AI/OrbWidget.h>
 #include <UI/Qt/Theme.h>
 
@@ -159,7 +160,6 @@ Json browser_connection()
     server.set("env", Json::array());
     return Json::array({ std::move(server) });
 }
-
 
 // A small icon drawn on a 16-point grid in the given color: a chevron, the three dots of a menu, the arrow of "Follow
 // me", or the plus of "New".
@@ -496,12 +496,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     return sheet;
 }
 
-constexpr std::array<char const*, 3> SUGGESTIONS { {
-    "Make this page easier to read at night",
-    "Summarize this page",
-    "What can you do here?",
-} };
-
 }
 
 // One agent's page: the program it runs in, in the AI folder, and its conversations, one per site.
@@ -559,23 +553,12 @@ public:
         exchange_row->addWidget(m_exchange);
         layout->addLayout(exchange_row, 1);
 
-        // What to ask, before the first message and after each answer.
+        // What to ask, before the first message and after each answer: the current page's site's own, or the general
+        // ones (SiteSuggestions), which the pane sets as the person moves between pages.
         m_chips = new QWidget;
-        auto* chips_layout = new FlowLayout(m_chips, 6);
-        chips_layout->setContentsMargins(22, 4, 18, 6);
-        for (auto const* suggestion : SUGGESTIONS) {
-            auto* chip = new QPushButton(QString::fromUtf8(suggestion));
-            chip->setObjectName("SuperbirdAiChip");
-            chip->setCursor(Qt::PointingHandCursor);
-            chip->setAttribute(Qt::WA_LayoutUsesWidgetRect);
-            chip->setFocusPolicy(Qt::NoFocus);
-            QObject::connect(chip, &QPushButton::clicked, this, [this, text = chip->text()] {
-                m_input->setPlainText(text);
-                send();
-                m_input->setFocus();
-            });
-            chips_layout->addWidget(chip);
-        }
+        m_chips_layout = new FlowLayout(m_chips, 6);
+        m_chips_layout->setContentsMargins(22, 4, 18, 6);
+        set_suggestions(browser_page_suggestions());
         layout->addWidget(m_chips);
 
         // Versions of a theme the agent offered, to compare on the page and keep one. They belong to the conversation
@@ -760,6 +743,34 @@ public:
         return m_returning_site;
     }
 
+    // The chips for the page the person is on. The same chips stay put, so a page that keeps its site does not flicker.
+    void set_suggestions(Suggestions const& suggestions)
+    {
+        if (m_suggestions == &suggestions)
+            return;
+        m_suggestions = &suggestions;
+        while (auto* item = m_chips_layout->takeAt(0)) {
+            if (auto* widget = item->widget()) {
+                widget->hide();
+                widget->deleteLater();
+            }
+            delete item;
+        }
+        for (auto suggestion : suggestions) {
+            auto* chip = new QPushButton(QString::fromUtf8(suggestion.data(), static_cast<qsizetype>(suggestion.size())));
+            chip->setObjectName("SuperbirdAiChip");
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+            chip->setFocusPolicy(Qt::NoFocus);
+            QObject::connect(chip, &QPushButton::clicked, this, [this, text = chip->text()] {
+                m_input->setPlainText(text);
+                send();
+                m_input->setFocus();
+            });
+            m_chips_layout->addWidget(chip);
+        }
+    }
+
     // The person went to another tab or another site: the pane shows that site's conversation, unless one follows them.
     void site_changed()
     {
@@ -791,8 +802,11 @@ public:
                     config_dropped = true;
             }
         }
-        if (m_chats_folder != AiModule::ai_folder())
+        if (m_chats_folder != AiModule::ai_folder()) {
             m_chats.reset();
+            for (auto& [key, conversation] : m_conversations)
+                conversation.saved_id.clear();
+        }
         if (m_client && (config_dropped || m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
             auto& shown = this->shown();
@@ -906,6 +920,9 @@ private:
         // Whether this window holds the site's kept conversation, the one site-chats.json names; a site open in
         // another window too has a conversation here that is not kept.
         bool kept { false };
+        // The id of the conversation this window saved for the site, which New forgets while it is still the saved
+        // one, even once the conversation was let go for being quiet.
+        std::string saved_id;
         // A conversation that began while another window held the site stays one of its own until it is started over,
         // so it never turns into the kept one with its own turns in it.
         bool apart { false };
@@ -948,6 +965,11 @@ private:
     {
         auto folder = AiModule::ai_folder();
         if (!m_chats || m_chats_folder != folder) {
+            // NB: What this window saved belongs to the folder it saved it in.
+            if (m_chats) {
+                for (auto& [key, conversation] : m_conversations)
+                    conversation.saved_id.clear();
+            }
             m_chats_folder = folder;
             m_chats = shared_site_chats((std::filesystem::path(folder) / ".superbird" / "site-chats.json").string());
         }
@@ -1273,9 +1295,12 @@ private:
         auto& conversation = this->conversation(key);
         if (m_client)
             m_client->close_session(key);
-        // NB: Only the window that holds the site's kept conversation forgets it; another window's is its own.
+        // NB: Only the window that holds the site's kept conversation, or saved the one still kept while no other window
+        //     holds it, forgets it: another window may have loaded that same conversation since, and it is now its.
         if (conversation.kept) {
             chats().forget(m_agent.id, key);
+            chats().save();
+        } else if (!conversation.saved_id.empty() && !held_elsewhere(key) && chats().forget_if(m_agent.id, key, conversation.saved_id)) {
             chats().save();
         }
         let_go_of_site(key);
@@ -1773,7 +1798,9 @@ private:
         auto cutoff = now_ms() - LET_GO_AFTER_MS;
         std::vector<std::string> idle;
         for (auto const& [key, conversation] : m_conversations) {
-            if ((key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
+            // NB: A conversation that is not kept cannot be loaded again, so it is not let go: its turns would stay
+            //     on screen while the agent no longer had them.
+            if (!conversation.kept || (key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
                 continue;
             if (m_client->session_state(key) == AcpClient::SessionState::Ready)
                 idle.push_back(key);
@@ -2086,6 +2113,7 @@ private:
         if (conversation.kept) {
             chats().remember(m_agent.id, key, { session_id, now_seconds() });
             chats().save();
+            conversation.saved_id = session_id;
         }
         bool tried_to_load = conversation.loading;
         conversation.loading = false;
@@ -2303,6 +2331,8 @@ private:
     QPushButton* m_back_to_now { nullptr };
     QTextBrowser* m_exchange { nullptr };
     QWidget* m_chips { nullptr };
+    FlowLayout* m_chips_layout { nullptr };
+    Suggestions const* m_suggestions { nullptr };
     ThemeOptionCards* m_options { nullptr };
     // The theme options showing, or 0, and the conversation they belong to.
     uint64_t m_offer { 0 };
@@ -2381,6 +2411,13 @@ void AcpPane::set_site(std::string const& site)
     for (int index = 0; index < m_pages->count(); ++index)
         static_cast<AgentPage*>(m_pages->widget(index))->site_changed();
     marked_site_changed();
+}
+
+void AcpPane::set_page(std::string const& url)
+{
+    auto const& suggestions = suggestions_for(url);
+    for (int index = 0; index < m_pages->count(); ++index)
+        static_cast<AgentPage*>(m_pages->widget(index))->set_suggestions(suggestions);
 }
 
 std::string AcpPane::marked_site() const

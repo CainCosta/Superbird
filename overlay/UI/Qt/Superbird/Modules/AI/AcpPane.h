@@ -55,6 +55,8 @@ public:
     // one follows the person.
     void set_site(std::string const&);
     std::string const& site() const { return m_site; }
+    // The address of the current tab's page, for the chips the pane offers on it.
+    void set_page(std::string const& url);
     // The site whose tabs are marked as the home of a conversation that follows the person, or that just went back
     // there; empty when none is.
     std::string marked_site() const;
