@@ -346,6 +346,7 @@ void test_new_session_keeps_out_the_folders_settings()
     EXPECT(options->find("settingSources")->items().size() == 1);
     EXPECT(options->find("settingSources")->items()[0].as_string() == "user");
     EXPECT(options->boolean_at("allowDangerouslySkipPermissions") == false);
+    EXPECT(options->find("settings")->boolean_at("remoteControlAtStartup") == false);
 }
 
 // The model and effort picked in Settings start the session, and a change goes to the running session.

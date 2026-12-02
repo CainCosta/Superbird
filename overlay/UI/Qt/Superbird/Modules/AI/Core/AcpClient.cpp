@@ -268,6 +268,12 @@ void AcpClient::request_session(Session& session)
     auto options = Json::object();
     options.set("settingSources", Json::array({ Json::string("user") }));
     options.set("allowDangerouslySkipPermissions", Json::boolean(false));
+    // NB: A person who has Remote Control start with every Claude Code session (or a rollout that does it for them)
+    //     would also put each pane conversation on claude.ai, where other Claude sessions can find it and send it work
+    //     meant for them. The pane's conversations stay the pane's own.
+    auto settings = Json::object();
+    settings.set("remoteControlAtStartup", Json::boolean(false));
+    options.set("settings", std::move(settings));
     auto claude_code = Json::object();
     claude_code.set("options", std::move(options));
     auto meta = Json::object();
