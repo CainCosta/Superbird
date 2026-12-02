@@ -1859,8 +1859,8 @@ private:
     }
 
     // The conversation an offer came from: the one answering. NB: Every conversation shares the agent, so when more
-    //     than one is answering, only the one for the offer's site can be told apart; otherwise there is none.
-    std::optional<std::string> offering_conversation(std::string const& site)
+    //     than one is answering, which one asked cannot be told, and there is none.
+    std::optional<std::string> offering_conversation()
     {
         if (!m_client)
             return std::nullopt;
@@ -1871,14 +1871,12 @@ private:
         }
         if (working.size() == 1)
             return working.front();
-        if (std::find(working.begin(), working.end(), site) != working.end())
-            return site;
         return std::nullopt;
     }
 
     bool show_offer(AiService::ThemeOffer offer)
     {
-        auto key = offering_conversation(offer.site);
+        auto key = offering_conversation();
         if (!key)
             return false;
         // NB: A new offer takes the place of one the person did not pick from.

@@ -321,9 +321,8 @@ void AiService::end_trial()
     if (m_trial_timer)
         m_trial_timer->stop();
     // NB: The person may have put a try of their own in its place since; that one stays.
-    if (SiteCustomizationsModule::trial_owner() != &s_agent_trial_owner)
-        return;
-    SiteCustomizationsModule::set_trial({});
+    if (SiteCustomizationsModule::trial_owner() == &s_agent_trial_owner)
+        SiteCustomizationsModule::set_trial({});
     // A script has already run in the page, so only a reload takes it away.
     if (trial.is_script && trial.tab)
         trial.tab->view().reload();
@@ -385,6 +384,11 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
             return;
         }
         end_trial();
+        // NB: The person may have started a try of their own while the page or the libraries were read.
+        if (person_is_trying()) {
+            done(ToolResult::error("The person is trying a theme or script of their own right now. Wait for them to finish."));
+            return;
+        }
         auto entries = SiteCustomizationsModule::trial_entries(parsed, std::move(composed));
         // NB: A script is tried on the page that was checked for password fields and nowhere else: its address
         //     exactly, not every page its @match lines name.
@@ -735,7 +739,6 @@ void AiService::offer_theme_options(Json const& arguments, std::string const& ap
     mark_driven(*target->tab, app_name);
 
     offer.id = m_next_offer_id++;
-    offer.site = AiModule::site_of_tab(target->tab);
     auto count = offer.options.size();
     auto id = offer.id;
     m_offers.emplace(id, std::move(pending));

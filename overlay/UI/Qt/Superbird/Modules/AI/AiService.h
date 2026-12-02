@@ -81,8 +81,6 @@ public:
     struct ThemeOffer {
         uint64_t id { 0 };
         std::string app_name;
-        // The site of the tab the options are for, as the pane keeps its conversations.
-        std::string site;
         std::vector<ThemeOption> options;
     };
     // The AI pane `key` runs an agent in the process group `process_group`: what that agent offers shows through `show`,
