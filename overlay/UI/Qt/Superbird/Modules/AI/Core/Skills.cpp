@@ -48,13 +48,22 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 @name        Calmer Example
 @namespace   superbird.example
 @version     1.0.0
-@description Softer colors for example.com
+@description Dark colors for example.com
 @author      Claude
 ==/UserStyle== */
 
 @-moz-document domain("example.com") {
-    body { background: #1b1b1f; color: #e6e6e6; }
-    a { color: #8ab4f8; }
+    :root {
+        color-scheme: dark;
+        --bg: #1b1b1f;
+        --surface: #242429;
+        --border: #3a3a42;
+        --text: #e6e6e6;
+        --link: #8ab4f8;
+    }
+    body { background: var(--bg); color: var(--text); }
+    .card, header { background: var(--surface); border-color: var(--border); }
+    a { color: var(--link); }
 }
 ```
 
@@ -63,13 +72,45 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 - A theme you make loads nothing from the network: `url()` only with a `data:` address, and no `@import`, `@font-face` or `image-set()`. CSS escapes outside strings are refused too.
 - Only http and https pages are touched. Superbird's own pages, local files and Reader View never get themes. Private windows get them only if the person turned that on.
 
-## Good practice
+## What to change, and what to leave alone
 
-- Change the least that does the job. Do not hide things the person did not ask about.
+Restyling someone else's site is not designing a new one. The person likes most of the site as it is, so a good theme is the smallest change that does what they asked.
+
+### Read the ask narrowly
+
+- Do what was asked and nothing beside it. "Dark mode" changes colors only. "Bigger text" changes font size and line height only. "Hide the banner" hides that element only.
+- Do not touch layout, fonts, spacing, corner radius, shadows or animation unless the ask is about them. Do not hide things the person did not ask about.
+- If the ask is open, such as "make it nicer", say in one line what you plan to change before you write the theme.
+
+### Leave images and media alone
+
+- Do not change images, video, canvas, `picture`, SVG illustrations, iframes, embeds, maps, avatars, logos or emoji. Put no `filter`, `invert()`, `hue-rotate()`, `mix-blend-mode`, `opacity` or background on them.
+- Never put a `filter` on `html`, `body` or any element that holds images or video, and never make a page dark by inverting it. It turns photos into negatives and breaks parts of the page that were already dark.
+- The one exception is an icon that disappears on the new background, such as a black icon on dark gray. Confirm it in a screenshot, then fix only that icon, in this order: `fill: currentColor` or `color` for an inline SVG, a light backing behind a transparent image, and `filter: invert(1)` on that one selector as a last resort. Name the icons you changed when you tell the person what you saved.
+- If the person asks for dimmer or adjusted images, do it then, and only as much as they asked.
+
+### Dark mode, step by step
+
+1. Check whether the site has its own dark mode: `prefers-color-scheme` rules, a `[data-theme]` or `.dark` switch on `html` or `body`, or custom properties named for colors. If it does, turn that on (set its switch, or give its variables their dark values) instead of writing your own.
+2. If not, define a small palette once on `:root` by role: background, surface, raised surface, border, text, muted text, link and accent. Point the site's own custom properties at it first, then style backgrounds, borders and text by role. Set `color-scheme: dark` so form controls and scrollbars follow.
+3. Keep brand colors and code highlighting at their hue; change only their lightness, as much as contrast needs.
+
+### Colors that read well
+
+- Body text needs a contrast of at least 4.5:1 with its background. Large text, input borders, icons that carry meaning and focus rings need at least 3:1.
+- Use dark gray, not pure black, and two or three surface steps so cards, menus and dialogs still stand apart from the page.
+- Keep hover, focus, visited and selected states visible.
+- After `try_theme`, call `computed_style` on a few real elements (body text, a link, a button, a field) and check their colors against these numbers.
+
+### Other rules
+
 - Do not use `!important`; it is not needed.
-- Use `color-scheme: dark` and CSS variables the page already has when it has them.
-- Keep text readable: check contrast of the colors you choose.
+- Use the CSS variables the page already has when it has them.
 - Never try to hide or style password fields to make them look like text.
+
+### Say what you left alone
+
+When you tell the person what you saved, also say what you deliberately did not change, such as "Images and video are unchanged." Then they can ask for more if they want it.
 
 ## Limits
 
