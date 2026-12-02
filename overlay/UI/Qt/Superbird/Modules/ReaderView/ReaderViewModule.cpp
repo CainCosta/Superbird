@@ -10,6 +10,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/ArticleExtractor.h>
@@ -451,10 +452,7 @@ public:
 private:
     static ReaderViewModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<ReaderViewModule*>(window->superbird().module(READER_VIEW_MODULE_ID));
+        return active_window_module<ReaderViewModule>(READER_VIEW_MODULE_ID);
     }
 };
 

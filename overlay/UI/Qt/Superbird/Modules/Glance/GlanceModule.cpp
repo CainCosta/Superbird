@@ -10,6 +10,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Glance/GlanceModule.h>
@@ -86,10 +87,7 @@ public:
 private:
     static GlanceModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<GlanceModule*>(window->superbird().module(GLANCE_MODULE_ID));
+        return active_window_module<GlanceModule>(GLANCE_MODULE_ID);
     }
 };
 

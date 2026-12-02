@@ -10,6 +10,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Motion.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/CompactChrome/CompactChromeModule.h>
@@ -124,10 +125,7 @@ public:
 private:
     static CompactChromeModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<CompactChromeModule*>(window->superbird().module(COMPACT_CHROME_MODULE_ID));
+        return active_window_module<CompactChromeModule>(COMPACT_CHROME_MODULE_ID);
     }
 };
 

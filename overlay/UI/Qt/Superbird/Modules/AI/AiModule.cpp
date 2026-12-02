@@ -8,6 +8,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
@@ -321,10 +322,7 @@ void AiModule::show_connections()
 
 static AiModule* active_module()
 {
-    auto* window = Ladybird::Application::the().active_window_if_any();
-    if (!window)
-        return nullptr;
-    return static_cast<AiModule*>(window->superbird().module(AiModule::MODULE_ID));
+    return active_window_module<AiModule>(AiModule::MODULE_ID);
 }
 
 void AiModule::register_actions(ModuleRegistry& registry)

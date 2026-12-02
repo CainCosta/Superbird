@@ -10,6 +10,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/Confirm.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
@@ -97,10 +98,7 @@ public:
 
     static WorkspacesModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<WorkspacesModule*>(window->superbird().module(WORKSPACES_MODULE_ID));
+        return active_window_module<WorkspacesModule>(WORKSPACES_MODULE_ID);
     }
 };
 

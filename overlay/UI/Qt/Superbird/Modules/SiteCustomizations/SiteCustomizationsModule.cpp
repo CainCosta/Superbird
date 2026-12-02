@@ -13,6 +13,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
@@ -199,10 +200,7 @@ namespace {
 // Routes the commands from the action bus to the active window's module.
 SiteCustomizationsModule* active_module()
 {
-    auto* window = Ladybird::Application::the().active_window_if_any();
-    if (!window)
-        return nullptr;
-    return static_cast<SiteCustomizationsModule*>(window->superbird().module(SiteCustomizationsModule::MODULE_ID));
+    return active_window_module<SiteCustomizationsModule>(SiteCustomizationsModule::MODULE_ID);
 }
 
 std::string to_std(ByteString const& text)

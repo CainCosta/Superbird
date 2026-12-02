@@ -13,6 +13,7 @@
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
@@ -173,10 +174,7 @@ public:
 private:
     static PasswordsModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<PasswordsModule*>(window->superbird().module(PASSWORDS_MODULE_ID));
+        return active_window_module<PasswordsModule>(PASSWORDS_MODULE_ID);
     }
 };
 
