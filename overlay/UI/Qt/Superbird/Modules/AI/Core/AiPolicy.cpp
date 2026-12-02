@@ -96,6 +96,20 @@ std::optional<std::string_view> why_tab_is_not_available(TabFacts const& tab)
     return std::nullopt;
 }
 
+std::string describe_key_press(KeyPress const& press)
+{
+    std::string text;
+    if (press.ctrl)
+        text += "Ctrl+";
+    if (press.alt)
+        text += "Alt+";
+    if (press.meta)
+        text += "Meta+";
+    if (press.shift)
+        text += "Shift+";
+    return text + press.key;
+}
+
 std::optional<KeyPress> parse_key_press(std::string_view text)
 {
     static constexpr std::string_view NAMES[] = {
@@ -103,10 +117,29 @@ std::optional<KeyPress> parse_key_press(std::string_view text)
         "Home", "End", "PageUp", "PageDown"
     };
     KeyPress press;
-    constexpr std::string_view shift = "Shift+";
-    if (text.size() > shift.size() && text.substr(0, shift.size()) == shift) {
-        press.shift = true;
-        text.remove_prefix(shift.size());
+    // NB: Modifiers in any order and case, each once, joined to the key with +.
+    for (;;) {
+        auto plus = text.find('+');
+        if (plus == std::string_view::npos || plus == 0 || plus + 1 >= text.size())
+            break;
+        auto lower = std::string(text.substr(0, plus));
+        for (auto& c : lower) {
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        }
+        bool* flag = nullptr;
+        if (lower == "shift")
+            flag = &press.shift;
+        else if (lower == "ctrl" || lower == "control")
+            flag = &press.ctrl;
+        else if (lower == "alt" || lower == "option")
+            flag = &press.alt;
+        else if (lower == "meta" || lower == "cmd" || lower == "command" || lower == "super")
+            flag = &press.meta;
+        if (!flag || *flag)
+            return std::nullopt;
+        *flag = true;
+        text.remove_prefix(plus + 1);
     }
     for (auto name : NAMES) {
         if (text == name) {
@@ -221,6 +254,64 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
     return std::nullopt;
 }
 
+static bool names_a_site(std::string_view host);
+static constexpr size_t MAX_AI_THEME_REGEXP_LENGTH = 256;
+
+// A regexp() pinned to one host: ^https://example\.com/ (or https? or http) then anything, with no | outside
+// parentheses, which could start a second pattern for any site, and no backreferences or lookarounds, which an AI's
+// pattern does not need and which can take a long time to match.
+static std::optional<std::string> why_ai_theme_regexp_is_refused(std::string_view pattern)
+{
+    static std::string const pin = "A regexp() in a theme an AI makes must be pinned to one host: start it with ^https://example\\.com/ (dots escaped), and use no | outside parentheses.";
+    if (pattern.size() > MAX_AI_THEME_REGEXP_LENGTH)
+        return "A regexp() in a theme an AI makes is at most " + std::to_string(MAX_AI_THEME_REGEXP_LENGTH) + " characters.";
+    std::string_view rest = pattern;
+    for (std::string_view prefix : { "^https?://", "^https://", "^http://" }) {
+        if (rest.starts_with(prefix)) {
+            rest.remove_prefix(prefix.size());
+            break;
+        }
+    }
+    if (rest.size() == pattern.size())
+        return pin;
+    // The host: letters, digits and hyphens, with escaped dots between them, up to the slash.
+    std::string host;
+    size_t index = 0;
+    for (; index < rest.size() && rest[index] != '/'; ++index) {
+        char c = rest[index];
+        if (c == '\\' && index + 1 < rest.size() && rest[index + 1] == '.') {
+            host += '.';
+            ++index;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+            return pin;
+        host += c;
+    }
+    if (index >= rest.size() || !names_a_site(host))
+        return pin;
+    int depth = 0;
+    for (size_t i = index; i < rest.size(); ++i) {
+        char c = rest[i];
+        if (c == '\\') {
+            if (i + 1 < rest.size() && rest[i + 1] >= '1' && rest[i + 1] <= '9')
+                return std::string("A regexp() in a theme an AI makes has no backreferences.");
+            ++i;
+            continue;
+        }
+        if (c == '(') {
+            if (i + 2 < rest.size() && rest[i + 1] == '?' && (rest[i + 2] == '=' || rest[i + 2] == '!' || rest[i + 2] == '<'))
+                return std::string("A regexp() in a theme an AI makes has no lookarounds.");
+            ++depth;
+        } else if (c == ')') {
+            --depth;
+        } else if (c == '|' && depth <= 0) {
+            return pin;
+        }
+    }
+    return std::nullopt;
+}
+
 // Whether a host names one site: a name with a dot, or localhost.
 static bool names_a_site(std::string_view host)
 {
@@ -260,10 +351,12 @@ std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite kind, std::s
             return every_site;
         return std::nullopt;
     }
+    case AiThemeSite::Regexp:
+        return why_ai_theme_regexp_is_refused(value);
     case AiThemeSite::Other:
         break;
     }
-    return std::string("A theme an AI makes names its sites with domain(), url() or url-prefix(), not regexp().");
+    return std::string("A theme an AI makes names its sites with domain(), url(), url-prefix() or a regexp() pinned to one host.");
 }
 
 // Whether a host is four decimal numbers from 0 to 255, written the one plain way (no leading zeros), that are a

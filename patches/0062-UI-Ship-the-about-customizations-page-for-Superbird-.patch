@@ -1,4 +1,4 @@
-From 2722a325bd5dcadb3cb6f09196b4bb7ba37ba03f Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Caio <16298860+CainCosta@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 01:54:15 -0600
 Subject: [PATCH] UI: Ship the about:customizations page for Superbird's Themes
@@ -7,11 +7,6 @@ Subject: [PATCH] UI: Ship the about:customizations page for Superbird's Themes
 The page's markup lives with the other about pages, and its script and
 style load from about-pages/customizations/, linked in from the overlay
 the way the New Tab page's are.
----
- .../ladybird/about-pages/customizations.html  | 18 ++++++++++++++++++
- UI/cmake/ResourceFiles.cmake                  | 19 +++++++++++++++++++
- 2 files changed, 37 insertions(+)
- create mode 100644 Base/res/ladybird/about-pages/customizations.html
 
 diff --git a/Base/res/ladybird/about-pages/customizations.html b/Base/res/ladybird/about-pages/customizations.html
 new file mode 100644
@@ -88,6 +83,3 @@ index d2c908b7..70c18406 100644
      install(FILES ${WEB_TEMPLATES} DESTINATION "${destination}/ladybird/templates" COMPONENT ${component})
      if (PDFJS_BUILD_FILES)
          install(FILES ${PDFJS_BUILD_FILES} DESTINATION "${destination}/ladybird/pdfjs/build" COMPONENT ${component})
--- 
-2.53.0
-

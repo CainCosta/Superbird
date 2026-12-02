@@ -1,0 +1,970 @@
+/*
+ * Copyright (c) 2026, Superbird contributors.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+// The AI's developer tools: the console, the network, cookies and storage, JavaScript, HTML and layout, the
+// accessibility checks, pictures of an element or of the whole page, pointer input, and the site survey. What needs the
+// page's own process goes through the tab's view in the Hub (Hub/SuperbirdDevTools.h); the rest reads the page's
+// accessibility tree or its HTML.
+
+#include <LibURL/Parser.h>
+#include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/RemoteView.h>
+#include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/AI/AiModule.h>
+#include <UI/Qt/Superbird/Modules/AI/AiService.h>
+#include <UI/Qt/Superbird/Modules/AI/AiText.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/DevLog.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageAudit.h>
+#include <UI/Qt/Tab.h>
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+#    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesModule.h>
+#endif
+
+#include <QBuffer>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QTimer>
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <set>
+
+namespace Superbird {
+
+using namespace Ai;
+namespace Sc = Web::Superbird::SiteCustomization;
+
+static constexpr int DEVTOOLS_TIMEOUT_MS = 10'000;
+static constexpr size_t MAX_HTML_BYTES = 64 * 1024;
+static constexpr int SURVEY_PAGE_TIMEOUT_MS = 15'000;
+static constexpr int SURVEY_SETTLE_MS = 800;
+static constexpr int MAX_SURVEY_PAGES = 6;
+
+static int64_t now_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+struct AiService::DevWatch {
+    ConsoleLog console;
+    NetworkLog network;
+    bool ready { false };
+    std::vector<std::function<void(DevWatch*)>> waiting;
+};
+
+// MARK: The Hub
+
+void AiService::devtools_request(Ladybird::Tab& tab, Json request, std::function<void(std::optional<Json>)> callback)
+{
+    tab.ensure_loaded();
+    auto answered = std::make_shared<bool>(false);
+    auto alive = call_alive();
+    auto finish = [answered, alive, callback](std::optional<Json> answer) {
+        if (*answered)
+            return;
+        *answered = true;
+        if (alive())
+            callback(std::move(answer));
+    };
+    auto serialized = request.serialize();
+    tab.view().superbird_devtools(MUST(String::from_utf8(StringView { serialized.data(), serialized.size() })), [finish](String reply) {
+        finish(Json::parse(to_std(reply)));
+    });
+    QTimer::singleShot(DEVTOOLS_TIMEOUT_MS, this, [finish] { finish(std::nullopt); });
+}
+
+void AiService::watch_tab(Ladybird::Tab& tab, std::function<void(DevWatch*)> callback)
+{
+    tab.ensure_loaded();
+    auto* view = &tab.view();
+    auto*& watch = m_dev_watches[view];
+    if (watch && watch->ready) {
+        callback(watch);
+        return;
+    }
+    if (!watch) {
+        watch = new DevWatch;
+        view->on_superbird_devtools_event = [this, view](String const& text) {
+            auto* watch = m_dev_watches.value(view);
+            auto event = Json::parse(to_std(text));
+            if (!watch || !event)
+                return;
+            auto kind = event->string_at("kind").value_or("");
+            auto id = static_cast<uint64_t>(event->integer_at("id").value_or(0));
+            auto headers_of = [&](Json const* list) {
+                Headers headers;
+                if (list && list->is_array()) {
+                    for (auto const& pair : list->items()) {
+                        if (pair.is_array() && pair.items().size() == 2)
+                            headers.emplace_back(pair.items()[0].as_string(), pair.items()[1].as_string());
+                    }
+                }
+                return headers;
+            };
+            if (kind == "console") {
+                watch->console.add({ event->string_at("level").value_or("log"), event->string_at("text").value_or(""), event->string_at("source").value_or(""), event->integer_at("time").value_or(0) });
+            } else if (kind == "request") {
+                watch->network.start(id, event->string_at("method").value_or("GET"), event->string_at("url").value_or(""), event->string_at("initiator").value_or(""), headers_of(event->find("headers")), event->string_at("body").value_or(""), event->integer_at("time").value_or(now_ms()));
+            } else if (kind == "response") {
+                watch->network.response(id, static_cast<uint32_t>(event->integer_at("status").value_or(0)), headers_of(event->find("headers")));
+            } else if (kind == "body") {
+                watch->network.body(id, event->string_at("chunk").value_or(""));
+            } else if (kind == "finished") {
+                auto size = event->integer_at("size");
+                watch->network.finish(id, size ? std::optional<uint64_t>(static_cast<uint64_t>(*size)) : std::nullopt, event->number_at("duration_ms"), event->string_at("failure").value_or(""));
+            }
+        };
+        connect(view, &QObject::destroyed, this, [this, view] {
+            if (auto* gone = m_dev_watches.take(view))
+                delete gone;
+        });
+    }
+    watch->waiting.push_back(std::move(callback));
+    if (watch->waiting.size() > 1)
+        return;
+    auto request = Json::object();
+    request.set("op", Json::string("watch"));
+    devtools_request(tab, std::move(request), [this, view](std::optional<Json> answer) {
+        auto* watch = m_dev_watches.value(view);
+        if (!watch)
+            return;
+        watch->ready = answer.has_value() && !answer->find("error");
+        auto waiting = std::move(watch->waiting);
+        watch->waiting.clear();
+        for (auto& waiter : waiting)
+            waiter(watch->ready ? watch : nullptr);
+    });
+}
+
+// MARK: Console and network
+
+void AiService::console_logs(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto errors_only = arguments.string_at("level") == "errors";
+    auto clear = arguments.boolean_at("clear").value_or(false);
+    // NB: The page sends what its console printed before Superbird listened, a moment after it starts to.
+    watch_tab(*target->tab, [this, errors_only, clear, done](DevWatch* watch) {
+        if (!watch) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        QTimer::singleShot(300, this, [watch_alive = QPointer<AiService>(this), watch, errors_only, clear, done, alive = call_alive()] {
+            if (!watch_alive || !alive())
+                return;
+            auto text = watch->console.format(errors_only);
+            if (clear)
+                watch->console.clear();
+            done(ToolResult::text(std::move(text)));
+        });
+    });
+}
+
+void AiService::network_log(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto filter = arguments.string_at("filter").value_or("");
+    auto bodies = arguments.boolean_at("include_bodies").value_or(false);
+    watch_tab(*target->tab, [filter, bodies, done](DevWatch* watch) {
+        if (!watch) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        done(ToolResult::text(watch->network.format(filter, bodies)));
+    });
+}
+
+// MARK: Cookies and storage
+
+void AiService::cookies(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto address = arguments.string_at("url").value_or(to_std(target->tab->url().serialize()));
+    // NB: Only the cookies of web pages; an address of the browser's own is not one an AI may see.
+    if (!is_address_available(address) || !(address.starts_with("http://") || address.starts_with("https://"))) {
+        done(ToolResult::error(std::string(ADDRESS_NOT_AVAILABLE)));
+        return;
+    }
+    auto request = Json::object();
+    request.set("op", Json::string("cookies"));
+    request.set("url", Json::string(address));
+    devtools_request(*target->tab, std::move(request), [done](std::optional<Json> answer) {
+        if (!answer || answer->find("error")) {
+            done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        std::vector<CookieFacts> list;
+        if (auto const* cookies = answer->find("cookies"); cookies && cookies->is_array()) {
+            for (auto const& cookie : cookies->items()) {
+                CookieFacts facts;
+                facts.name = cookie.string_at("name").value_or("");
+                facts.value = cookie.string_at("value").value_or("");
+                facts.domain = cookie.string_at("domain").value_or("");
+                facts.path = cookie.string_at("path").value_or("");
+                facts.http_only = cookie.boolean_at("http_only").value_or(false);
+                facts.secure = cookie.boolean_at("secure").value_or(false);
+                facts.same_site = cookie.string_at("same_site").value_or("");
+                facts.expires_seconds = cookie.integer_at("expires");
+                list.push_back(std::move(facts));
+            }
+        }
+        done(ToolResult::text(format_cookies(list)));
+    });
+}
+
+void AiService::storage(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto kind = arguments.string_at("kind").value_or("local");
+    auto request = Json::object();
+    request.set("op", Json::string("storage"));
+    request.set("kind", Json::string(kind));
+    devtools_request(*target->tab, std::move(request), [kind, done](std::optional<Json> answer) {
+        if (!answer || answer->find("error")) {
+            done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        if (auto indexed = answer->string_at("indexeddb")) {
+            done(ToolResult::text(*indexed));
+            return;
+        }
+        std::string text;
+        if (auto const* items = answer->find("items"); items && items->is_array()) {
+            for (auto const& pair : items->items()) {
+                if (pair.is_array() && pair.items().size() == 2)
+                    text += pair.items()[0].as_string() + " = " + pair.items()[1].as_string() + "\n";
+            }
+        }
+        done(ToolResult::text(text.empty() ? "Nothing in " + kind + "Storage for this page." : text));
+    });
+}
+
+// MARK: JavaScript, HTML and layout
+
+// Runs code in the page and calls back with what it gave, as text, or with nothing when the page did not answer.
+static void run_in_page(AiService& service, Ladybird::Tab& tab, std::string code, std::function<void(std::optional<Json>)> callback, std::function<void(Ladybird::Tab&, Json, std::function<void(std::optional<Json>)>)> const& request)
+{
+    (void)service;
+    auto message = Json::object();
+    message.set("op", Json::string("evaluate"));
+    message.set("code", Json::string(std::move(code)));
+    request(tab, std::move(message), std::move(callback));
+}
+
+static std::string value_text(Json const& answer)
+{
+    auto type = answer.string_at("type").value_or("undefined");
+    if (type == "string" || type == "number" || type == "boolean" || type == "bigint")
+        return answer.string_at("text").value_or("");
+    if (type == "object")
+        return answer.string_at("class").value_or("Object") + " " + answer.string_at("preview").value_or("");
+    return type;
+}
+
+void AiService::evaluate(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto code = arguments.string_at("expression").value_or("");
+    QPointer<Ladybird::Tab> tab = target->tab;
+    // NB: Page script can read a password field, so a page with one is refused, as for try_script.
+    fetch_tree(*target->tab, [this, tab, code, done](std::optional<PageTree> page) {
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        if (!page) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        for (auto const& node : page->nodes()) {
+            if (node.is_password) {
+                done(ToolResult::error("This page has a password field, so JavaScript is not run on it. Use read_page, get_html or inspect_page instead."));
+                return;
+            }
+        }
+        run_in_page(*this, *tab, code, [done](std::optional<Json> answer) {
+            if (!answer) {
+                done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+                return;
+            }
+            if (auto error = answer->string_at("error")) {
+                done(ToolResult::error(*error));
+                return;
+            }
+            done(ToolResult::text(cap_text(value_text(*answer), 64 * 1024)));
+        },
+            [this](Ladybird::Tab& tab, Json message, std::function<void(std::optional<Json>)> callback) { devtools_request(tab, std::move(message), std::move(callback)); });
+    });
+}
+
+void AiService::get_html(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto selector = arguments.string_at("selector").value_or("");
+    with_page_inspector(arguments, app_name, [selector](PageInspector& inspector, Done done) {
+        auto answer = inspector.html(selector, MAX_HTML_BYTES);
+        done(answer.error.empty() ? ToolResult::text(std::move(answer.text)) : ToolResult::error(std::move(answer.error)));
+    },
+        std::move(done));
+}
+
+void AiService::layout(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto selector = Json::string(arguments.string_at("selector").value_or("")).serialize();
+    // NB: Superbird's own code, which reads boxes and styles and nothing a field holds, so it runs on any page.
+    auto code = "(() => { try { const all = document.querySelectorAll(" + selector + R"JS(); const e = all[0];
+if (!e) return JSON.stringify({ count: 0 });
+const r = e.getBoundingClientRect(); const c = getComputedStyle(e); const style = {};
+const always = ['display', 'position', 'box-sizing', 'width', 'height'];
+for (const k of ['display', 'position', 'top', 'left', 'right', 'bottom', 'width', 'height', 'min-width', 'max-width', 'margin', 'padding', 'border-width', 'box-sizing', 'overflow-x', 'overflow-y', 'z-index', 'float', 'visibility', 'opacity', 'transform', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-content', 'gap', 'flex', 'align-self', 'order', 'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-auto-flow', 'grid-column', 'grid-row']) {
+  const v = c.getPropertyValue(k);
+  if (always.includes(k) || (v && !['normal', 'none', 'auto', '0px', 'visible', 'static', '1', 'nowrap', 'row', 'stretch', '0'].includes(v))) style[k] = v;
+}
+const parent = e.parentElement ? getComputedStyle(e.parentElement) : null;
+return JSON.stringify({ count: all.length, box: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
+  page_scroll: { x: Math.round(scrollX), y: Math.round(scrollY) }, viewport: { width: innerWidth, height: innerHeight },
+  parent: parent ? { tag: e.parentElement.tagName.toLowerCase(), display: parent.display, position: parent.position } : null,
+  children: e.children.length, style });
+} catch (error) { return JSON.stringify({ error: String(error) }); } })())JS";
+    run_in_page(*this, *target->tab, code, [done](std::optional<Json> answer) {
+        if (!answer || answer->find("error")) {
+            done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        auto result = Json::parse(answer->string_at("text").value_or(""));
+        if (!result) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        if (auto error = result->string_at("error")) {
+            done(ToolResult::error("That selector cannot be used: " + *error));
+            return;
+        }
+        if (result->integer_at("count").value_or(0) == 0) {
+            done(ToolResult::error("Nothing on the page matches that selector."));
+            return;
+        }
+        done(ToolResult::text(result->serialize()));
+    },
+        [this](Ladybird::Tab& tab, Json message, std::function<void(std::optional<Json>)> callback) { devtools_request(tab, std::move(message), std::move(callback)); });
+}
+
+void AiService::accessibility_audit(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    fetch_tree(*target->tab, [done](std::optional<PageTree> page) {
+        if (!page) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        done(ToolResult::text(format_audit(Ai::accessibility_audit(*page))));
+    });
+}
+
+// MARK: Pictures
+
+static std::string png_base64(QImage const& image)
+{
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png.toBase64().toStdString();
+}
+
+void AiService::element_screenshot(Ladybird::Tab& tab, std::string const& ref, bool scrolled, Done done)
+{
+    QPointer<Ladybird::Tab> guarded = &tab;
+    fetch_tree(tab, [this, guarded, ref, scrolled, done](std::optional<PageTree> page) {
+        auto const* node = page && guarded ? page->find_ref(ref) : nullptr;
+        if (!node) {
+            done(ToolResult::error("There is no element " + ref + " on the page now. Read the page again for current refs."));
+            return;
+        }
+        auto& view = guarded->view();
+        bool in_view = node->x >= 0 && node->y >= 0 && node->x + node->width <= view.width() && node->y + node->height <= view.height();
+        if (!in_view && !scrolled) {
+            // NB: The picture is of what shows, so the element is brought into view first.
+            view.perform_accessibility_action(node->id, "scroll_into_view"_string);
+            QTimer::singleShot(400, this, [this, guarded, ref, done, alive = call_alive()] {
+                if (guarded && alive())
+                    element_screenshot(*guarded, ref, true, done);
+            });
+            return;
+        }
+        auto scale = view.device_pixel_ratio() * view.zoom_level();
+        QRect css_box(node->x, node->y, node->width, node->height);
+        QRect box(static_cast<int>(node->x * scale), static_cast<int>(node->y * scale), static_cast<int>(node->width * scale), static_cast<int>(node->height * scale));
+        view.take_frame_snapshot([this, guarded, css_box, box, done](Optional<Gfx::ShareableBitmap> snapshot) {
+            auto const* bitmap = snapshot.has_value() && snapshot->is_valid() ? snapshot->bitmap() : nullptr;
+            if (!bitmap) {
+                if (guarded)
+                    hidden_screenshot(*guarded, css_box, done);
+                else
+                    done(ToolResult::error("The page has nothing to show yet."));
+                return;
+            }
+            QImage image(bitmap->scanline_u8(0), bitmap->width(), bitmap->height(), bitmap->pitch(), QImage::Format_RGB32);
+            auto cropped = box.intersected(image.rect());
+            if (cropped.isEmpty()) {
+                done(ToolResult::error("That element has no visible box."));
+                return;
+            }
+            done(ToolResult::image(png_base64(image.copy(cropped)), "image/png"));
+        });
+    });
+}
+
+void AiService::full_page_screenshot(Ladybird::Tab& tab, Done done)
+{
+    auto request = Json::object();
+    request.set("op", Json::string("document_screenshot"));
+    devtools_request(tab, std::move(request), [done](std::optional<Json> answer) {
+        if (!answer || !answer->string_at("png")) {
+            done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        done(ToolResult::image(*answer->string_at("png"), "image/png"));
+    });
+}
+
+void AiService::hidden_screenshot(Ladybird::Tab& tab, std::optional<QRect> box, Done done)
+{
+    // Where the page is scrolled to and how large it is, to find what shows in the picture of the whole document.
+    auto request = Json::object();
+    request.set("op", Json::string("evaluate"));
+    request.set("code", Json::string("JSON.stringify([scrollX, scrollY, innerWidth, innerHeight, Math.max(document.documentElement.scrollWidth, innerWidth)])"));
+    QPointer<Ladybird::Tab> guarded = &tab;
+    devtools_request(tab, std::move(request), [this, guarded, box, done](std::optional<Json> answer) {
+        auto metrics = answer ? Json::parse(answer->string_at("text").value_or("")) : std::nullopt;
+        if (!guarded || !metrics || !metrics->is_array() || metrics->items().size() != 5) {
+            done(ToolResult::error("The page has nothing to show yet."));
+            return;
+        }
+        auto const& m = metrics->items();
+        QRect css(static_cast<int>(m[0].as_number()), static_cast<int>(m[1].as_number()), static_cast<int>(m[2].as_number()), static_cast<int>(m[3].as_number()));
+        if (box)
+            css = QRect(css.x() + box->x(), css.y() + box->y(), box->width(), box->height());
+        auto document_width = m[4].as_number();
+        auto shot = Json::object();
+        shot.set("op", Json::string("document_screenshot"));
+        devtools_request(*guarded, std::move(shot), [css, document_width, done](std::optional<Json> answer) {
+            auto png = answer ? answer->string_at("png") : std::nullopt;
+            auto image = png ? QImage::fromData(QByteArray::fromBase64(QByteArray::fromStdString(*png)), "PNG") : QImage();
+            if (image.isNull()) {
+                done(ToolResult::error(answer ? answer->string_at("error").value_or("The page has nothing to show yet.") : std::string(PAGE_DID_NOT_ANSWER)));
+                return;
+            }
+            // NB: The document is painted in device pixels, at the scale its width gives.
+            auto scale = document_width > 0 ? image.width() / document_width : 1.0;
+            QRect pixels(static_cast<int>(css.x() * scale), static_cast<int>(css.y() * scale), static_cast<int>(css.width() * scale), static_cast<int>(css.height() * scale));
+            auto cropped = pixels.intersected(image.rect());
+            if (cropped.isEmpty()) {
+                done(ToolResult::error("That part of the page has no visible box."));
+                return;
+            }
+            done(ToolResult::image(png_base64(image.copy(cropped)), "image/png"));
+        });
+    });
+}
+
+// MARK: Pointer
+
+static Web::MouseEvent pointer_event(Web::MouseEvent::Type type, Web::DevicePixelPoint position, Web::UIEvents::MouseButton button, Web::UIEvents::MouseButton buttons, int click_count)
+{
+    return Web::MouseEvent { type, position, Gfx::IntPoint { position.x().value(), position.y().value() }.to_type<Web::DevicePixels>(), button, buttons, Web::UIEvents::KeyModifier::Mod_None, 0, 0, 0, 0, Web::WheelDeltaPrecision::Discrete, Web::ScrollGesturePhase::None, click_count, nullptr };
+}
+
+static Web::UIEvents::MouseButton button_named(std::string const& name)
+{
+    if (name == "right")
+        return Web::UIEvents::MouseButton::Secondary;
+    if (name == "middle")
+        return Web::UIEvents::MouseButton::Middle;
+    return Web::UIEvents::MouseButton::Primary;
+}
+
+// Presses and lets go of a button at a point, once or twice, with the moves in between that a hand makes.
+static void click_at_point(Ladybird::RemoteView& view, Web::DevicePixelPoint point, Web::UIEvents::MouseButton button, int count)
+{
+    view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseMove, point, Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, 0));
+    for (int click = 1; click <= count; ++click) {
+        view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseDown, point, button, button, click));
+        view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseUp, point, button, Web::UIEvents::MouseButton::None, click));
+    }
+}
+
+void AiService::pointer_click(Json const& arguments, std::string const& app_name, bool at_point, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    if (!app_name.empty())
+        mark_driven(*target->tab, app_name);
+    auto button_name = arguments.string_at("button").value_or("left");
+    auto count = static_cast<int>(std::clamp<int64_t>(arguments.integer_at("count").value_or(1), 1, 2));
+    QPointer<Ladybird::Tab> tab = target->tab;
+    auto act = [this, tab, button_name, count, done](double x, double y, std::string const& what) {
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        auto& view = tab->view();
+        auto scale = view.device_pixel_ratio() * view.zoom_level();
+        Web::DevicePixelPoint point { static_cast<int>(x * scale), static_cast<int>(y * scale) };
+        auto click = [tab, point, button_name, count, done, what] {
+            if (!tab) {
+                done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                return;
+            }
+            click_at_point(tab->view(), point, button_named(button_name), count);
+            done(ToolResult::text(std::string(count == 2 ? "Double-clicked " : button_name == "left" ? "Clicked " : button_name == "right" ? "Right-clicked " : "Middle-clicked ") + what + "."));
+        };
+        if (button_name != "right") {
+            click();
+            return;
+        }
+        // NB: A right click is for the page: the browser's menu for it stays closed.
+        auto request = Json::object();
+        request.set("op", Json::string("suppress_context_menus"));
+        request.set("ms", Json::integer(1500));
+        devtools_request(*tab, std::move(request), [click](std::optional<Json>) { click(); });
+    };
+    if (at_point) {
+        auto x = arguments.number_at("x").value_or(-1);
+        auto y = arguments.number_at("y").value_or(-1);
+        auto& view = target->tab->view();
+        if (x < 0 || y < 0 || x > view.width() || y > view.height()) {
+            done(ToolResult::error("That point is outside what the page shows, which is " + std::to_string(view.width()) + " by " + std::to_string(view.height()) + " CSS pixels."));
+            return;
+        }
+        // NB: Whatever is under the point decides, so a point on a password field is refused like typing into one.
+        fetch_tree(*target->tab, [act, x, y, done](std::optional<PageTree> page) {
+            if (!page) {
+                done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+                return;
+            }
+            for (auto const& node : page->nodes()) {
+                if (node.is_password && x >= node.x && x <= node.x + node.width && y >= node.y && y <= node.y + node.height) {
+                    done(ToolResult::error(std::string(PASSWORD_FIELD_REFUSED)));
+                    return;
+                }
+            }
+            act(x, y, "at " + std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y)));
+        });
+        return;
+    }
+    auto ref = arguments.string_at("ref").value_or("");
+    fetch_tree(*target->tab, [act, ref, done](std::optional<PageTree> page) {
+        auto const* node = page ? page->find_ref(ref) : nullptr;
+        if (!node) {
+            done(ToolResult::error(page ? "There is no element " + ref + " on the page now. Read the page again for current refs." : std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        if (node->is_disabled) {
+            done(ToolResult::error("That element is disabled."));
+            return;
+        }
+        act(node->x + node->width / 2.0, node->y + node->height / 2.0, ref);
+    });
+}
+
+void AiService::drag(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto from_ref = arguments.string_at("from_ref").value_or("");
+    auto to_ref = arguments.string_at("to_ref");
+    auto to_x = arguments.number_at("to_x");
+    auto to_y = arguments.number_at("to_y");
+    if (!to_ref && !(to_x && to_y)) {
+        done(ToolResult::error("Give to_ref, or to_x and to_y."));
+        return;
+    }
+    QPointer<Ladybird::Tab> tab = target->tab;
+    fetch_tree(*target->tab, [this, tab, from_ref, to_ref, to_x, to_y, done](std::optional<PageTree> page) {
+        if (!tab || !page) {
+            done(ToolResult::error(std::string(tab ? PAGE_DID_NOT_ANSWER : TAB_NOT_AVAILABLE)));
+            return;
+        }
+        auto const* from = page->find_ref(from_ref);
+        auto const* to = to_ref ? page->find_ref(*to_ref) : nullptr;
+        if (!from || (to_ref && !to)) {
+            done(ToolResult::error("There is no element " + (from ? *to_ref : from_ref) + " on the page now. Read the page again for current refs."));
+            return;
+        }
+        auto& view = tab->view();
+        auto scale = view.device_pixel_ratio() * view.zoom_level();
+        auto point = [scale](double x, double y) { return Web::DevicePixelPoint { static_cast<int>(x * scale), static_cast<int>(y * scale) }; };
+        auto start = point(from->x + from->width / 2.0, from->y + from->height / 2.0);
+        auto end = to ? point(to->x + to->width / 2.0, to->y + to->height / 2.0) : point(*to_x, *to_y);
+        auto primary = Web::UIEvents::MouseButton::Primary;
+        view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseMove, start, Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, 0));
+        view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseDown, start, primary, primary, 1));
+        // NB: In steps, as pages tell a drag from a click by the moves between, and some wait for a few.
+        QPointer<Ladybird::Tab> guarded = tab;
+        auto steps = std::make_shared<int>(0);
+        auto timer = new QTimer(this);
+        timer->setInterval(16);
+        connect(timer, &QTimer::timeout, this, [guarded, steps, start, end, primary, timer, done, alive = call_alive(), from_ref, to_ref] {
+            constexpr int STEPS = 12;
+            if (!guarded || !alive()) {
+                timer->deleteLater();
+                return;
+            }
+            auto& view = guarded->view();
+            auto step = ++*steps;
+            auto x = start.x().value() + (end.x().value() - start.x().value()) * step / STEPS;
+            auto y = start.y().value() + (end.y().value() - start.y().value()) * step / STEPS;
+            Web::DevicePixelPoint at { x, y };
+            view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseMove, at, Web::UIEvents::MouseButton::None, primary, 0));
+            if (step >= STEPS) {
+                view.enqueue_input_event(pointer_event(Web::MouseEvent::Type::MouseUp, end, primary, Web::UIEvents::MouseButton::None, 1));
+                timer->stop();
+                timer->deleteLater();
+                done(ToolResult::text("Dragged " + from_ref + " to " + (to_ref ? *to_ref : std::string("the point")) + "."));
+            }
+        });
+        timer->start();
+    });
+}
+
+// MARK: Survey and scope
+
+Ladybird::Tab* AiService::open_ai_tab(Ladybird::BrowserWindow& window, URL::URL const& url)
+{
+    auto& tab = window.create_new_tab(Web::HTML::ActivateTab::No, Ladybird::BrowserWindow::TabLocation::end());
+    tab.navigate(url);
+#if defined(SUPERBIRD_MODULE_WORKSPACES)
+    auto* module = static_cast<WorkspacesModule*>(window.superbird().module(WorkspacesModule::MODULE_ID));
+    if (module && module->is_active())
+        module->place_in_ai_workspace(tab);
+#endif
+    return &tab;
+}
+
+void AiService::survey_site(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto wanted = static_cast<int>(std::clamp<int64_t>(arguments.integer_at("pages").value_or(MAX_SURVEY_PAGES), 1, MAX_SURVEY_PAGES));
+    auto start_url = to_std(target->tab->url().serialize());
+    auto host = url_host(start_url);
+    if (host.empty()) {
+        done(ToolResult::error("survey_site works on a web page (http or https)."));
+        return;
+    }
+    // The site: the host without a leading www., so www.example.com and shop.example.com are both in example.com.
+    auto site = host.starts_with("www.") ? host.substr(4) : host;
+    QPointer<Ladybird::Tab> tab = target->tab;
+    QPointer<Ladybird::BrowserWindow> window = target->window;
+
+    struct Survey {
+        std::string start_url;
+        std::string site;
+        std::map<std::string, std::vector<std::string>> shapes;
+        std::set<std::string> subdomains;
+        std::vector<std::pair<std::string, std::string>> fingerprints;
+        size_t pending { 0 };
+        bool finished { false };
+    };
+    auto survey = std::make_shared<Survey>();
+    survey->start_url = start_url;
+    survey->site = site;
+
+    auto report = [survey, done]() {
+        if (survey->finished)
+            return;
+        survey->finished = true;
+        std::string text = "Site " + survey->site + ", from " + survey->start_url + "\n\nAddress shapes seen in links:\n";
+        for (auto const& [shape, urls] : survey->shapes) {
+            text += "  " + shape + " (" + std::to_string(urls.size()) + "): ";
+            for (size_t index = 0; index < urls.size() && index < 3; ++index)
+                text += (index ? ", " : "") + urls[index];
+            text += "\n";
+        }
+        text += "\nLayouts of the pages sampled:\n";
+        std::map<std::string, std::vector<std::string>> by_fingerprint;
+        for (auto const& [url, fingerprint] : survey->fingerprints) {
+            text += "- " + url + " (" + url_path_shape(url) + ")\n";
+            for (size_t start = 0; start < fingerprint.size();) {
+                auto end = fingerprint.find('\n', start);
+                text += "    " + fingerprint.substr(start, end - start) + "\n";
+                start = end == std::string::npos ? fingerprint.size() : end + 1;
+            }
+            // NB: The landmarks are the page's chrome; classes on body also tell page kinds apart.
+            by_fingerprint[fingerprint].push_back(url_host(url) + url_path_shape(url));
+        }
+        text += "\nShapes that share a layout:\n";
+        for (auto const& [fingerprint, shapes] : by_fingerprint) {
+            text += "  ";
+            for (size_t index = 0; index < shapes.size(); ++index)
+                text += (index ? " = " : "") + shapes[index];
+            text += "\n";
+        }
+        if (!survey->subdomains.empty()) {
+            text += "\nSubdomains linked:";
+            for (auto const& subdomain : survey->subdomains)
+                text += " " + subdomain;
+            text += "\n";
+            std::map<std::string, std::set<std::string>> landmarks_by_host;
+            for (auto const& [url, fingerprint] : survey->fingerprints) {
+                auto at = fingerprint.find("landmarks:");
+                landmarks_by_host[url_host(url)].insert(at == std::string::npos ? "" : fingerprint.substr(at));
+            }
+            std::set<std::string> chromes;
+            for (auto const& [host, landmarks] : landmarks_by_host)
+                chromes.insert(landmarks.begin(), landmarks.end());
+            text += landmarks_by_host.size() < 2 ? "Their chrome was not compared: no page of another subdomain was sampled.\n"
+                : chromes.size() == 1                ? "The subdomains sampled share the same chrome (landmarks), so domain() may fit.\n"
+                                                     : "The subdomains sampled have different chrome (landmarks), so keep to url-prefix() or a host-pinned regexp().\n";
+        }
+        done(ToolResult::text(std::move(text)));
+    };
+
+    auto read_fingerprint = std::make_shared<std::function<void(Ladybird::Tab&, std::string, std::function<void()>)>>();
+    *read_fingerprint = [this, survey](Ladybird::Tab& page_tab, std::string url, std::function<void()> next) {
+        auto promise = page_tab.view().request_reader_document();
+        auto answered = std::make_shared<bool>(false);
+        promise->when_resolved([survey, url, next, answered](String& html) {
+            if (*answered)
+                return;
+            *answered = true;
+            PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
+            survey->fingerprints.emplace_back(url, inspector.layout_fingerprint());
+            next();
+        });
+        promise->when_rejected([next, answered](Error const&) {
+            if (!*answered) {
+                *answered = true;
+                next();
+            }
+        });
+        QTimer::singleShot(SURVEY_PAGE_TIMEOUT_MS, this, [next, answered] {
+            if (!*answered) {
+                *answered = true;
+                next();
+            }
+        });
+    };
+
+    fetch_tree(*target->tab, [this, tab, window, survey, wanted, read_fingerprint, report, done](std::optional<PageTree> page) {
+        if (!tab || !window || !page) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        std::set<std::string> seen { survey->start_url };
+        for (auto const& node : page->nodes()) {
+            if (node.role != "link" || node.url.empty())
+                continue;
+            auto link_host = url_host(node.url);
+            if (link_host.empty() || !(link_host == survey->site || link_host.ends_with("." + survey->site)))
+                continue;
+            auto url = node.url.substr(0, node.url.find('#'));
+            if (!seen.insert(url).second || !is_address_available(url))
+                continue;
+            if (link_host != url_host(survey->start_url))
+                survey->subdomains.insert(link_host);
+            auto& group = survey->shapes[link_host + url_path_shape(url)];
+            if (group.size() < 20)
+                group.push_back(url);
+        }
+        // One page from each shape in turn, so the sample covers as many kinds of page as it can.
+        std::vector<std::string> sample;
+        for (size_t round = 0; sample.size() < static_cast<size_t>(wanted) && round < 3; ++round) {
+            for (auto const& [shape, urls] : survey->shapes) {
+                if (round < urls.size() && sample.size() < static_cast<size_t>(wanted))
+                    sample.push_back(urls[round]);
+            }
+        }
+        // The page the survey starts from is one of the samples, read as it shows.
+        survey->pending = sample.size() + 1;
+        auto one_done = [survey, report] {
+            if (survey->pending > 0 && --survey->pending == 0)
+                report();
+        };
+        (*read_fingerprint)(*tab, survey->start_url, one_done);
+        for (auto const& url : sample) {
+            auto parsed = URL::Parser::basic_parse(StringView { url.data(), url.size() });
+            if (!parsed.has_value()) {
+                one_done();
+                continue;
+            }
+            QPointer<Ladybird::Tab> opened = open_ai_tab(*window, *parsed);
+            auto close_and_continue = [opened, one_done] {
+                if (opened)
+                    opened->request_close();
+                one_done();
+            };
+            // NB: Waits for the load, then a moment for the page's script to build it, then reads it and closes it.
+            auto started = std::make_shared<QElapsedTimer>();
+            started->start();
+            auto poll = std::make_shared<std::function<void()>>();
+            *poll = [this, opened, url, read_fingerprint, close_and_continue, started, weak_poll = std::weak_ptr(poll), alive = call_alive()] {
+                auto poll = weak_poll.lock();
+                if (!poll)
+                    return;
+                if (!opened || !alive()) {
+                    close_and_continue();
+                    return;
+                }
+                if (opened->is_loading() && started->elapsed() < SURVEY_PAGE_TIMEOUT_MS) {
+                    QTimer::singleShot(250, this, [poll] { (*poll)(); });
+                    return;
+                }
+                QTimer::singleShot(SURVEY_SETTLE_MS, this, [this, opened, url, read_fingerprint, close_and_continue] {
+                    if (!opened || !is_tab_usable(*opened)) {
+                        close_and_continue();
+                        return;
+                    }
+                    (*read_fingerprint)(*opened, url, close_and_continue);
+                });
+            };
+            QTimer::singleShot(500, this, [poll] { (*poll)(); });
+        }
+    });
+}
+
+void AiService::check_scope(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto source = arguments.string_at("source").value_or("");
+    auto kind = Sc::kind_of_source(source);
+    if (!kind) {
+        done(ToolResult::error("That is neither a UserCSS theme (/* ==UserStyle== */) nor a user script (// ==UserScript==)."));
+        return;
+    }
+    auto parsed = Sc::parse(*kind, source);
+    if (!parsed.error.empty()) {
+        done(ToolResult::error(parsed.error));
+        return;
+    }
+    std::vector<std::string> urls;
+    if (auto const* list = arguments.find("urls"); list && list->is_array()) {
+        for (auto const& url : list->items())
+            urls.push_back(url.as_string());
+    }
+    std::vector<QPointer<Ladybird::Tab>> tabs;
+    if (auto const* list = arguments.find("tab_ids"); list && list->is_array()) {
+        for (auto const& id : list->items()) {
+            auto one = Json::object();
+            one.set("tab_id", Json::string(id.as_string()));
+            std::string problem;
+            auto target = resolve_tab(one, problem);
+            if (!target.has_value()) {
+                done(ToolResult::error("Tab " + id.as_string() + ": " + problem));
+                return;
+            }
+            tabs.emplace_back(target->tab);
+            urls.push_back(to_std(target->tab->url().serialize()));
+        }
+    }
+    if (urls.empty()) {
+        done(ToolResult::error("Give urls or tab_ids to check."));
+        return;
+    }
+    std::string text = std::string(*kind == Sc::Kind::Theme ? "Theme" : "Script") + " \"" + parsed.name + "\":\n";
+    for (auto const& url : urls)
+        text += (Sc::applies(parsed, url) ? "  runs on      " : "  does not run ") + url + "\n";
+    // A theme's selectors, counted on the open tabs it runs on.
+    if (*kind != Sc::Kind::Theme || tabs.empty()) {
+        done(ToolResult::text(std::move(text)));
+        return;
+    }
+    auto state = std::make_shared<std::pair<std::string, size_t>>(std::move(text), tabs.size());
+    for (auto const& tab : tabs) {
+        auto url = to_std(tab->url().serialize());
+        std::string css;
+        for (auto const& section : parsed.sections) {
+            bool section_applies = section.patterns.empty();
+            for (auto const& pattern : section.patterns)
+                section_applies |= Sc::applies({ pattern }, {}, url);
+            if (section_applies)
+                css += section.css + "\n";
+        }
+        auto finish_one = [state, done] {
+            if (--state->second == 0)
+                done(ToolResult::text(state->first));
+        };
+        if (css.empty()) {
+            finish_one();
+            continue;
+        }
+        auto selectors = css_rule_selectors(css);
+        auto one = Json::object();
+        one.set("tab_id", Json::string(tab_id_for(*tab)));
+        with_page_inspector(one, app_name, [state, url, selectors](PageInspector& inspector, Done finished) {
+            state->first += "\nOn " + url + ":\n";
+            for (auto const& selector : selectors) {
+                auto count = inspector.count(selector);
+                state->first += "  " + selector + " -> " + (count.error.empty() ? count.text + " elements" : "not counted (" + count.error + ")") + "\n";
+            }
+            finished(ToolResult::text({}));
+        },
+            [finish_one](ToolResult) { finish_one(); });
+    }
+}
+
+// MARK: Dispatch
+
+bool AiService::run_dev_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
+{
+    if (name == "console_logs")
+        console_logs(arguments, app_name, std::move(done));
+    else if (name == "network_log")
+        network_log(arguments, app_name, std::move(done));
+    else if (name == "cookies")
+        cookies(arguments, app_name, std::move(done));
+    else if (name == "storage")
+        storage(arguments, app_name, std::move(done));
+    else if (name == "evaluate")
+        evaluate(arguments, app_name, std::move(done));
+    else if (name == "get_html")
+        get_html(arguments, app_name, std::move(done));
+    else if (name == "layout")
+        layout(arguments, app_name, std::move(done));
+    else if (name == "accessibility_audit")
+        accessibility_audit(arguments, app_name, std::move(done));
+    else if (name == "click_at")
+        pointer_click(arguments, app_name, true, std::move(done));
+    else if (name == "drag")
+        drag(arguments, app_name, std::move(done));
+    else if (name == "survey_site")
+        survey_site(arguments, app_name, std::move(done));
+    else if (name == "check_scope")
+        check_scope(arguments, app_name, std::move(done));
+    else
+        return false;
+    return true;
+}
+
+}

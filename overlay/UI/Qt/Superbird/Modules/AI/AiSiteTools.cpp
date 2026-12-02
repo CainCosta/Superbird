@@ -110,6 +110,8 @@ static std::optional<std::string> why_ai_theme_sites_are_refused(Sc::UrlPattern 
         return why_ai_theme_site_is_refused(AiThemeSite::Url, pattern.value);
     case Sc::PatternKind::UrlPrefix:
         return why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, pattern.value);
+    case Sc::PatternKind::RegexpAnchored:
+        return why_ai_theme_site_is_refused(AiThemeSite::Regexp, pattern.value);
     default:
         return why_ai_theme_site_is_refused(AiThemeSite::Other, pattern.value);
     }

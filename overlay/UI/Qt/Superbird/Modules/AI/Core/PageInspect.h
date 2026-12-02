@@ -44,6 +44,18 @@ public:
     // it; their rules are listed after the page's own.
     Answer declared_style(std::string_view selector, std::string_view properties, std::vector<std::pair<std::string, std::string>> const& extra_sheets = {}) const;
 
+    // The HTML of the first element the selector matches (the whole document when it is empty), cut to `limit` bytes.
+    // What fields hold is left out: the value of an input, the text of a textarea, and the content of a password field,
+    // as is the code of inline scripts, which can hold a page's tokens.
+    Answer html(std::string_view selector, size_t limit) const;
+
+    // What tells one layout of a site from another: the classes of html and body, the ids and roles of the main
+    // landmarks (header, nav, main, aside, footer and their roles), and the data- attributes on html and body.
+    std::string layout_fingerprint() const;
+
+    // How many elements the selector matches, or the words for why it cannot be used.
+    Answer count(std::string_view selector) const;
+
 private:
     std::unique_ptr<Reader::Node> m_document;
 };

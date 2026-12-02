@@ -442,6 +442,10 @@ void outline_element(Node const& element, int level, int depth, std::vector<std:
     line += describe(element);
     if (is_password_field(element)) {
         line += " [password field]";
+    } else if (element.name == "iframe" || element.name == "frame") {
+        // NB: A frame's document is a page of its own, which neither this outline nor read_page goes into.
+        auto src = element.attribute("src");
+        line += " [iframe boundary: its page is not included" + (src && !src->empty() ? "; open " + shorten(std::string(*src), ATTRIBUTE_PREVIEW_LENGTH) + " in a tab to read it" : std::string()) + "]";
     } else {
         // NB: "value" is not on this list, so what a field holds never reaches an AI.
         for (std::string_view name : { "role", "type", "name", "aria-label", "href", "src", "alt", "placeholder", "data-testid" }) {
@@ -633,6 +637,153 @@ PageInspector::Answer PageInspector::outline(std::string_view selector, int dept
     if (lines.size() >= OUTLINE_LINE_LIMIT)
         text += "(cut off; give a narrower selector)\n";
     return { text, {} };
+}
+
+static void escape_html_into(std::string& out, std::string_view text, bool in_attribute)
+{
+    for (char c : text) {
+        if (c == '&')
+            out += "&amp;";
+        else if (c == '<')
+            out += "&lt;";
+        else if (c == '>')
+            out += "&gt;";
+        else if (c == '"' && in_attribute)
+            out += "&quot;";
+        else
+            out += c;
+    }
+}
+
+static bool is_void_element(std::string_view name)
+{
+    for (std::string_view tag : { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" }) {
+        if (name == tag)
+            return true;
+    }
+    return false;
+}
+
+static void serialize_html(Node const& node, std::string& out, size_t limit, int nesting = 0)
+{
+    if (out.size() > limit || nesting > 200)
+        return;
+    if (node.type == Node::Type::Text) {
+        escape_html_into(out, node.text, false);
+        return;
+    }
+    if (node.type == Node::Type::Comment)
+        return;
+    if (node.type == Node::Type::Document) {
+        for (auto const& child : node.children)
+            serialize_html(*child, out, limit, nesting + 1);
+        return;
+    }
+    out += "<" + node.name;
+    for (auto const& [name, value] : node.attributes) {
+        // NB: What a field holds never reaches an AI, whatever the field is.
+        if (name == "value" && (node.name == "input" || node.name == "textarea" || node.name == "select" || node.name == "button"))
+            continue;
+        out += " " + name + "=\"";
+        escape_html_into(out, value, true);
+        out += "\"";
+    }
+    out += ">";
+    if (is_void_element(node.name))
+        return;
+    if (node.name == "textarea" || (node.name == "script" && !node.has_attribute("src"))) {
+        out += node.name == "script" ? "/* inline script left out */" : "";
+    } else if (node.name == "iframe" || node.name == "frame") {
+        out += "<!-- iframe boundary: its page is not included -->";
+    } else {
+        for (auto const& child : node.children)
+            serialize_html(*child, out, limit, nesting + 1);
+    }
+    out += "</" + node.name + ">";
+}
+
+PageInspector::Answer PageInspector::html(std::string_view selector, size_t limit) const
+{
+    Node const* start = m_document.get();
+    if (!trim(selector).empty()) {
+        std::string error;
+        auto list = parse_selector_list(selector, error);
+        if (!list)
+            return { {}, error };
+        start = find_first_match(*m_document, *list);
+        if (!start)
+            return { {}, "Nothing on the page matches " + std::string(selector) + "." };
+    }
+    std::string out;
+    serialize_html(*start, out, limit);
+    if (out.size() > limit)
+        out = shorten(std::move(out), limit) + "\n(cut off; give a narrower selector)";
+    return { out, {} };
+}
+
+std::string PageInspector::layout_fingerprint() const
+{
+    std::string text;
+    auto add_element = [&](Node const* element, std::string_view label) {
+        if (!element)
+            return;
+        text += std::string(label) + ":";
+        if (auto classes = element->attribute("class"); classes && !trim(*classes).empty())
+            text += " class=\"" + shorten(trim(*classes), 200) + "\"";
+        size_t data_count = 0;
+        for (auto const& [name, value] : element->attributes) {
+            if (name.starts_with("data-") && data_count++ < 6)
+                text += " " + name + "=\"" + shorten(value, 40) + "\"";
+        }
+        text += "\n";
+    };
+    add_element(m_document->find_first("html"), "html");
+    add_element(m_document->find_first("body"), "body");
+    std::vector<std::string> landmarks;
+    auto visit = [&](auto&& self, Node const& node, int nesting) -> void {
+        if (landmarks.size() >= 12 || nesting > 60)
+            return;
+        if (node.is_element()) {
+            auto role = node.attribute("role");
+            bool is_landmark = node.name == "header" || node.name == "nav" || node.name == "main" || node.name == "aside" || node.name == "footer"
+                || (role && (*role == "banner" || *role == "navigation" || *role == "main" || *role == "complementary" || *role == "contentinfo"));
+            if (is_landmark) {
+                auto line = node.name;
+                if (role && !role->empty())
+                    line += "[role=" + std::string(*role) + "]";
+                if (auto id = node.attribute("id"); id && !id->empty())
+                    line += "#" + std::string(*id);
+                landmarks.push_back(line);
+            }
+        }
+        for (auto const& child : node.children)
+            self(self, *child, nesting + 1);
+    };
+    visit(visit, *m_document, 0);
+    text += "landmarks:";
+    for (auto const& landmark : landmarks)
+        text += " " + landmark;
+    text += "\n";
+    return text;
+}
+
+PageInspector::Answer PageInspector::count(std::string_view selector) const
+{
+    std::string error;
+    auto list = parse_selector_list(selector, error);
+    if (!list)
+        return { {}, error };
+    size_t matches = 0;
+    auto visit = [&](auto&& self, Node const& node, int nesting) -> void {
+        if (nesting > 200)
+            return;
+        if (node.is_element() && matches_any(node, *list))
+            ++matches;
+        for (auto const& child : node.children)
+            self(self, *child, nesting + 1);
+    };
+    visit(visit, *m_document, 0);
+    return { std::to_string(matches), {} };
 }
 
 PageInspector::Answer PageInspector::declared_style(std::string_view selector, std::string_view properties, std::vector<std::pair<std::string, std::string>> const& extra_sheets) const

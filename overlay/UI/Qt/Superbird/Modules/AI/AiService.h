@@ -9,6 +9,7 @@
 #include <AK/Optional.h>
 #include <AK/Types.h>
 #include <AK/kmalloc.h>
+#include <LibURL/Forward.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
@@ -19,6 +20,7 @@
 #include <LibWeb/Superbird/SiteCustomization.h>
 
 #include <QHash>
+#include <QRect>
 #include <QObject>
 #include <QPointer>
 
@@ -122,6 +124,33 @@ private:
     // looking at: an AI never switches their workspace for them.
     void bring_forward_unless_ai(Ladybird::BrowserWindow&, Ladybird::Tab&);
 
+    // The developer tools, in AiDevTools.cpp. False when the name is not one of them.
+    bool run_dev_tool(std::string const& name, Json const&, std::string const& app_name, Done);
+    // Sends a request to the tab's view in the Hub (see Hub/SuperbirdDevTools.h) and calls back with its answer, or
+    // with nothing when the page did not answer in time or the call ended.
+    void devtools_request(Ladybird::Tab&, Json request, std::function<void(std::optional<Json>)>);
+    struct DevWatch;
+    // Starts listening to the tab's console and network, the first time, and calls back once the page does.
+    void watch_tab(Ladybird::Tab&, std::function<void(DevWatch*)>);
+    void console_logs(Json const&, std::string const& app_name, Done);
+    void network_log(Json const&, std::string const& app_name, Done);
+    void cookies(Json const&, std::string const& app_name, Done);
+    void storage(Json const&, std::string const& app_name, Done);
+    void evaluate(Json const&, std::string const& app_name, Done);
+    void get_html(Json const&, std::string const& app_name, Done);
+    void layout(Json const&, std::string const& app_name, Done);
+    void accessibility_audit(Json const&, std::string const& app_name, Done);
+    void element_screenshot(Ladybird::Tab&, std::string const& ref, bool scrolled, Done);
+    void full_page_screenshot(Ladybird::Tab&, Done);
+    // A picture of what a tab that is not showing would show, or of a box of it in CSS pixels, painted by the page.
+    void hidden_screenshot(Ladybird::Tab&, std::optional<QRect> box, Done);
+    void pointer_click(Json const&, std::string const& app_name, bool at_point, Done);
+    void drag(Json const&, std::string const& app_name, Done);
+    void survey_site(Json const&, std::string const& app_name, Done);
+    void check_scope(Json const&, std::string const& app_name, Done);
+    // Opens a tab for the AI's own use, in the AI workspace when there is one, in the background otherwise.
+    Ladybird::Tab* open_ai_tab(Ladybird::BrowserWindow&, URL::URL const&);
+
     // The site tools, in AiSiteTools.cpp. Nothing when the name is not one of them.
     bool run_site_tool(std::string const& name, Json const&, std::string const& app_name, Done);
     void list_customizations(Json const&, Done);
@@ -193,6 +222,7 @@ private:
 
     struct ViewState;
     QHash<Ladybird::RemoteView*, ViewState*> m_view_states;
+    QHash<Ladybird::RemoteView*, DevWatch*> m_dev_watches;
 };
 
 }

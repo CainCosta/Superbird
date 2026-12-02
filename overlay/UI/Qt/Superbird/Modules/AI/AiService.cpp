@@ -891,10 +891,23 @@ void AiService::screenshot(Json const& arguments, std::string const& app_name, D
         return;
     mark_driven(*target->tab, app_name);
     target->tab->ensure_loaded();
-    target->tab->view().take_frame_snapshot([done](Optional<Gfx::ShareableBitmap> snapshot) {
+    if (arguments.boolean_at("full_page").value_or(false)) {
+        full_page_screenshot(*target->tab, std::move(done));
+        return;
+    }
+    if (auto ref = arguments.string_at("ref")) {
+        element_screenshot(*target->tab, *ref, false, std::move(done));
+        return;
+    }
+    QPointer<Ladybird::Tab> tab = target->tab;
+    target->tab->view().take_frame_snapshot([this, tab, done](Optional<Gfx::ShareableBitmap> snapshot) {
         auto const* bitmap = snapshot.has_value() && snapshot->is_valid() ? snapshot->bitmap() : nullptr;
         if (!bitmap) {
-            done(ToolResult::error("The page has nothing to show yet."));
+            // NB: A tab that is not showing, such as one in the AI workspace, has no frame; the page paints one.
+            if (tab)
+                hidden_screenshot(*tab, std::nullopt, done);
+            else
+                done(ToolResult::error("The page has nothing to show yet."));
             return;
         }
         QImage image(bitmap->scanline_u8(0), bitmap->width(), bitmap->height(), bitmap->pitch(), QImage::Format_RGB32);
@@ -1004,6 +1017,11 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
         auto& view = tab->view();
         auto id = node->id;
         if (tool == "click") {
+            // NB: A plain click goes through the accessibility tree; another button or a double click is a real one.
+            if (arguments.string_at("button").value_or("left") != "left" || arguments.integer_at("count").value_or(1) != 1) {
+                pointer_click(arguments, {}, false, done);
+                return;
+            }
             if (node->is_disabled) {
                 done(ToolResult::error("That element is disabled."));
                 return;
@@ -1099,7 +1117,26 @@ void AiService::send_key(Ladybird::Tab& tab, KeyPress const& press)
         key = character.toUpper().unicode();
         text = press.shift ? QString(character.toUpper()) : QString(character);
     }
-    auto modifiers = press.shift ? Qt::ShiftModifier : Qt::NoModifier;
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
+    if (press.shift)
+        modifiers |= Qt::ShiftModifier;
+    if (press.alt)
+        modifiers |= Qt::AltModifier;
+    // NB: Qt names the Mac's Command key Control, and its Control key Meta.
+#if defined(Q_OS_MACOS)
+    if (press.ctrl)
+        modifiers |= Qt::MetaModifier;
+    if (press.meta)
+        modifiers |= Qt::ControlModifier;
+#else
+    if (press.ctrl)
+        modifiers |= Qt::ControlModifier;
+    if (press.meta)
+        modifiers |= Qt::MetaModifier;
+#endif
+    // A shortcut types nothing.
+    if (press.ctrl || press.meta || press.alt)
+        text.clear();
     auto& view = tab.view();
     QKeyEvent down(QEvent::KeyPress, key, modifiers, text);
     QApplication::sendEvent(&view, &down);
@@ -1114,7 +1151,7 @@ void AiService::press_key(Json const& arguments, std::string const& app_name, Do
         return;
     auto press = parse_key_press(arguments.string_at("key").value_or(""));
     if (!press) {
-        done(ToolResult::error("That is not a key Superbird presses. Use a name such as Enter, Tab, Escape, ArrowDown or PageDown, or a single character, with Shift+ in front if needed."));
+        done(ToolResult::error("That is not a key Superbird presses. Use a name such as Enter, Tab, Escape, ArrowDown or PageDown, or a single character, with Shift+, Ctrl+, Alt+ or Meta+ in front if needed."));
         return;
     }
     mark_driven(*target->tab, app_name);
@@ -1135,7 +1172,7 @@ void AiService::press_key(Json const& arguments, std::string const& app_name, Do
             return;
         }
         send_key(*tab, press);
-        done(ToolResult::text("Pressed " + std::string(press.shift ? "Shift+" : "") + press.key + "."));
+        done(ToolResult::text("Pressed " + describe_key_press(press) + "."));
     });
 }
 
@@ -1253,6 +1290,8 @@ void AiService::run_tool(std::string const& name, Json const& arguments, std::st
         handle_dialog(arguments, app_name, std::move(done));
     else if (name == "show_ai_workspace")
         show_ai_workspace(std::move(done));
+    else if (run_dev_tool(name, arguments, app_name, done))
+        return;
     else if (run_site_tool(name, arguments, app_name, done))
         return;
     else
