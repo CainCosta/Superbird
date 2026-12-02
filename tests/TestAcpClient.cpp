@@ -9,9 +9,9 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <cstdlib>
 #include <set>
 
 using namespace Superbird::Ai;

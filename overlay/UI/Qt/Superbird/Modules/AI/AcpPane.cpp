@@ -160,7 +160,6 @@ Json browser_connection()
     return Json::array({ std::move(server) });
 }
 
-
 // A small icon drawn on a 16-point grid in the given color: a chevron, the three dots of a menu, the arrow of "Follow
 // me", or the plus of "New".
 enum class PaneIcon {
