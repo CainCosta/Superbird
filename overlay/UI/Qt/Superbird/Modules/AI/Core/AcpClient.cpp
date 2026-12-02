@@ -856,7 +856,7 @@ bool path_is_agent_setup(std::string_view path, std::string_view folder)
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
         if (first && (lower == "agents.md" || lower == "agents.override.md" || lower == "claude.md" || lower == "claude.local.md"))
             return true;
-        if (name.starts_with(".") && name != "." )
+        if (name.starts_with(".") && name != ".")
             return true;
         first = false;
     }

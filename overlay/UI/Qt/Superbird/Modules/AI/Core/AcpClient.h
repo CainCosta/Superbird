@@ -190,7 +190,15 @@ public:
     bool is_asking(std::string const& key) const;
 
 private:
-    enum class Pending : uint8_t { Initialize, NewSession, LoadSession, SignIn, SetMode, ModeBack, SetConfig, Prompt, Close };
+    enum class Pending : uint8_t { Initialize,
+        NewSession,
+        LoadSession,
+        SignIn,
+        SetMode,
+        ModeBack,
+        SetConfig,
+        Prompt,
+        Close };
 
     struct Permission {
         Json id;

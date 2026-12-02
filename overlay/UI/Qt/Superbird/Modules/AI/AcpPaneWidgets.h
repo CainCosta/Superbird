@@ -53,7 +53,7 @@ private:
 // The orb, centered, over a faint glow of the accent.
 class OrbStage final : public QWidget {
 public:
-    static constexpr int ORB_SIZE = 120;
+    static constexpr int ORB_SIZE = 88;
 
     explicit OrbStage(QWidget* parent = nullptr);
 

@@ -5,11 +5,13 @@
  */
 
 #include <AK/Array.h>
+#include <LibURL/Parser.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
@@ -18,6 +20,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 #if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
@@ -46,6 +49,8 @@
 #include <QSaveFile>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace Superbird {
 
@@ -389,6 +394,51 @@ void AiModule::on_active_tab_changed(Ladybird::Tab*)
     // NB: Themes and Scripts tells of the new tab itself once followed; this covers the first tab, which comes before.
     follow_site_customizations();
     update_pane_look();
+    follow_current_site();
+}
+
+// The site a tab is on, as the AI pane keeps conversations: its registrable domain (outlook.com for outlook.live.com),
+// its host when it has none (localhost), or Superbird's own pages for every page that is not on the web.
+static std::string site_of_tab(Ladybird::Tab* tab)
+{
+    if (!tab || !tab->is_loaded())
+        return std::string(Ai::BROWSER_SITE);
+    auto url = tab->url();
+    if ((url.scheme() != "http"sv && url.scheme() != "https"sv) || !url.host().has_value())
+        return std::string(Ai::BROWSER_SITE);
+    std::string site;
+    if (auto domain = url.host()->registrable_domain(); domain.has_value())
+        site = to_std_string(*domain);
+    else
+        site = to_std_string(url.serialized_host());
+    std::transform(site.begin(), site.end(), site.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+    if (Ai::site_notes_path(site).empty())
+        return std::string(Ai::BROWSER_SITE);
+    return site;
+}
+
+void AiModule::follow_current_site()
+{
+    auto* tab = m_window.current_tab();
+    if (tab != m_site_tab.data()) {
+        QObject::disconnect(m_site_title_connection);
+        QObject::disconnect(m_site_loading_connection);
+        QObject::disconnect(m_site_icon_connection);
+        m_site_tab = tab;
+        // NB: A tab that goes to another site changes its title and its icon, and starts and ends loading.
+        if (tab) {
+            m_site_title_connection = QObject::connect(tab, &Ladybird::Tab::title_changed, &m_window, [this](int, QString const&) { update_pane_site(); });
+            m_site_loading_connection = QObject::connect(tab, &Ladybird::Tab::loading_changed, &m_window, [this] { update_pane_site(); });
+            m_site_icon_connection = QObject::connect(tab, &Ladybird::Tab::favicon_changed, &m_window, [this](int, QIcon const&) { update_pane_site(); });
+        }
+    }
+    update_pane_site();
+}
+
+void AiModule::update_pane_site()
+{
+    if (auto* pane = static_cast<AcpPane*>(m_pane.data()))
+        pane->set_site(site_of_tab(m_window.current_tab()));
 }
 
 void AiModule::follow_site_customizations()
@@ -505,8 +555,36 @@ void AiModule::toggle_pane()
         update_pane_button();
         return;
     }
-    auto* pane = new AcpPane;
+    AcpPane::Window hooks;
+    hooks.site_icon = [this](std::string const& site) -> QIcon {
+        QIcon icon;
+        m_window.for_each_tab([&](Ladybird::Tab& tab) {
+            if (icon.isNull() && site_of_tab(&tab) == site)
+                icon = tab.favicon();
+        });
+        return icon;
+    };
+    hooks.go_to_site = [this](std::string const& site) {
+        for (int index = 0; index < m_window.tab_count(); ++index) {
+            if (site_of_tab(m_window.tab_at(index)) == site) {
+                m_window.activate_tab(index);
+                return true;
+            }
+        }
+        // NB: With no tab of the site left, the site opens in a new one.
+        if (site == Ai::BROWSER_SITE)
+            return false;
+        auto url = URL::Parser::basic_parse(MUST(String::formatted("https://{}/", StringView { site.data(), site.size() })));
+        if (!url.has_value())
+            return false;
+        m_window.new_tab_from_url(*url, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());
+        return true;
+    };
+    hooks.marked_site_changed = [this] { m_window.superbird().tab_markers_changed(); };
+    auto* pane = new AcpPane(std::move(hooks));
     m_pane = pane;
+    pane->set_site(site_of_tab(m_window.current_tab()));
+    follow_current_site();
 #if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
     // The top of the pane: the themes and scripts of the current tab's site, which Themes and Scripts keeps up to date.
     if (auto* site_customizations = static_cast<SiteCustomizationsModule*>(m_window.superbird().module(SiteCustomizationsModule::MODULE_ID))) {
@@ -523,7 +601,15 @@ void AiModule::toggle_pane()
 
 Optional<u32> AiModule::tab_marker_rgb(Ladybird::Tab& tab) const
 {
-    return AiService::the().marker_for(tab);
+    if (auto marker = AiService::the().marker_for(tab); marker.has_value())
+        return marker;
+    // The tabs of the site a conversation belongs to, while it follows the person elsewhere or as it goes back home.
+    if (auto* pane = static_cast<AcpPane*>(m_pane.data()); pane && !pane->isHidden()) {
+        auto marked = pane->marked_site();
+        if (!marked.empty() && marked != Ai::BROWSER_SITE && site_of_tab(&tab) == marked)
+            return Ladybird::Theme::accent().rgb() & 0xffffff;
+    }
+    return {};
 }
 
 // The setting that goes in an app's list of connections to start superbird-mcp.
