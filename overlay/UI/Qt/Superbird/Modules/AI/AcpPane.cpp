@@ -1848,7 +1848,7 @@ private:
         //     that session's markers, and the pane's agent would then run as its child: tied to that session, with its
         //     tools and connectors. The pane's agent starts as a session of its own.
         for (auto const& name : environment.keys()) {
-            if (name == "CLAUDECODE" || name.startsWith("CLAUDE_CODE_") || name.startsWith("CLAUDE_AGENT_SDK_"))
+            if (name == "CLAUDECODE" || name == "CLAUDE_PID" || name == "CLAUDE_EFFORT" || name.startsWith("CLAUDE_CODE_") || name.startsWith("CLAUDE_AGENT_SDK_"))
                 environment.remove(name);
         }
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
