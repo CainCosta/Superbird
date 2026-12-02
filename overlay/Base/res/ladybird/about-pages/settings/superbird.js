@@ -325,9 +325,10 @@ const ensureSuperbirdStyles = () => {
             gap: 8px;
             width: 280px;
             max-width: 50%;
-            flex-shrink: 1;
+            flex-shrink: 0;
         }
-        .superbird-option-group .superbird-text {
+        /* NB: Outranks the settings page's ".inline-container input[type=text]", which makes a field half its row. */
+        .inline-container .superbird-option-group input.superbird-text {
             width: 100%;
             max-width: none;
         }
@@ -336,6 +337,9 @@ const ensureSuperbirdStyles = () => {
             flex-wrap: wrap;
             justify-content: flex-end;
             gap: 8px;
+        }
+        .superbird-option-buttons button {
+            white-space: nowrap;
         }
         .superbird-slider {
             display: flex;
