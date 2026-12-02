@@ -531,7 +531,10 @@ bool path_is_agent_setup(std::string_view path, std::string_view folder)
     bool first = true;
     for (auto const& part : relative) {
         auto name = part.string();
-        if (first && (name == "AGENTS.md" || name == "CLAUDE.md"))
+        // NB: Without regard to case, as the Mac's disks find CLAUDE.md under claude.md too.
+        auto lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+        if (first && (lower == "agents.md" || lower == "claude.md"))
             return true;
         if (name.starts_with(".") && name != "." )
             return true;

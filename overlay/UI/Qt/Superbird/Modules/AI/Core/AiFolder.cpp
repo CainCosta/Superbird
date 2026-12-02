@@ -46,8 +46,28 @@ std::string resolve_ai_folder(std::string_view chosen, std::string_view home, st
         return default_folder;
     // NB: Agents use the AI folder's files without asking, so it is never the whole disk, the home folder or a folder
     //     that holds it, or a path with .. in it that could climb to one.
-    auto home_folder = without_trailing_slashes(std::string(home));
-    if (folder == "/" || folder == home_folder || home_folder.starts_with(folder + "/") || folder.find("/..") != std::string::npos || folder.find("/./") != std::string::npos || folder.ends_with("/."))
+    // NB: Compared without doubled slashes and without regard to case, as the Mac's disks find /Users under /users.
+    auto normal = [](std::string path) {
+        std::string result;
+        for (char c : path) {
+            if (c == '/' && !result.empty() && result.back() == '/')
+                continue;
+            result += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+        return without_trailing_slashes(result);
+    };
+    for (size_t start = 0; start < folder.size();) {
+        auto end = folder.find('/', start);
+        if (end == std::string::npos)
+            end = folder.size();
+        auto part = std::string_view(folder).substr(start, end - start);
+        if (part == "." || part == "..")
+            return default_folder;
+        start = end + 1;
+    }
+    auto checked = normal(folder);
+    auto home_folder = normal(std::string(home));
+    if (checked == "/" || checked == home_folder || home_folder.starts_with(checked + "/"))
         return default_folder;
     return folder;
 }
