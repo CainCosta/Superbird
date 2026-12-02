@@ -1328,11 +1328,13 @@ private:
             conversation.answering = -1;
             conversation.view = -1;
             conversation.titles.clear();
-            // NB: Messages that wait are kept, and go once the conversation is open.
+            // NB: Messages that wait are kept, and go once the conversation is open; they move out of what comes back
+            //     if it cannot be loaded, which takes them again from the turns.
             for (auto& turn : conversation.before_load) {
                 if (turn.waiting)
-                    conversation.turns.push_back(turn);
+                    conversation.turns.push_back(std::move(turn));
             }
+            std::erase_if(conversation.before_load, [](Turn const& turn) { return turn.waiting; });
         }
         m_client->open_session(key, std::move(setup));
     }

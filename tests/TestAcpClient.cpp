@@ -528,6 +528,18 @@ void test_stays_in_the_mode_that_asks()
     // An edit with no input shows the files it names.
     h.client.receive_line(R"({"jsonrpc":"2.0","id":21,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"Editing files","locations":[{"path":"/p/a.txt"}]},"options":[]}})");
     EXPECT(h.events.permissions.back().detail.starts_with("/p/a.txt\n"));
+
+    // An agent that will not go back to the mode that asks may run commands unasked in any conversation: it is stopped.
+    Harness stays;
+    stays.client.start("/p", browser_server());
+    stays.reply(stays.last_id(), R"({"protocolVersion":1})");
+    stays.reply(stays.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
+    stays.client.send_prompt("site", "Hi");
+    stays.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}}})");
+    auto mode_back = stays.sent[stays.sent.size() - 2];
+    EXPECT(mode_back.string_at("method") == "session/set_mode");
+    stays.reply_error(*mode_back.integer_at("id"), -32603, "No");
+    EXPECT(stays.client.state() == AcpClient::State::Failed);
 }
 
 void test_agents()

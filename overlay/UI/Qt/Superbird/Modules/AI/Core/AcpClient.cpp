@@ -676,12 +676,14 @@ void AcpClient::handle_session_response(Pending kind, Session& session, Json con
         if (error)
             m_events.on_problem(key, "The agent kept its model or effort: " + error_text(message));
         return;
-    // NB: A conversation that cannot be kept in the mode that asks first is closed; the next message opens it again,
-    //     in that mode, and the agent's other conversations go on.
+    // NB: An agent that left the mode that asks first and will not go back may run commands without asking in any of
+    //     its conversations, so the whole agent is stopped.
     case Pending::ModeBack:
         if (error)
-            drop_session(session, "The agent did not go back to the mode that asks before commands, so this conversation was closed. Your next message opens it again.");
+            fail("The agent did not go back to the mode that asks before commands, so it was stopped.");
         return;
+    // NB: A conversation that never got the mode that asks first has run nothing; it is closed on its own, the next
+    //     message opens it again, and the agent's other conversations go on.
     case Pending::SetMode:
         if (session.state != SessionState::Opening)
             return;
