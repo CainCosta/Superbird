@@ -115,7 +115,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 
 static constexpr std::string_view OVERVIEW = R"SKILL(Superbird keeps per-site themes (CSS) and user scripts (JavaScript) and applies them every time the person visits a matching site. Two skills explain how to make them well; read the one that fits before you start:
 - make-a-theme: restyle a site. Themes save without asking.
-- make-a-script: change what a site does. The person must allow each script in Superbird before it is saved or switched on.
+- make-a-script: change what a site does, when CSS cannot. A saved script runs right away; the person can switch it off in Themes and Scripts.
 Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; set_enabled switches an item on or off. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
 
 std::vector<Skill> const& skills()
