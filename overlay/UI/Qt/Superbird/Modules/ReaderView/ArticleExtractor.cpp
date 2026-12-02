@@ -40,6 +40,11 @@ std::string lowercase(std::string_view input)
     return result;
 }
 
+constexpr bool is_html_whitespace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
 bool contains(std::string_view haystack, std::string_view needle)
 {
     return haystack.find(needle) != std::string_view::npos;
@@ -47,10 +52,9 @@ bool contains(std::string_view haystack, std::string_view needle)
 
 std::string_view trim(std::string_view text)
 {
-    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
-    while (!text.empty() && is_space(text.front()))
+    while (!text.empty() && is_html_whitespace(text.front()))
         text.remove_prefix(1);
-    while (!text.empty() && is_space(text.back()))
+    while (!text.empty() && is_html_whitespace(text.back()))
         text.remove_suffix(1);
     return text;
 }
@@ -155,6 +159,12 @@ bool is_block_level(std::string_view tag)
     return std::find(std::begin(tags), std::end(tags), tag) != std::end(tags);
 }
 
+// Chrome, hidden and unlikely regions, which scoring, serialization and the readerable check skip.
+bool is_unlikely_or_hidden(Node const& node)
+{
+    return is_never_content(node.name) || is_hidden(node) || has_chrome_role(node) || is_unlikely_candidate(node);
+}
+
 // ---- Words & reading time ----
 
 uint32_t decode_utf8(std::string_view text, size_t& index)
@@ -232,6 +242,7 @@ public:
         }
 
         article.title = resolve_title();
+        m_lowercase_title = lowercase(article.title);
         article.byline = find_byline(*body);
         article.site_name = resolve_site_name();
         article.excerpt = m_meta_description;
@@ -314,7 +325,7 @@ private:
         for (auto const& child : node.children) {
             if (!child->is_element())
                 continue;
-            if (is_never_content(child->name) || is_hidden(*child) || has_chrome_role(*child) || is_unlikely_candidate(*child)) {
+            if (is_unlikely_or_hidden(*child)) {
                 m_removed.insert(child.get());
                 continue;
             }
@@ -329,8 +340,7 @@ private:
         std::string collapsed;
         bool last_space = true;
         for (auto c : raw) {
-            bool space = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-            if (space) {
+            if (is_html_whitespace(c)) {
                 if (!last_space)
                     collapsed.push_back(' ');
                 last_space = true;
@@ -374,7 +384,11 @@ private:
 
     double link_density(Node const& node) const
     {
-        auto text_length = inner_text(node).size();
+        return link_density(node, inner_text(node).size());
+    }
+
+    double link_density(Node const& node, size_t text_length) const
+    {
         if (text_length == 0)
             return 0;
         return std::min(1.0, static_cast<double>(link_text_length(node)) / static_cast<double>(text_length));
@@ -466,16 +480,14 @@ private:
     std::vector<Node const*> gather_with_siblings(Node const& top)
     {
         auto const* parent = top.parent;
-        std::vector<Node const*> nodes;
-        if (!parent) {
-            nodes.push_back(&top);
-            return nodes;
-        }
+        if (!parent)
+            return { &top };
 
         auto top_score = m_final_scores[&top];
         auto threshold = std::max(10.0, top_score * 0.2);
         auto top_class = top.attribute("class").value_or("");
 
+        std::vector<Node const*> nodes;
         for (auto const& sibling : parent->children) {
             if (sibling.get() == &top) {
                 nodes.push_back(&top);
@@ -492,7 +504,7 @@ private:
             }
             if (sibling->is_element("p")) {
                 auto text = inner_text(*sibling);
-                auto density = link_density(*sibling);
+                auto density = link_density(*sibling, text.size());
                 if ((text.size() > 80 && density < 0.25) || (!text.empty() && text.size() <= 80 && density == 0 && contains(text, ". ")))
                     nodes.push_back(sibling.get());
             }
@@ -655,8 +667,7 @@ private:
         if (node.type == Node::Type::Comment)
             return;
         if (node.type == Node::Type::Document) {
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             return;
         }
         if (is_removed(node))
@@ -665,7 +676,7 @@ private:
         // The title already heads the page; drop a heading that repeats it.
         if ((node.is_element("h1") || node.is_element("h2")) && !m_dropped_title_heading) {
             auto text = node.text_content();
-            if (!text.empty() && lowercase(text) == lowercase(resolve_title_cached())) {
+            if (!text.empty() && lowercase(text) == m_lowercase_title) {
                 m_dropped_title_heading = true;
                 return;
             }
@@ -680,13 +691,11 @@ private:
         case Treatment::Drop:
             return;
         case Treatment::Unwrap:
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             return;
         case Treatment::UnwrapAsBlock:
             out += "<div>";
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             out += "</div>";
             return;
         case Treatment::Keep:
@@ -699,8 +708,7 @@ private:
             std::optional<std::string> safe = href.has_value() ? safe_link_url(m_base_url, *href) : std::nullopt;
             if (!safe.has_value()) {
                 // A link to somewhere Reader View won't go keeps its words but not its target.
-                for (auto const& child : node.children)
-                    serialize(*child, out, depth + 1, false);
+                serialize_children(node, out, depth);
                 return;
             }
             attributes += " href=\"" + escape_html_attribute(*safe) + "\"";
@@ -762,16 +770,14 @@ private:
         out += "<" + tag + attributes + ">";
         if (is_void_element(tag))
             return;
-        for (auto const& child : node.children)
-            serialize(*child, out, depth + 1, false);
+        serialize_children(node, out, depth);
         out += "</" + tag + ">";
     }
 
-    std::string const& resolve_title_cached()
+    void serialize_children(Node const& node, std::string& out, size_t depth)
     {
-        if (!m_title_cache.has_value())
-            m_title_cache = resolve_title();
-        return *m_title_cache;
+        for (auto const& child : node.children)
+            serialize(*child, out, depth + 1, false);
     }
 
     std::unique_ptr<Node> m_document;
@@ -785,14 +791,10 @@ private:
     std::unordered_set<Node const*> m_removed;
     std::unordered_map<Node const*, double> m_scores;
     std::unordered_map<Node const*, double> m_final_scores;
-    std::optional<std::string> m_title_cache;
+    // The resolved title, lowercased, set before serialization.
+    std::string m_lowercase_title;
     bool m_dropped_title_heading { false };
 };
-
-bool is_unlikely_or_hidden(Node const& node)
-{
-    return is_never_content(node.name) || is_hidden(node) || has_chrome_role(node) || is_unlikely_candidate(node);
-}
 
 void readerable_score(Node const& node, double& score)
 {
@@ -837,15 +839,14 @@ bool is_probably_readerable(std::string_view html)
 
 std::optional<std::string> best_srcset_candidate(std::string_view srcset)
 {
-    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
     std::optional<std::string> best;
     double best_size = -1;
     size_t i = 0;
     while (i < srcset.size()) {
-        while (i < srcset.size() && (is_space(srcset[i]) || srcset[i] == ','))
+        while (i < srcset.size() && (is_html_whitespace(srcset[i]) || srcset[i] == ','))
             ++i;
         auto url_start = i;
-        while (i < srcset.size() && !is_space(srcset[i]))
+        while (i < srcset.size() && !is_html_whitespace(srcset[i]))
             ++i;
         auto url = srcset.substr(url_start, i - url_start);
         bool candidate_ended = false;

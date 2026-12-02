@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AllOf.h>
+#include <AK/CharacterTypes.h>
 #include <AK/StdLibExtras.h>
 #include <UI/Qt/Superbird/Modules/BackgroundBlur/BackgroundBlurModel.h>
 
@@ -15,18 +17,11 @@ u8 chrome_opacity_for_see_through(StringView value)
     auto percent = DEFAULT_SEE_THROUGH;
     auto negative = !value.is_empty() && value[0] == '-';
     auto digits = negative ? value.substring_view(1) : value;
-    if (!digits.is_empty() && digits.length() <= 4) {
+    if (!digits.is_empty() && digits.length() <= 4 && all_of(digits, [](char c) { return is_ascii_digit(c); })) {
         auto parsed = 0;
-        auto all_digits = true;
-        for (auto character : digits) {
-            if (character < '0' || character > '9') {
-                all_digits = false;
-                break;
-            }
+        for (auto character : digits)
             parsed = parsed * 10 + (character - '0');
-        }
-        if (all_digits)
-            percent = negative ? -parsed : parsed;
+        percent = negative ? -parsed : parsed;
     }
     percent = clamp(percent, MINIMUM_SEE_THROUGH, MAXIMUM_SEE_THROUGH);
     return static_cast<u8>(((100 - percent) * 255 + 50) / 100);

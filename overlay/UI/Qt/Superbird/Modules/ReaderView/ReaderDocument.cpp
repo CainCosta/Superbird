@@ -42,6 +42,28 @@ void ReaderPreferences::cycle_line_height()
         line_height = MINIMUM_LINE_HEIGHT;
 }
 
+void ReaderPreferences::cycle_font()
+{
+    font = font == ReaderFont::Serif ? ReaderFont::Sans
+        : font == ReaderFont::Sans   ? ReaderFont::Mono
+                                     : ReaderFont::Serif;
+}
+
+void ReaderPreferences::cycle_theme()
+{
+    theme = theme == ReaderTheme::System ? ReaderTheme::Light
+        : theme == ReaderTheme::Light    ? ReaderTheme::Sepia
+        : theme == ReaderTheme::Sepia    ? ReaderTheme::Dark
+                                         : ReaderTheme::System;
+}
+
+void ReaderPreferences::cycle_width()
+{
+    width = width == ReaderWidth::Narrow ? ReaderWidth::Medium
+        : width == ReaderWidth::Medium   ? ReaderWidth::Wide
+                                         : ReaderWidth::Narrow;
+}
+
 namespace {
 
 struct Palette {

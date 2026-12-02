@@ -53,6 +53,11 @@ static QString to_qstring(std::string const& string)
     return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
 }
 
+static QIcon muted_icon(Ladybird::ChromeIcon icon)
+{
+    return Ladybird::create_chrome_icon(icon, Ladybird::Theme::panel().muted);
+}
+
 static QString host_for_display(URL::URL const& url)
 {
     // NB: serialized_host() verifies that the URL has a host, which about: and data: URLs lack.
@@ -165,14 +170,15 @@ void CommandPaletteModule::open()
     // Centered over the window, a little below the top, like a sheet dropping from the toolbar.
     m_popover->adjustSize();
     auto size = m_popover->size();
-    auto top_left = m_window.mapToGlobal(QPoint((m_window.width() - size.width()) / 2, max(48, m_window.height() / 8)));
+    auto top = max(48, m_window.height() / 8);
+    auto top_left = m_window.mapToGlobal(QPoint((m_window.width() - size.width()) / 2, top));
     if (auto* screen = m_window.screen()) {
         auto available = screen->availableGeometry();
         top_left.setX(clamp(top_left.x(), available.left(), max(available.left(), available.right() - size.width())));
         top_left.setY(clamp(top_left.y(), available.top(), max(available.top(), available.bottom() - size.height())));
     }
     m_popover->move(top_left);
-    m_popover->set_anchor_point(m_window.mapToGlobal(QPoint(m_window.width() / 2, max(48, m_window.height() / 8))));
+    m_popover->set_anchor_point(m_window.mapToGlobal(QPoint(m_window.width() / 2, top)));
     m_popover->show();
 }
 
@@ -211,7 +217,7 @@ void CommandPaletteModule::gather_base_entries()
     }
 
     // Commands from every enabled module and the browser.
-    auto action_icon = Ladybird::create_chrome_icon(Ladybird::ChromeIcon::DoubleChevronRight, Ladybird::Theme::panel().muted);
+    auto action_icon = muted_icon(Ladybird::ChromeIcon::DoubleChevronRight);
     for (auto& entry : collect_action_entries(ModuleRegistry::the())) {
         auto detail = to_qstring(entry.subtitle);
         if (auto shortcut = WindowHost::shortcut_text(StringView { entry.key.data(), entry.key.size() }); !shortcut.isEmpty())
@@ -222,7 +228,7 @@ void CommandPaletteModule::gather_base_entries()
     // Bookmarks, flattened out of their folders.
     if (!WindowHost::module_option_is_on(MODULE_ID, INCLUDE_BOOKMARKS_OPTION))
         return;
-    auto bookmark_icon = Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Star, Ladybird::Theme::panel().muted);
+    auto bookmark_icon = muted_icon(Ladybird::ChromeIcon::Star);
     Function<void(Vector<Ladybird::BookmarkItem> const&)> add_bookmarks = [&](Vector<Ladybird::BookmarkItem> const& items) {
         for (auto const& item : items) {
             if (item.is_folder()) {
@@ -265,7 +271,7 @@ void CommandPaletteModule::update_results(QString const& query)
     if (parsed.mode == Palette::QueryMode::Math) {
         auto result = Palette::evaluate_math_expression(text);
         CommandPalettePopover::Row row;
-        row.icon = Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Document, Ladybird::Theme::panel().muted);
+        row.icon = muted_icon(Ladybird::ChromeIcon::Document);
         if (result.ok()) {
             m_calculator_result = to_qstring(Palette::format_math_result(*result.value));
             row.title = QString("= %1").arg(m_calculator_result);
@@ -288,7 +294,7 @@ void CommandPaletteModule::update_results(QString const& query)
 
     if (!text.empty()) {
         if (m_window.is_private() == WebView::IsPrivate::No && WindowHost::module_option_is_on(MODULE_ID, INCLUDE_HISTORY_OPTION)) {
-            auto history_icon = Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Back, Ladybird::Theme::panel().muted);
+            auto history_icon = muted_icon(Ladybird::ChromeIcon::Back);
             auto history = Ladybird::Application::history_store().autocomplete_entries(StringView { text.data(), text.size() }, HISTORY_LIMIT);
             for (auto const& history_entry : history) {
                 auto url_string = to_std_string(history_entry.url);
@@ -304,7 +310,7 @@ void CommandPaletteModule::update_results(QString const& query)
 
         auto is_address = Palette::looks_like_url(text);
         entries.push_back({ Palette::EntryKind::Navigate, is_address ? "Go to " + text : "Search for " + text, {}, text });
-        targets.append({ Ladybird::create_chrome_icon(is_address ? Ladybird::ChromeIcon::Globe : Ladybird::ChromeIcon::Search, Ladybird::Theme::panel().muted), is_address ? QString("Address") : QString("Search"), {}, {} });
+        targets.append({ muted_icon(is_address ? Ladybird::ChromeIcon::Globe : Ladybird::ChromeIcon::Search), is_address ? QString("Address") : QString("Search"), {}, {} });
     }
 
     // Each page once, in its most useful form.

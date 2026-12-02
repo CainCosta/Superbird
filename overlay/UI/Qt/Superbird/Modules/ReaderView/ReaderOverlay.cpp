@@ -96,31 +96,12 @@ ReaderOverlay::ReaderOverlay(Ladybird::BrowserWindow& window, Ladybird::Tab& tab
         return button;
     };
 
-    m_font_button = make_button("Font", [this] {
-        change([](auto& preferences) {
-            preferences.font = preferences.font == Reader::ReaderFont::Serif ? Reader::ReaderFont::Sans
-                : preferences.font == Reader::ReaderFont::Sans               ? Reader::ReaderFont::Mono
-                                                                             : Reader::ReaderFont::Serif;
-        });
-    });
+    m_font_button = make_button("Font", [this] { change([](auto& preferences) { preferences.cycle_font(); }); });
     m_smaller_button = make_button("Smaller text", [this] { zoom(-1); });
     m_larger_button = make_button("Larger text", [this] { zoom(1); });
     m_line_height_button = make_button("Line spacing", [this] { change([](auto& preferences) { preferences.cycle_line_height(); }); });
-    m_width_button = make_button("Column width", [this] {
-        change([](auto& preferences) {
-            preferences.width = preferences.width == Reader::ReaderWidth::Narrow ? Reader::ReaderWidth::Medium
-                : preferences.width == Reader::ReaderWidth::Medium               ? Reader::ReaderWidth::Wide
-                                                                                 : Reader::ReaderWidth::Narrow;
-        });
-    });
-    m_theme_button = make_button("Theme", [this] {
-        change([](auto& preferences) {
-            preferences.theme = preferences.theme == Reader::ReaderTheme::System ? Reader::ReaderTheme::Light
-                : preferences.theme == Reader::ReaderTheme::Light                ? Reader::ReaderTheme::Sepia
-                : preferences.theme == Reader::ReaderTheme::Sepia                ? Reader::ReaderTheme::Dark
-                                                                                 : Reader::ReaderTheme::System;
-        });
-    });
+    m_width_button = make_button("Column width", [this] { change([](auto& preferences) { preferences.cycle_width(); }); });
+    m_theme_button = make_button("Theme", [this] { change([](auto& preferences) { preferences.cycle_theme(); }); });
     m_close_button = make_button("Close Reader View (Esc)", [this] {
         if (on_close_requested)
             on_close_requested();
@@ -138,12 +119,7 @@ ReaderOverlay::ReaderOverlay(Ladybird::BrowserWindow& window, Ladybird::Tab& tab
     };
 
     // Text size is zoom, which the reader's view keeps as the document changes.
-    for (int step = 0; step < abs(m_preferences.zoom_steps); ++step) {
-        if (m_preferences.zoom_steps > 0)
-            m_view->zoom_in();
-        else
-            m_view->zoom_out();
-    }
+    apply_zoom_steps(m_preferences.zoom_steps);
 
     // The overlay covers exactly the tab's page.
     tab.view().installEventFilter(this);
@@ -159,8 +135,7 @@ ReaderOverlay::ReaderOverlay(Ladybird::BrowserWindow& window, Ladybird::Tab& tab
 
 ReaderOverlay::~ReaderOverlay()
 {
-    if (m_find_in_page)
-        delete m_find_in_page.data();
+    delete m_find_in_page.data();
     if (m_tab && m_tab->is_loaded())
         m_tab->view().removeEventFilter(this);
     if (m_navigation_listener_id.has_value())
@@ -192,14 +167,7 @@ void ReaderOverlay::apply_zoom_steps(int delta)
 
 void ReaderOverlay::zoom(int delta)
 {
-    auto preferences = m_preferences;
-    if (delta == 0)
-        preferences.zoom_by(-preferences.zoom_steps);
-    else
-        preferences.zoom_by(delta);
-    set_preferences(preferences);
-    if (on_preferences_changed)
-        on_preferences_changed(m_preferences);
+    change([delta](auto& preferences) { preferences.zoom_by(delta == 0 ? -preferences.zoom_steps : delta); });
 }
 
 void ReaderOverlay::change(Function<void(Reader::ReaderPreferences&)> const& mutate)

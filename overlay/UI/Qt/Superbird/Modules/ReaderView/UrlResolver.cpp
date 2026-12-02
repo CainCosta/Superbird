@@ -59,15 +59,25 @@ std::optional<size_t> scheme_length(std::string_view url)
     return {};
 }
 
+// The lowercased scheme of an already cleaned URL, if it has one.
+std::optional<std::string> scheme_of_cleaned(std::string_view url)
+{
+    auto length = scheme_length(url);
+    if (!length.has_value())
+        return {};
+    std::string scheme;
+    scheme.reserve(*length);
+    for (size_t i = 0; i < *length; ++i)
+        scheme.push_back(ascii_lowercase(url[i]));
+    return scheme;
+}
+
 Components split(std::string_view url)
 {
     Components components;
-    if (auto length = scheme_length(url); length.has_value()) {
-        std::string scheme;
-        for (size_t i = 0; i < *length; ++i)
-            scheme.push_back(ascii_lowercase(url[i]));
+    if (auto scheme = scheme_of_cleaned(url); scheme.has_value()) {
+        url.remove_prefix(scheme->size() + 1);
         components.scheme = std::move(scheme);
-        url.remove_prefix(*length + 1);
     }
     if (auto hash = url.find('#'); hash != std::string_view::npos) {
         components.fragment = std::string(url.substr(hash + 1));
@@ -153,27 +163,33 @@ bool is_web_scheme(std::string const& scheme)
     return scheme == "http" || scheme == "https";
 }
 
+// Resolves `reference` and keeps the result only if its scheme passes `is_allowed`.
+template<typename Predicate>
+std::optional<std::string> resolve_if_scheme(std::string_view base, std::string_view reference, Predicate is_allowed)
+{
+    auto resolved = resolve_url(base, reference);
+    if (!resolved.has_value())
+        return {};
+    auto scheme = url_scheme(*resolved);
+    if (!scheme.has_value() || !is_allowed(*scheme))
+        return {};
+    return resolved;
+}
+
 }
 
 std::optional<std::string> url_scheme(std::string_view url)
 {
-    auto cleaned = clean(url);
-    auto length = scheme_length(cleaned);
-    if (!length.has_value())
-        return {};
-    std::string scheme;
-    for (size_t i = 0; i < *length; ++i)
-        scheme.push_back(ascii_lowercase(cleaned[i]));
-    return scheme;
+    return scheme_of_cleaned(clean(url));
 }
 
 std::optional<std::string> resolve_url(std::string_view base_input, std::string_view reference_input)
 {
     auto reference_string = clean(reference_input);
-    auto reference_scheme = url_scheme(reference_string);
+    auto reference_scheme = scheme_of_cleaned(reference_string);
     // Web URLs treat backslashes as slashes; others (mailto:, data:, ...) keep them.
     auto base_string = clean(base_input);
-    auto base_scheme = url_scheme(base_string);
+    auto base_scheme = scheme_of_cleaned(base_string);
     bool web = reference_scheme.has_value() ? is_web_scheme(*reference_scheme) : (base_scheme.has_value() && is_web_scheme(*base_scheme));
     if (web) {
         for (auto& c : reference_string) {
@@ -228,24 +244,12 @@ std::optional<std::string> safe_link_url(std::string_view base, std::string_view
     auto cleaned = clean(reference);
     if (!cleaned.empty() && cleaned.front() == '#')
         return cleaned;
-    auto resolved = resolve_url(base, cleaned);
-    if (!resolved.has_value())
-        return {};
-    auto scheme = url_scheme(*resolved);
-    if (!scheme.has_value() || !(is_web_scheme(*scheme) || *scheme == "mailto"))
-        return {};
-    return resolved;
+    return resolve_if_scheme(base, cleaned, [](std::string const& scheme) { return is_web_scheme(scheme) || scheme == "mailto"; });
 }
 
 std::optional<std::string> safe_image_url(std::string_view base, std::string_view reference)
 {
-    auto resolved = resolve_url(base, reference);
-    if (!resolved.has_value())
-        return {};
-    auto scheme = url_scheme(*resolved);
-    if (!scheme.has_value() || !is_web_scheme(*scheme))
-        return {};
-    return resolved;
+    return resolve_if_scheme(base, reference, is_web_scheme);
 }
 
 }

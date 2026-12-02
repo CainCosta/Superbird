@@ -260,12 +260,9 @@ CommandPalettePopover::CommandPalettePopover(QWidget* parent)
 
 #if defined(AK_OS_MACOS)
     auto close_tab_shortcut = QString::fromUtf8("\xE2\x8C\x98\xE2\x8C\xAB");
-#else
-    auto close_tab_shortcut = QStringLiteral("Ctrl+Backspace");
-#endif
-#if defined(AK_OS_MACOS)
     auto new_tab_shortcut = QString::fromUtf8("\xE2\x8C\x98\xE2\x86\xB5");
 #else
+    auto close_tab_shortcut = QStringLiteral("Ctrl+Backspace");
     auto new_tab_shortcut = QString::fromUtf8("Ctrl+\xE2\x86\xB5");
 #endif
     m_hint = new QLabel(QString("\xE2\x86\xB5 open  \xC2\xB7  %1 new tab  \xC2\xB7  %2 close tab  \xC2\xB7  = calculate  \xC2\xB7  esc dismiss").arg(new_tab_shortcut, close_tab_shortcut), &card());

@@ -428,12 +428,9 @@ private:
         auto content = m_input.substr(m_position, end - m_position);
         m_builder.append_text(escapable_raw_text ? decode_html_entities(content) : std::string(content));
         m_position = end;
-        if (m_position < m_input.size()) {
+        if (m_position < m_input.size())
             skip_past('>');
-            m_builder.end_element(name);
-        } else {
-            m_builder.end_element(name);
-        }
+        m_builder.end_element(name);
     }
 
     std::string_view m_input;

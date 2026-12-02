@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <AK/Array.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
@@ -95,6 +96,7 @@ protected:
         if (watched == &m_window) {
             switch (event->type()) {
             case QEvent::Resize:
+            case QEvent::WindowStateChange:
                 m_module.chrome_changed();
                 break;
             // A window's decorations, and so where its contents lie in its surface, are known once it shows.
@@ -105,9 +107,6 @@ protected:
             case QEvent::Hide:
             case QEvent::WinIdChange:
                 m_module.surface_lost();
-                break;
-            case QEvent::WindowStateChange:
-                m_module.chrome_changed();
                 break;
             default:
                 break;
@@ -303,21 +302,19 @@ void BackgroundBlurModule::update_layers()
         return true;
     });
     for (auto* host : hosts) {
-        auto has_layer = false;
-        for (auto const& layer : m_layers)
-            has_layer |= layer->parentWidget() == host;
-        if (!has_layer) {
-            if (host != &m_window && !host->testAttribute(Qt::WA_TranslucentBackground)) {
-                // NB: A native view without alpha would stay solid however its pixels are faded.
-                host->setAttribute(Qt::WA_TranslucentBackground);
-                m_translucent_hosts.append(host);
-            }
-            make_native_view_see_through(*host);
-
-            auto* layer = new ChromeFadeLayer(*this, m_window, *host);
-            layer->show();
-            m_layers.append(layer);
+        auto has_layer = any_of(m_layers, [host](auto const& layer) { return layer->parentWidget() == host; });
+        if (has_layer)
+            continue;
+        if (host != &m_window && !host->testAttribute(Qt::WA_TranslucentBackground)) {
+            // NB: A native view without alpha would stay solid however its pixels are faded.
+            host->setAttribute(Qt::WA_TranslucentBackground);
+            m_translucent_hosts.append(host);
         }
+        make_native_view_see_through(*host);
+
+        auto* layer = new ChromeFadeLayer(*this, m_window, *host);
+        layer->show();
+        m_layers.append(layer);
     }
 
     // NB: The chrome makes and raises children of its own as it goes, such as the toolbar's row, so each layer goes
