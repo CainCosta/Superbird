@@ -305,8 +305,15 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     outer->addWidget(divider);
 }
 
-void SiteCustomizationsSidebarSection::set_site(SiteCustomizationsSite site)
+void SiteCustomizationsSidebarSection::set_site(SiteCustomizationsSite site, bool rows_changed)
 {
+    auto const& shown = m_list->site();
+    if (!rows_changed && site.url == shown.url && site.host == shown.host && site.is_private == shown.is_private && site.themes_in_private_windows == shown.themes_in_private_windows) {
+        // NB: Only the icon or the colors changed (a page's icon arrives after it loads), which the header alone shows.
+        m_list->set_favicon(AK::move(site.favicon));
+        update_header();
+        return;
+    }
     // NB: Another site starts at the top of its list.
     m_scroll_position = site.url == m_list->site().url ? m_scroll->verticalScrollBar()->value() : 0;
     m_list->set_site(AK::move(site));

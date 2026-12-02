@@ -435,7 +435,8 @@ bool EarlierList::eventFilter(QObject* watched, QEvent* event)
         auto inside = [&](QWidget& widget) { return target == &widget || widget.isAncestorOf(target); };
         if (target && !inside(*this) && !inside(m_anchor))
             hide();
-    } else if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+    } else if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape
+        && qobject_cast<QWidget*>(watched) && static_cast<QWidget*>(watched)->window() == window()) {
         hide();
         return true;
     } else if (event->type() == QEvent::WindowDeactivate && watched == window()) {

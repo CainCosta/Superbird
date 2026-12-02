@@ -131,7 +131,8 @@ private:
     void detach(Ladybird::Tab&);
     TabState* state_for(Ladybird::Tab*);
     void page_finished_loading(TabState&);
-    void refresh_sidebar_sections();
+    // `rows_changed` when the items may have changed; otherwise only a change of site makes the rows again.
+    void refresh_sidebar_sections(bool rows_changed = false);
     void offer_install(TabState&, QString const& address);
     void dismiss_bar(TabState&);
 

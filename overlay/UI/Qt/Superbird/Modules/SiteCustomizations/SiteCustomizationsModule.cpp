@@ -286,7 +286,7 @@ SiteCustomizationsModule::SiteCustomizationsModule(Ladybird::BrowserWindow& wind
     : m_window(window)
 {
     // A change from anywhere, here, about:customizations or an AI app, shows in the AI pane's list.
-    m_store_observer_id = Store::the().add_observer([this] { refresh_sidebar_sections(); });
+    m_store_observer_id = Store::the().add_observer([this] { refresh_sidebar_sections(true); });
 
     if (is_enabled())
         install();
@@ -489,7 +489,7 @@ QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Funct
     return section;
 }
 
-void SiteCustomizationsModule::refresh_sidebar_sections()
+void SiteCustomizationsModule::refresh_sidebar_sections(bool rows_changed)
 {
     m_sections.remove_all_matching([](auto const& section) { return !section; });
 
@@ -516,7 +516,7 @@ void SiteCustomizationsModule::refresh_sidebar_sections()
         // NB: Hidden while the module is off or the tab is not a web page, so the conversation takes the whole pane.
         section->setVisible(web_tab != nullptr);
         if (web_tab)
-            section->set_site(site);
+            section->set_site(site, rows_changed);
     }
 }
 

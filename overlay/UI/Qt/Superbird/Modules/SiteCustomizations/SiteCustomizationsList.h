@@ -42,6 +42,8 @@ public:
 
     void set_site(SiteCustomizationsSite);
     SiteCustomizationsSite const& site() const { return m_site; }
+    // A new icon for the same site, which leaves the rows as they are.
+    void set_favicon(QIcon icon) { m_site.favicon = AK::move(icon); }
     // Reads the list again, for a change made anywhere: here, in about:customizations or by an AI app.
     void refresh();
     // What runs on the page, in words, such as "Running here: 1 theme".
@@ -70,7 +72,8 @@ public:
 
     explicit SiteCustomizationsSidebarSection(QWidget* parent = nullptr);
 
-    void set_site(SiteCustomizationsSite);
+    // Shows the site's list, made again only for another site or when `rows_changed`, as after a change to the items.
+    void set_site(SiteCustomizationsSite, bool rows_changed);
     void refresh();
 
     // As tall as its rows, up to the height its host allows (its maximum height); the rows scroll past that.

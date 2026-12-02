@@ -428,6 +428,7 @@ public:
         m_exchange->setFrameShape(QFrame::NoFrame);
         m_exchange->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_exchange->document()->setDocumentMargin(4);
+        QObject::connect(m_exchange->verticalScrollBar(), &QAbstractSlider::actionTriggered, this, [this] { m_follow = false; });
         exchange_row->addWidget(m_exchange);
         layout->addLayout(exchange_row, 1);
 
@@ -546,6 +547,8 @@ public:
         if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
             auto waiting = m_queued;
+            if (!waiting.isEmpty())
+                drop_waiting_turn();
             end_process();
             if (!waiting.isEmpty()) {
                 if (auto typed = m_input->toPlainText().trimmed(); !typed.isEmpty())
@@ -601,6 +604,8 @@ private:
         QString question;
         QString answer;
         std::vector<Line> lines;
+        // Not sent yet: it waits for the agent to finish the turn before it.
+        bool waiting { false };
     };
     // What the agent is doing within a turn, as the orb and the status line show it.
     enum class Phase {
@@ -706,6 +711,7 @@ private:
     {
         m_view = index >= 0 && static_cast<size_t>(index) + 1 < m_turns.size() ? index : -1;
         // NB: Each turn starts at its top.
+        m_follow = false;
         m_exchange->verticalScrollBar()->setValue(0);
         refresh();
         render();
@@ -717,12 +723,11 @@ private:
         if (text.isEmpty())
             return;
         m_input->clear();
-        // A new message always brings the pane back to now.
-        m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {} });
+        // A new message always brings the pane back to now, and the view follows the answer as it comes in.
         m_view = -1;
         if (m_earlier_list)
             m_earlier_list->close();
-        m_exchange->verticalScrollBar()->setValue(0);
+        m_follow = true;
         if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
             // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it. One
             //     that cannot start gives the text back, so nothing the person wrote is lost.
@@ -733,24 +738,42 @@ private:
                 schedule_render();
                 return;
             }
+            m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true });
             m_queued = { text };
             refresh();
             schedule_render();
             return;
         }
         if (m_client->state() == AcpClient::State::Ready) {
+            m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = false });
             m_client->send_prompt(text.toStdString());
             prompt_sent();
         } else {
+            // Messages sent while the agent is busy go to it as one, so they are one turn too.
+            if (!m_turns.empty() && m_turns.back().waiting)
+                m_turns.back().question += "\n\n" + text;
+            else
+                m_turns.push_back(Turn { .question = text, .answer = {}, .lines = {}, .waiting = true });
             m_queued << text;
         }
         refresh();
         schedule_render();
     }
 
+    // Takes back the turn of messages that were never sent, as their text goes back in the box.
+    void drop_waiting_turn()
+    {
+        if (!m_turns.empty() && m_turns.back().waiting)
+            m_turns.pop_back();
+        if (m_answering >= static_cast<int>(m_turns.size()))
+            m_answering = -1;
+    }
+
     // The agent has the person's words; what it says next belongs to the latest question.
     void prompt_sent()
     {
+        if (!m_turns.empty())
+            m_turns.back().waiting = false;
         m_answering = m_turns.empty() ? -1 : static_cast<int>(m_turns.size()) - 1;
         m_phase = Phase::Reading;
         m_tool_title.clear();
@@ -807,10 +830,16 @@ private:
 
         std::vector<Line> const* lines = &m_loose_notes;
         Turn const* turn = nullptr;
-        if (m_view >= 0 && static_cast<size_t>(m_view) < m_turns.size())
+        // NB: Now is the turn being answered, while messages that wait for it show as a note under it.
+        Turn const* waiting = nullptr;
+        if (m_view >= 0 && static_cast<size_t>(m_view) < m_turns.size()) {
             turn = &m_turns[static_cast<size_t>(m_view)];
-        else if (!m_turns.empty())
+        } else if (m_answering >= 0 && static_cast<size_t>(m_answering) + 1 < m_turns.size() && m_turns.back().waiting) {
+            turn = &m_turns[static_cast<size_t>(m_answering)];
+            waiting = &m_turns.back();
+        } else if (!m_turns.empty()) {
             turn = &m_turns.back();
+        }
         if (turn)
             lines = &turn->lines;
 
@@ -834,8 +863,11 @@ private:
         if (turn && !turn->answer.isEmpty())
             html += QString("<p style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:15px; line-height:125%; white-space:pre-wrap;\">%2</p>").arg(opaque(panel.text), escaped(turn->answer.trimmed()));
 
+        if (waiting)
+            html += QString("<p style=\"margin-top:10px; margin-bottom:0; color:%1; font-size:12px; white-space:pre-wrap;\">Sends next: %2</p>").arg(opaque(panel.muted), escaped(waiting->question));
+
         auto* bar = m_exchange->verticalScrollBar();
-        auto at_end = bar->value() >= bar->maximum() - 4;
+        auto at_end = m_follow || bar->value() >= bar->maximum() - 4;
         auto position = bar->value();
         m_exchange->setHtml(html);
         bar->setValue(at_end ? bar->maximum() : position);
@@ -1013,6 +1045,9 @@ private:
         m_queued.clear();
         m_titles.clear();
         m_permission_box->hide();
+        // NB: What waited is no longer going to the agent; its question stays, with the note that says why.
+        if (!m_turns.empty())
+            m_turns.back().waiting = false;
         m_answering = -1;
         m_phase = Phase::None;
         m_tool_title.clear();
@@ -1224,6 +1259,8 @@ private:
     Phase m_phase { Phase::None };
     QString m_tool_title;
     bool m_render_pending { false };
+    // Whether the exchange keeps to the end of the answer, until the person scrolls it.
+    bool m_follow { false };
 
     QPointer<QWidget> m_header_tools;
     QPushButton* m_earlier { nullptr };
