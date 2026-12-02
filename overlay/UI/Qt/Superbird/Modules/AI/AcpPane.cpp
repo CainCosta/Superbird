@@ -4,19 +4,19 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
+#include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 
 #include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
-#include <QFileInfo>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -27,13 +27,13 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QTemporaryFile>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <csignal>
@@ -64,37 +64,6 @@ void make_bold(QLabel* label)
     auto font = label->font();
     font.setBold(true);
     label->setFont(font);
-}
-
-Optional<ByteString> folders_path()
-{
-    auto const& directory = WindowHost::persistent_data_directory();
-    if (!directory.has_value())
-        return {};
-    return ByteString::formatted("{}/ai-agent-folders.json", *directory);
-}
-
-AgentFolders load_folders()
-{
-    auto path = folders_path();
-    if (!path.has_value())
-        return {};
-    QFile file(QString::fromUtf8(path->characters()));
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    return AgentFolders::from_json(file.readAll().toStdString());
-}
-
-void save_folders(AgentFolders const& folders)
-{
-    auto path = folders_path();
-    if (!path.has_value())
-        return;
-    // NB: Written whole or not at all, so a crash cannot leave the file half written.
-    QSaveFile file(QString::fromUtf8(path->characters()));
-    QDir().mkpath(QFileInfo(file.fileName()).absolutePath());
-    if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray::fromStdString(folders.to_json())) < 0 || !file.commit())
-        dbgln("AI pane: could not save the agents' folders");
 }
 
 QString shell_quoted(std::string const& text)
@@ -164,7 +133,7 @@ private:
 
 }
 
-// One agent's page: its folder, its conversation and the program it runs in.
+// One agent's page: its conversation and the program it runs in, in the AI folder.
 class AgentPage final
     : public QWidget
     , private AcpEvents {
@@ -180,9 +149,20 @@ public:
         m_folder_label = new QLabel;
         m_folder_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         folder_row->addWidget(m_folder_label, 1);
-        m_choose_folder = new QPushButton("Choose folder…");
-        QObject::connect(m_choose_folder, &QPushButton::clicked, this, [this] { choose_folder(); });
-        folder_row->addWidget(m_choose_folder);
+        auto* open_folder = new QPushButton("Open");
+        open_folder->setToolTip("Show the AI folder");
+        QObject::connect(open_folder, &QPushButton::clicked, this, [this] {
+            std::string problem;
+            if (auto folder = AiModule::prepare_ai_folder(problem))
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(folder->path)));
+            else
+                note(QString::fromStdString(problem));
+        });
+        folder_row->addWidget(open_folder);
+        auto* choose_folder_button = new QPushButton("Change…");
+        choose_folder_button->setToolTip("Pick another AI folder, as in Settings");
+        QObject::connect(choose_folder_button, &QPushButton::clicked, this, [this] { choose_folder(); });
+        folder_row->addWidget(choose_folder_button);
         layout->addLayout(folder_row);
 
         m_status = new QLabel;
@@ -254,7 +234,6 @@ public:
         // NB: The pane sits in a window whose background is see-through, so it paints its own.
         setAutoFillBackground(true);
 
-        m_folders = load_folders();
         refresh();
     }
 
@@ -262,24 +241,34 @@ public:
 
     void focus_input() { m_input->setFocus(); }
 
+    // The AI folder or whether agents run commands without asking changed in Settings: an agent works in one folder, and
+    // in one mode, for its whole session, so a running one starts again with the next message.
+    void settings_changed()
+    {
+        if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
+            // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
+            auto waiting = m_queued;
+            end_process();
+            if (!waiting.isEmpty()) {
+                if (auto typed = m_input->toPlainText().trimmed(); !typed.isEmpty())
+                    waiting << typed;
+                m_input->setPlainText(waiting.join("\n\n"));
+            }
+            note(QString("Settings changed. %1 starts again with your next message.").arg(agent_name()));
+        }
+        refresh();
+    }
+
 private:
     QString agent_name() const { return to_qt(m_agent.name); }
 
     void choose_folder()
     {
-        auto start = m_folders.folder_for(m_agent.id);
-        auto chosen = QFileDialog::getExistingDirectory(this, QString("Folder for %1").arg(agent_name()),
-            start ? QString::fromStdString(*start) : QDir::homePath());
+        auto chosen = QFileDialog::getExistingDirectory(this, "AI folder", QString::fromStdString(AiModule::ai_folder()));
         if (chosen.isEmpty())
             return;
-        // NB: Read again first, so the folder another agent or window chose since is kept.
-        m_folders = load_folders();
-        m_folders.set_folder(std::string(m_agent.id), chosen.toStdString());
-        save_folders(m_folders);
-        // The agent works in one folder for its whole session, so a new folder starts a new session.
-        if (m_client)
-            end_process();
-        refresh();
+        // NB: Every window's pane follows the setting, this one included, through settings_changed().
+        AiModule::set_ai_folder(chosen.toStdString());
     }
 
     void send()
@@ -287,17 +276,17 @@ private:
         auto text = m_input->toPlainText().trimmed();
         if (text.isEmpty())
             return;
-        if (!m_folders.folder_for(m_agent.id)) {
-            choose_folder();
-            if (!m_folders.folder_for(m_agent.id))
-                return;
-        }
         m_input->clear();
         say("You", text);
         m_in_agent_text = false;
         if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
-            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it.
+            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it. One
+            //     that cannot start gives the text back, so nothing the person wrote is lost.
             start_process();
+            if (!m_client) {
+                m_input->setPlainText(text);
+                return;
+            }
             m_queued = { text };
             return;
         }
@@ -341,21 +330,20 @@ private:
 
     void refresh()
     {
-        auto folder = m_folders.folder_for(m_agent.id);
-        if (folder) {
-            QFontMetrics metrics(m_folder_label->font());
-            m_folder_label->setText(metrics.elidedText(QString::fromStdString(*folder), Qt::ElideMiddle, 220));
-            m_folder_label->setToolTip(QString::fromStdString(*folder));
-        } else {
-            m_folder_label->setText("No folder chosen");
-            m_folder_label->setToolTip({});
-        }
+        auto folder = QString::fromStdString(m_client ? m_running_folder : AiModule::ai_folder());
+        auto shown = folder;
+        if (auto home = QDir::homePath(); shown.startsWith(home + "/"))
+            shown = "~" + shown.mid(home.size());
+        QFontMetrics metrics(m_folder_label->font());
+        m_folder_label->setText(metrics.elidedText(shown, Qt::ElideMiddle, 200));
+        m_folder_label->setToolTip(folder);
         auto state = m_client ? m_client->state() : AcpClient::State::NotStarted;
         QString status;
         switch (state) {
         case AcpClient::State::NotStarted:
-            status = folder ? QString("%1 starts when you send a message. It works in this folder, in its mode that asks before running commands and changing files.").arg(agent_name())
-                            : QString("Choose the folder %1 works in. It runs in its mode that asks before running commands and changing files.").arg(agent_name());
+            status = AiModule::agents_run_freely()
+                ? QString("%1 starts when you send a message. It works in the AI folder and acts without asking; you see what it does here.").arg(agent_name())
+                : QString("%1 starts when you send a message. It works in the AI folder, and uses your tabs and the folder's files without asking; it asks before it runs a command or changes files elsewhere.").arg(agent_name());
             break;
         case AcpClient::State::Starting:
             status = m_signing_in ? QString("Waiting for you to finish signing in to %1…").arg(agent_name()) : QString("Starting %1…").arg(agent_name());
@@ -391,9 +379,19 @@ private:
     void start_process()
     {
         end_process();
-        auto folder = m_folders.folder_for(m_agent.id);
-        if (!folder)
+        std::string problem;
+        auto folder = AiModule::prepare_ai_folder(problem);
+        if (!folder) {
+            m_queued.clear();
+            note(QString::fromStdString(problem));
+            refresh();
             return;
+        }
+        m_running_folder = folder->path;
+        // NB: In a folder of the person's own, Superbird leaves its instructions out; the agent still reads them from
+        //     the browser's site guide.
+        if (!folder->has_instructions)
+            note("This folder is not Superbird's, so Superbird did not put its instructions for agents in it. They come from the browser's site guide instead.");
         m_client.reset(new AcpClient(*this, [this](std::string line) {
             if (m_process) {
                 line += '\n';
@@ -401,6 +399,7 @@ private:
             }
         }));
         // NB: Not a child of the page: an ended agent is left to quit, and its process is deleted when it has.
+        m_client->set_runs_freely(AiModule::agents_run_freely());
         m_process = new QProcess;
         auto arguments = acp_launch_arguments(m_agent);
         // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,
@@ -411,7 +410,7 @@ private:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
         m_process->setProcessEnvironment(environment);
-        m_process->setWorkingDirectory(QString::fromStdString(*folder));
+        m_process->setWorkingDirectory(QString::fromStdString(folder->path));
         auto shell = qEnvironmentVariable("SHELL", "/bin/sh");
         m_process->setProgram(shell);
         m_process->setArguments({ "-l", "-c", "exec " + command.join(' ') });
@@ -438,7 +437,7 @@ private:
             m_client->process_ended(why.toStdString());
         });
         m_process->start();
-        m_client->start(*folder, browser_connection());
+        m_client->start(folder->path, browser_connection());
         refresh();
     }
 
@@ -643,7 +642,8 @@ private:
     }
 
     AcpAgent const& m_agent;
-    AgentFolders m_folders;
+    // The folder the running agent works in.
+    std::string m_running_folder;
     std::unique_ptr<AcpClient> m_client;
     QProcess* m_process { nullptr };
     QByteArray m_buffer;
@@ -655,7 +655,6 @@ private:
     bool m_in_agent_text { false };
 
     QLabel* m_folder_label { nullptr };
-    QPushButton* m_choose_folder { nullptr };
     QLabel* m_status { nullptr };
     QTextBrowser* m_transcript { nullptr };
     QWidget* m_sign_in_box { nullptr };
@@ -691,6 +690,12 @@ AcpPane::AcpPane(QWidget* parent)
 }
 
 AcpPane::~AcpPane() = default;
+
+void AcpPane::settings_changed()
+{
+    for (int index = 0; index < m_pages->count(); ++index)
+        static_cast<AgentPage*>(m_pages->widget(index))->settings_changed();
+}
 
 void AcpPane::focus_input()
 {

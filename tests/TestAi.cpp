@@ -187,8 +187,9 @@ static void test_skills()
     EXPECT(site_guide_text("make-a-script") == std::string(find_skill("make-a-script")->markdown));
     EXPECT(site_guide_text("") == std::string(site_overview()));
     EXPECT(site_guide_text("nonsense").empty());
-    // The skill says scripts ask and themes do not, which is what the connection does.
-    EXPECT(std::string(find_skill("make-a-script")->markdown).find("approve each save") != std::string::npos);
+    // The skill says scripts save without asking, like themes, which is what the connection does (Caio, 2026-12-02).
+    EXPECT(std::string(find_skill("make-a-script")->markdown).find("approve each save") == std::string::npos);
+    EXPECT(std::string(find_skill("make-a-script")->markdown).find("It saves without asking") != std::string::npos);
 }
 
 static void test_prompts_and_instructions()
@@ -718,6 +719,35 @@ static void test_ai_theme_sites()
     EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Other, "https://.*").has_value());
 }
 
+// A script an AI saves or switches on runs without the person's yes, so it names the sites it is for.
+static void test_ai_script_sites()
+{
+    auto suffix = [](std::string_view host) { return host == "co.uk" || host == "github.io" || host == "com"; };
+    auto refused = [&](AiScriptSite kind, std::string_view value) { return why_ai_script_site_is_refused(kind, value, suffix).has_value(); };
+    EXPECT(!refused(AiScriptSite::Match, "https://example.com/*"));
+    EXPECT(!refused(AiScriptSite::Match, "*://*.example.com/*"));
+    EXPECT(!refused(AiScriptSite::Match, "*://*.example.co.uk/*"));
+    EXPECT(!refused(AiScriptSite::Match, "http://localhost:8080/app/*"));
+    EXPECT(!refused(AiScriptSite::Match, "https://github.io/*"));
+    EXPECT(refused(AiScriptSite::Match, "*://*/*"));
+    EXPECT(refused(AiScriptSite::Match, "<all_urls>"));
+    EXPECT(refused(AiScriptSite::Match, "https://*.com/*"));
+    EXPECT(refused(AiScriptSite::Match, "*://*.co.uk/*"));
+    EXPECT(refused(AiScriptSite::Match, "*://*.github.io/*"));
+    EXPECT(refused(AiScriptSite::Match, "*://*.0.1/*"));
+    EXPECT(!refused(AiScriptSite::Match, "*://*.example.com./*"));
+    EXPECT(refused(AiScriptSite::Match, "*://*.168.0.1/*"));
+    EXPECT(!refused(AiScriptSite::Match, "http://192.168.0.1/*"));
+    EXPECT(refused(AiScriptSite::Match, "https://example.*/*"));
+    EXPECT(refused(AiScriptSite::Match, "https://example.com"));
+    EXPECT(refused(AiScriptSite::Match, ""));
+    // NB: An @include is a wildcard over the whole address, so its * can reach past the host.
+    EXPECT(refused(AiScriptSite::Glob, "http*://news.example.com/*"));
+    EXPECT(refused(AiScriptSite::Glob, "https://example.com?*"));
+    EXPECT(refused(AiScriptSite::Glob, "https://example.com/*"));
+    EXPECT(refused(AiScriptSite::Other, "/.*/"));
+}
+
 // SUPE-4: libraries an AI's script asks for are read only from the public internet, so a try cannot probe the
 // person's own computer or network.
 static void test_public_web_addresses()
@@ -778,6 +808,7 @@ int main()
     test_page_inspector_refuses_bad_and_probing_selectors();
     test_ai_theme_css();
     test_ai_theme_sites();
+    test_ai_script_sites();
     test_public_web_addresses();
     test_exact_messages();
     test_identify_app_passes_over_wrappers();

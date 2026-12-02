@@ -42,12 +42,14 @@ struct ModuleChoice {
 };
 
 // An option a module offers under its switch in about:settings -> Superbird. Its value is text: "true" or "false" for a
-// switch, one of the choices' values for a choice, a whole number from minimum to maximum for a slider.
+// switch, one of the choices' values for a choice, a whole number from minimum to maximum for a slider, and whatever
+// the person typed for a text field.
 struct ModuleOption {
     enum class Kind : u8 {
         Switch,
         Choice,
         Slider,
+        Text,
     };
     StringView id;
     StringView label;
@@ -63,6 +65,9 @@ struct ModuleOption {
     // What the option is while the settings keep no value for it, when that isn't always its default, such as a value
     // carried over from an older option. It returns text that lives as long as the program.
     StringView (*fallback_value)() { nullptr };
+    // What an empty text field shows in grey, such as the value the module uses while it is empty. It returns text that
+    // lives as long as the program.
+    StringView (*placeholder)() { nullptr };
 };
 
 // A command with a keyboard shortcut the user can change in about:settings. The command is the action on the
