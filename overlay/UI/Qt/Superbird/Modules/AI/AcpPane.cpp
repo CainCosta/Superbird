@@ -8,6 +8,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPaneWidgets.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
+#include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
@@ -222,6 +223,11 @@ QLabel {
 QLabel#SuperbirdAiStatus {
     color: {muted};
     font-size: 12px;
+}
+
+QLabel#SuperbirdAiOptionsTitle {
+    color: {muted};
+    font-size: 11px;
 }
 
 QLabel#SuperbirdAiSiteHost {
@@ -571,6 +577,31 @@ public:
             chips_layout->addWidget(chip);
         }
         layout->addWidget(m_chips);
+
+        // Versions of a theme the agent offered, to compare on the page and keep one. They belong to the conversation
+        // that asked for them, and show only while it is on screen.
+        m_options = new ThemeOptionCards;
+        m_options->on_preview = [this](std::optional<int> index) {
+            if (m_offer)
+                AiService::the().preview_theme_option(m_offer, index ? std::optional<size_t>(static_cast<size_t>(*index)) : std::nullopt);
+        };
+        m_options->on_pick = [this](int index) {
+            auto offer = std::exchange(m_offer, 0);
+            auto key = std::exchange(m_offer_key, {});
+            refresh();
+            QPointer<AgentPage> page = this;
+            AiService::the().pick_theme_option(offer, static_cast<size_t>(index), [page, key](std::optional<std::string> message) {
+                // NB: The agent hears which one was kept, as the person's next message.
+                if (page && message)
+                    page->tell_agent(key, QString::fromStdString(*message));
+            });
+        };
+        m_options->on_dismiss = [this] {
+            AiService::the().drop_theme_offer(std::exchange(m_offer, 0));
+            // NB: The agent hears it too, so it can ask what to change rather than wait for a pick.
+            tell_agent(std::exchange(m_offer_key, {}), "None of those options. Nothing was saved.");
+        };
+        layout->addWidget(m_options);
 
         auto* cards = new QVBoxLayout;
         cards->setContentsMargins(12, 0, 12, 0);
@@ -1422,6 +1453,24 @@ private:
         if (text.isEmpty())
             return;
         m_input->clear();
+        send_text(text);
+    }
+
+    // Sends a message to a conversation as if the person had typed it there: at once when it is on screen, and
+    // otherwise as the start of what they write next on its site.
+    void tell_agent(std::string const& key, QString const& text)
+    {
+        if (key == shown_key()) {
+            send_text(text);
+            return;
+        }
+        auto& conversation = this->conversation(key);
+        conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
+    }
+
+    // Sends a message to the conversation on screen as if the person had typed it.
+    void send_text(QString const& text)
+    {
         auto key = shown_key();
         auto& conversation = this->conversation(key);
         conversation.draft.clear();
@@ -1678,7 +1727,15 @@ private:
                                                                                                                                              : SendButton::Mode::Send);
         m_sign_in_box->setVisible(state == AcpClient::State::NeedsSignIn);
         auto idle = state == AcpClient::State::NotStarted || state == AcpClient::State::Failed || (state == AcpClient::State::Ready && (session == AcpClient::SessionState::Ready || session == AcpClient::SessionState::Closed));
-        m_chips->setVisible(idle && conversation.view < 0 && conversation.queued.isEmpty());
+        auto offering = m_offer && key == m_offer_key;
+        m_chips->setVisible(idle && conversation.view < 0 && conversation.queued.isEmpty() && !offering);
+        if (m_offer) {
+            auto show_options = offering && conversation.view < 0;
+            // NB: Hidden cards preview nothing; the page shows what is kept while another conversation is on screen.
+            if (!show_options && m_options->isVisible())
+                AiService::the().preview_theme_option(m_offer, std::nullopt);
+            m_options->setVisible(show_options);
+        }
 
         auto earlier = static_cast<int>(conversation.turns.size()) - 1;
         m_earlier->setText(QString("%1 earlier").arg(earlier));
@@ -1789,12 +1846,57 @@ private:
             m_client->process_ended(why.toStdString());
         });
         m_process->start();
+        // NB: The agent runs in its own process group (see setsid above), so what it offers from the browser
+        //     connection is known to come from this page.
+        if (auto group = m_process->processId(); group > 0) {
+            QPointer<AgentPage> page = this;
+            AiService::the().add_offer_host(this, group, [page](AiService::ThemeOffer offer) {
+                if (page)
+                    page->show_offer(std::move(offer));
+            });
+        }
         m_client->start(folder->path, browser_connection());
+        refresh();
+    }
+
+    // The conversation an offer came from: the one the agent is answering, the one on screen first.
+    std::string offering_conversation()
+    {
+        auto key = shown_key();
+        if (!m_client || m_client->session_state(key) == AcpClient::SessionState::Working)
+            return key;
+        for (auto const& [other, conversation] : m_conversations) {
+            if (m_client->session_state(other) == AcpClient::SessionState::Working)
+                return other;
+        }
+        return key;
+    }
+
+    void show_offer(AiService::ThemeOffer offer)
+    {
+        // NB: A new offer takes the place of one the person did not pick from.
+        if (m_offer)
+            AiService::the().drop_theme_offer(m_offer);
+        m_offer = offer.id;
+        m_offer_key = offering_conversation();
+        std::vector<ThemeOptionCards::Option> options;
+        for (auto const& option : offer.options) {
+            std::vector<QColor> swatches;
+            for (auto const& color : option.swatches)
+                swatches.emplace_back(QString::fromStdString(color));
+            options.push_back({ QString::fromStdString(option.label), QString::fromStdString(option.description), std::move(swatches) });
+        }
+        m_options->show_options(options);
+        conversation(m_offer_key).view = -1;
         refresh();
     }
 
     void end_process()
     {
+        AiService::the().remove_offer_host(this);
+        m_offer = 0;
+        m_offer_key.clear();
+        m_options->clear();
         if (m_process) {
             auto* process = m_process;
             m_process = nullptr;
@@ -2195,6 +2297,10 @@ private:
     QPushButton* m_back_to_now { nullptr };
     QTextBrowser* m_exchange { nullptr };
     QWidget* m_chips { nullptr };
+    ThemeOptionCards* m_options { nullptr };
+    // The theme options showing, or 0, and the conversation they belong to.
+    uint64_t m_offer { 0 };
+    std::string m_offer_key;
     QFrame* m_sign_in_box { nullptr };
     QVBoxLayout* m_sign_in_layout { nullptr };
     QFrame* m_permission_box { nullptr };

@@ -15,8 +15,13 @@
 #include <QWidget>
 
 #include <functional>
+#include <optional>
 #include <vector>
 
+class QGridLayout;
+class QLabel;
+class QScrollArea;
+class QTimer;
 class QVBoxLayout;
 
 namespace Superbird {
@@ -152,6 +157,60 @@ private:
     QFrame* m_card { nullptr };
     QWidget* m_rows { nullptr };
     QVBoxLayout* m_rows_layout { nullptr };
+};
+
+// One version of a theme an agent offered: its name, a line on how it differs, and a few of its colors.
+class ThemeOptionCard final : public QAbstractButton {
+public:
+    ThemeOptionCard(QString label, QString description, std::vector<QColor> swatches, QWidget* parent = nullptr);
+
+    std::function<void(bool pointed_at)> on_pointed_at;
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return { 60, sizeHint().height() }; }
+
+private:
+    void paintEvent(QPaintEvent*) override;
+    void enterEvent(QEnterEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void focusInEvent(QFocusEvent*) override;
+    void focusOutEvent(QFocusEvent*) override;
+
+    QString m_description;
+    std::vector<QColor> m_swatches;
+    bool m_hovered { false };
+};
+
+// The versions of a theme an agent offered, as cards two to a row: pointing at one shows it on the page, moving away puts
+// the page back, and clicking one keeps it. Only one offer shows at a time.
+class ThemeOptionCards final : public QWidget {
+public:
+    struct Option {
+        QString label;
+        QString description;
+        std::vector<QColor> swatches;
+    };
+
+    explicit ThemeOptionCards(QWidget* parent = nullptr);
+
+    void show_options(std::vector<Option> const&);
+    // Takes the cards away, and with them any preview.
+    void clear();
+
+    // The option pointed at, or nothing when the pointer left the cards.
+    std::function<void(std::optional<int> index)> on_preview;
+    std::function<void(int index)> on_pick;
+    // The person wants none of them.
+    std::function<void()> on_dismiss;
+
+private:
+    void point_at(std::optional<int> index);
+
+    QLabel* m_title { nullptr };
+    QScrollArea* m_scroll { nullptr };
+    QGridLayout* m_grid { nullptr };
+    QTimer* m_leave_timer { nullptr };
+    std::optional<int> m_previewing;
 };
 
 }

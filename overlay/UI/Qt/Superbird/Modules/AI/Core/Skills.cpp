@@ -26,6 +26,19 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 2. Look at the page. Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
 3. Write the theme and call `try_theme` with the whole file. It applies to the open tab at once and is never saved. Use `screenshot` to look at the result, change the file and call `try_theme` again until it is right.
 4. Call `check_scope` with the file and a few addresses, call `end_try`, then `save_theme` with the final file. Themes save without asking. Tell the person what you saved and that they can switch it off or restore an earlier version in Themes and Scripts (about:customizations).
+5. When the look is a matter of taste, offer versions instead of saving one; see "Offer versions to compare" below.
+
+## Offer versions to compare
+
+Some asks have more than one good answer, and the person can only tell which they like by seeing it. Dark mode is the usual one: a soft dark gray and a true black both work, and people differ. For those, let the person choose on the page instead of guessing:
+
+- Call `offer_theme_options` with the whole UserCSS file of each version in `options`, and a short `labels` entry for each, such as `Soft dark` and `True black`. Superbird shows them as cards in the AI pane. Pointing at a card shows that version on the open tab; moving away puts the page back; clicking one saves it as the theme, by the same rules as `save_theme`. Nothing is saved until they click, and only the one they pick.
+- Offer 2 by default. If the person asks for more ("give me 5 variations"), offer that many, up to 8.
+- Make the versions differ in one clear way the labels name (background depth, contrast, accent hue, text size), and follow every rule in this skill in each one. They may share one `@name`, since only one is kept. To change a theme you made, pass its `id`; the picked version replaces it.
+- Check each version with `try_theme` and `screenshot` first, then call `end_try` and offer them.
+- After the call, end your turn with one sentence on how the versions differ. The person's pick comes back as their next message, with the saved theme's id. If they ask for changes instead, offer new versions. If they turn all of them down, their message says so and nothing was saved; ask what to change.
+- Use it for looks that are a matter of taste: dark mode, a palette, a font, density. Do not use it for a fix with one right answer, such as hiding a banner or making text bigger by an amount they named; save that one directly.
+- It works only for agents running in Superbird's AI pane. Anywhere else the tool says so; then try each version, describe them, and let the person choose in words.
 
 ## Choosing what to make, and how far it reaches
 
@@ -80,7 +93,7 @@ Restyling someone else's site is not designing a new one. The person likes most 
 
 - Do what was asked and nothing beside it. "Dark mode" changes colors only. "Bigger text" changes font size and line height only. "Hide the banner" hides that element only.
 - Do not touch layout, fonts, spacing, corner radius, shadows or animation unless the ask is about them. Do not hide things the person did not ask about.
-- If the ask is open, such as "make it nicer", say in one line what you plan to change before you write the theme.
+- If the ask is open, such as "make it nicer", say in one line what you plan to change before you write the theme, or offer two versions with `offer_theme_options`.
 
 ### Leave images and media alone
 
@@ -186,7 +199,7 @@ static constexpr std::string_view OVERVIEW = R"SKILL(Superbird keeps per-site th
 - make-a-theme: restyle a site. Themes save without asking.
 - make-a-script: change what a site does, when CSS cannot. A saved script runs right away; the person can switch it off in Themes and Scripts.
 Debugging a site is read-only: report what you find. To change one, a theme first, a script only for what CSS cannot do. Never edit one the person made (made_by not ai:). Keep each to the narrowest scope: url() for a page, url-prefix() for a host or section, a host-pinned regexp() for an address shape, domain() only when survey_site shows the subdomains share their chrome. Run check_scope before saving and tell the person how far it reaches.
-Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; set_enabled switches an item on or off; survey_site samples a site's pages and check_scope tells where a file would run. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
+Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; offer_theme_options shows the person versions of a theme to compare on the page and saves the one they pick; set_enabled switches an item on or off; survey_site samples a site's pages and check_scope tells where a file would run. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
 
 std::vector<Skill> const& skills()
 {

@@ -181,4 +181,20 @@ std::optional<std::vector<LaunchingProcess>> launching_processes(int connected_s
     return processes;
 }
 
+std::vector<int64_t> peer_lineage(int connected_socket)
+{
+    std::vector<int64_t> lineage;
+    auto pid = peer_of(connected_socket);
+    if (pid <= 0)
+        return lineage;
+    if (auto group = getpgid(pid); group > 0)
+        lineage.push_back(group);
+    pid = parent_of(pid);
+    for (int depth = 0; depth < MAX_ANCESTORS && pid > 1; ++depth) {
+        lineage.push_back(pid);
+        pid = parent_of(pid);
+    }
+    return lineage;
+}
+
 }

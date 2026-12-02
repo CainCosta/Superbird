@@ -196,6 +196,7 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
     "$AI_DIR/PageSnapshot.cpp" \
     "$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ReaderView/HtmlTree.cpp" \
     "$AI_DIR/Skills.cpp" \
+    "$AI_DIR/ThemeOptions.cpp" \
     "$AI_DIR/Tools.cpp" \
     "$AI_DIR/Wire.cpp" \
     -o "$TMP_DIR/test_ai"

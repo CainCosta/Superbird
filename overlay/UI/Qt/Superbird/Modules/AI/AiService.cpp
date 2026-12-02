@@ -81,6 +81,8 @@ struct AiService::Client {
     std::string outgoing;
     AppIdentity app;
     bool identified { false };
+    // Its process group and the processes that started it, nearest first: which of the AI pane's agents it is, if any.
+    std::vector<int64_t> lineage;
     // Whether the app is in the list under AI connections yet, which happens on its first call.
     bool listed { false };
 };
@@ -310,6 +312,14 @@ void AiService::stop_listening()
     }
 }
 
+std::vector<int64_t> AiService::lineage_of(uint64_t client_id) const
+{
+    auto it = m_clients.find(client_id);
+    if (it == m_clients.end())
+        return {};
+    return it->second->lineage;
+}
+
 void AiService::accept_connections()
 {
     while (true) {
@@ -330,6 +340,7 @@ void AiService::accept_connections()
                 client->identified = true;
             }
         }
+        client->lineage = peer_lineage(fd);
         auto id = client->id;
         client->read_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
         connect(client->read_notifier, &QSocketNotifier::activated, this, [this, id] { read_from(id); });
@@ -485,6 +496,7 @@ void AiService::run_request(uint64_t client_id, WireRequest request)
     // NB: The call the tools are working for, so what they do later can tell whether it is still wanted.
     TemporaryChange current_call { m_current_call, call_id };
     TemporaryChange current_app { m_current_app_id, it->second->app.id };
+    TemporaryChange current_client { m_current_client, client_id };
     run_tool(request.tool, request.arguments, it->second->app.name, [this, call_id](ToolResult result) { finish(call_id, std::move(result)); });
 }
 
