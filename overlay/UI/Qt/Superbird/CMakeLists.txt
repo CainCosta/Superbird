@@ -323,6 +323,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/AiService.cpp
         Superbird/Modules/AI/AiService.h
         Superbird/Modules/AI/McpBridge.cpp
+        Superbird/Modules/AI/OrbWidget.cpp
+        Superbird/Modules/AI/OrbWidget.h
         Superbird/Modules/AI/McpBridge.h
         Superbird/Modules/AI/ProcessIdentity.cpp
         Superbird/Modules/AI/ProcessIdentity.h
