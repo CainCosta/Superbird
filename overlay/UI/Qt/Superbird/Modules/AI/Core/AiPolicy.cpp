@@ -361,8 +361,15 @@ std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite kind, std:
         host.remove_prefix(2);
     if (!names_a_site(host))
         return every_site;
-    if (takes_subdomains && is_public_suffix && is_public_suffix(host))
-        return every_site;
+    if (takes_subdomains) {
+        // NB: No top-level domain is all digits, so "*.0.1" is a piece of an IP address, which the suffix list does
+        //     not know and the matcher would take for every address ending in it (127.0.0.1, 192.168.0.1).
+        auto last_label = host.substr(host.rfind('.') + 1);
+        if (last_label.find_first_not_of("0123456789") == std::string_view::npos)
+            return every_site;
+        if (!is_public_suffix || is_public_suffix(host))
+            return every_site;
+    }
     return std::nullopt;
 }
 
