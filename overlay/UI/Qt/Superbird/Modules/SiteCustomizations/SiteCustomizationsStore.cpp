@@ -202,7 +202,7 @@ void Store::load()
     m_model.load(move(items));
 }
 
-Optional<std::string> Store::persist(int64_t id)
+Optional<std::string> Store::persist(int64_t id, Whole whole)
 {
     auto const* item = m_model.find(id);
     if (!m_database || !item)
@@ -222,6 +222,8 @@ Optional<std::string> Store::persist(int64_t id)
             TRY(bind("updated_at"sv, static_cast<i64>(item->updated_at_ms)));
             return {};
         }));
+        if (whole == Whole::No)
+            return {};
         TRY(m_database->try_execute_bound_statement(m_statements.delete_versions, [&](auto& bind) -> ErrorOr<void> {
             return bind("id"sv, static_cast<i64>(item->id));
         }));
@@ -337,8 +339,9 @@ Outcome Store::restore(int64_t id, int64_t version_id, std::string made_by)
 void Store::set_enabled(int64_t id, bool enabled)
 {
     if (m_model.set_enabled(id, enabled)) {
-        (void)persist(id);
+        // NB: The pages are told first, so the theme comes and goes while the change is written to disk.
         notify();
+        (void)persist(id, Whole::No);
     }
 }
 

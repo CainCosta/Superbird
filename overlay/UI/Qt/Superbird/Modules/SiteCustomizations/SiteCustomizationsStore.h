@@ -68,7 +68,9 @@ private:
 
     void load();
     // Why the item could not be written to disk, or nothing when it was.
-    Optional<std::string> persist(int64_t id);
+    // `whole` also writes the item's earlier versions and libraries; a switch on or off changes only the item's own row.
+    enum class Whole { Yes, No };
+    Optional<std::string> persist(int64_t id, Whole = Whole::Yes);
     // Adds why a change could not be written to its outcome, so the person is not told it was saved.
     Outcome persisted(Outcome);
     std::string forget(int64_t id);
