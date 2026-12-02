@@ -55,6 +55,8 @@ public:
     // Marks the conversation as used now.
     void touch(std::string_view agent, std::string_view site, int64_t now);
     void forget(std::string_view agent, std::string_view site);
+    // Forgets the site's conversation only while it is still `session_id`; false when another one took its place.
+    bool forget_if(std::string_view agent, std::string_view site, std::string_view session_id);
 
     // Writes the file; false when it cannot be written.
     bool save() const;

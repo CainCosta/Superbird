@@ -886,6 +886,9 @@ private:
         // Whether this window holds the site's kept conversation, the one site-chats.json names; a site open in
         // another window too has a conversation here that is not kept.
         bool kept { false };
+        // The id of the conversation this window saved for the site, which New forgets while it is still the saved
+        // one, even once the conversation was let go for being quiet.
+        std::string saved_id;
         // A conversation that began while another window held the site stays one of its own until it is started over,
         // so it never turns into the kept one with its own turns in it.
         bool apart { false };
@@ -1253,9 +1256,12 @@ private:
         auto& conversation = this->conversation(key);
         if (m_client)
             m_client->close_session(key);
-        // NB: Only the window that holds the site's kept conversation forgets it; another window's is its own.
+        // NB: Only the window that holds the site's kept conversation, or saved the one still kept, forgets it; another
+        //     window's is its own.
         if (conversation.kept) {
             chats().forget(m_agent.id, key);
+            chats().save();
+        } else if (!conversation.saved_id.empty() && chats().forget_if(m_agent.id, key, conversation.saved_id)) {
             chats().save();
         }
         let_go_of_site(key);
@@ -1727,7 +1733,9 @@ private:
         auto cutoff = now_ms() - LET_GO_AFTER_MS;
         std::vector<std::string> idle;
         for (auto const& [key, conversation] : m_conversations) {
-            if ((key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
+            // NB: A conversation that is not kept cannot be loaded again, so it is not let go: its turns would stay
+            //     on screen while the agent no longer had them.
+            if (!conversation.kept || (key == shown && m_pane.isVisible()) || conversation.asking || !conversation.queued.isEmpty() || conversation.last_active > cutoff)
                 continue;
             if (m_client->session_state(key) == AcpClient::SessionState::Ready)
                 idle.push_back(key);
@@ -1989,6 +1997,7 @@ private:
         if (conversation.kept) {
             chats().remember(m_agent.id, key, { session_id, now_seconds() });
             chats().save();
+            conversation.saved_id = session_id;
         }
         bool tried_to_load = conversation.loading;
         conversation.loading = false;
