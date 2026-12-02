@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/HtmlTree.h>
 
@@ -28,16 +29,16 @@ std::string lower(std::string_view text)
 {
     std::string out(text);
     for (auto& character : out)
-        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        character = ascii_lower_byte(character);
     return out;
 }
 
 std::string trim(std::string_view text)
 {
     size_t start = 0, end = text.size();
-    while (start < end && std::isspace(static_cast<unsigned char>(text[start])))
+    while (start < end && is_ascii_space_byte(text[start]))
         ++start;
-    while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1])))
+    while (end > start && is_ascii_space_byte(text[end - 1]))
         --end;
     return std::string(text.substr(start, end - start));
 }
@@ -48,10 +49,10 @@ std::vector<std::string_view> class_names(std::string_view classes)
     std::vector<std::string_view> names;
     size_t at = 0;
     while (at < classes.size()) {
-        while (at < classes.size() && std::isspace(static_cast<unsigned char>(classes[at])))
+        while (at < classes.size() && is_ascii_space_byte(classes[at]))
             ++at;
         auto start = at;
-        while (at < classes.size() && !std::isspace(static_cast<unsigned char>(classes[at])))
+        while (at < classes.size() && !is_ascii_space_byte(classes[at]))
             ++at;
         if (at > start)
             names.push_back(classes.substr(start, at - start));
@@ -81,7 +82,7 @@ using Complex = std::vector<Compound>;
 
 bool is_name_character(char c)
 {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || static_cast<unsigned char>(c) >= 0x80;
+    return is_ascii_alnum_byte(c) || c == '-' || c == '_' || static_cast<unsigned char>(c) >= 0x80;
 }
 
 std::string read_name(std::string_view text, size_t& at)
@@ -111,7 +112,7 @@ std::optional<Complex> parse_complex(std::string_view text, std::string& error)
     bool have_compound = false;
     auto skip_space = [&] {
         bool skipped = false;
-        while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at]))) {
+        while (at < text.size() && is_ascii_space_byte(text[at])) {
             ++at;
             skipped = true;
         }
@@ -122,7 +123,7 @@ std::optional<Complex> parse_complex(std::string_view text, std::string& error)
         Compound compound;
         compound.combinator = pending;
         bool any = false;
-        while (at < text.size() && !std::isspace(static_cast<unsigned char>(text[at])) && !std::string_view(">+~,").contains(text[at])) {
+        while (at < text.size() && !is_ascii_space_byte(text[at]) && !std::string_view(">+~,").contains(text[at])) {
             char c = text[at];
             if (c == '*') {
                 ++at;
@@ -145,12 +146,12 @@ std::optional<Complex> parse_complex(std::string_view text, std::string& error)
                 auto inside = text.substr(at + 1, close - at - 1);
                 at = close + 1;
                 size_t position = 0;
-                while (position < inside.size() && std::isspace(static_cast<unsigned char>(inside[position])))
+                while (position < inside.size() && is_ascii_space_byte(inside[position]))
                     ++position;
                 Simple simple;
                 simple.kind = Simple::Kind::Attribute;
                 simple.name = lower(read_name(inside, position));
-                while (position < inside.size() && std::isspace(static_cast<unsigned char>(inside[position])))
+                while (position < inside.size() && is_ascii_space_byte(inside[position]))
                     ++position;
                 if (position < inside.size()) {
                     for (std::string_view op : { "~=", "|=", "^=", "$=", "*=", "=" }) {
@@ -313,8 +314,8 @@ bool matches_simple(Node const& element, Simple const& simple)
         if (simple.op == "~=") {
             size_t at = 0;
             while ((at = actual.find(wanted, at)) != std::string::npos) {
-                bool before = at == 0 || std::isspace(static_cast<unsigned char>(actual[at - 1]));
-                bool after = at + wanted.size() == actual.size() || std::isspace(static_cast<unsigned char>(actual[at + wanted.size()]));
+                bool before = at == 0 || is_ascii_space_byte(actual[at - 1]);
+                bool after = at + wanted.size() == actual.size() || is_ascii_space_byte(actual[at + wanted.size()]);
                 if (before && after && !wanted.empty())
                     return true;
                 ++at;
@@ -453,7 +454,7 @@ void outline_element(Node const& element, int level, int depth, std::vector<std:
             }
             std::string collapsed;
             for (char c : own) {
-                if (std::isspace(static_cast<unsigned char>(c))) {
+                if (is_ascii_space_byte(c)) {
                     if (!collapsed.empty() && collapsed.back() != ' ')
                         collapsed += ' ';
                 } else {

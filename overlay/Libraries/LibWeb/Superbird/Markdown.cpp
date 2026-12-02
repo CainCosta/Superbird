@@ -1651,7 +1651,9 @@ private:
                     // A blank line before more of the item's own blocks makes the list loose. One between the items
                     // of a list nested in it only makes that nested list loose.
                     bool continues_nested_list = parse_list_marker(content).has_value() && has_nested_list;
-                    if (previous_blank && !in_fence && indentation(content) == 0 && !continues_nested_list)
+                    // NB: An empty item's own first line is no blank line, so "-" then "  foo" stays tight.
+                    bool after_empty_marker = item.lines.size() == 1 && is_blank(item.lines[0]);
+                    if (previous_blank && !after_empty_marker && !in_fence && indentation(content) == 0 && !continues_nested_list)
                         item.has_internal_blank = true;
                     if (!in_fence && indentation(content) == 0 && parse_list_marker(content).has_value())
                         has_nested_list = true;
@@ -1668,8 +1670,10 @@ private:
                 break;
             }
             while (!item.lines.empty() && is_blank(item.lines.back())) {
+                // NB: Nor is it a blank line after an item that has nothing else, like the middle one of "* a", "*", "* b".
+                if (item.lines.size() > 1)
+                    item.ends_with_blank = true;
                 item.lines.pop_back();
-                item.ends_with_blank = true;
             }
             items.push_back(std::move(item));
         }

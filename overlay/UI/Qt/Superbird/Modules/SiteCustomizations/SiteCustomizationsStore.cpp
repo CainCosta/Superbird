@@ -270,10 +270,12 @@ Outcome Store::persisted(Outcome outcome)
     return outcome;
 }
 
-void Store::forget(int64_t id)
+std::string Store::forget(int64_t id)
 {
-    if (!m_database || !m_can_write)
-        return;
+    if (!m_database)
+        return {};
+    if (!m_can_write)
+        return "Superbird could not read all of its file of themes and scripts when it started, so this comes back after you quit.";
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
         for (auto statement : { m_statements.delete_item, m_statements.delete_versions, m_statements.delete_libraries }) {
             TRY(m_database->try_execute_bound_statement(statement, [&](auto& bind) -> ErrorOr<void> {
@@ -282,8 +284,11 @@ void Store::forget(int64_t id)
         }
         return {};
     });
-    if (result.is_error())
+    if (result.is_error()) {
         dbgln("SiteCustomizationsStore: failed to delete an item: {}", result.error());
+        return "This could not be deleted from disk, so it comes back after you quit.";
+    }
+    return {};
 }
 
 size_t Store::add_observer(Function<void()> observer)
@@ -337,12 +342,14 @@ void Store::set_enabled(int64_t id, bool enabled)
     }
 }
 
-void Store::remove(int64_t id)
+std::string Store::remove(int64_t id)
 {
+    std::string warning;
     if (m_model.remove(id)) {
-        forget(id);
+        warning = forget(id);
         notify();
     }
+    return warning;
 }
 
 Outcome Store::set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>> libraries)

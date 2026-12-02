@@ -30,11 +30,8 @@ void ApprovedApps::approve(std::string id, std::string name, int64_t now)
 
 bool ApprovedApps::remove(std::string_view id)
 {
-    auto it = std::find_if(m_apps.begin(), m_apps.end(), [&](auto const& app) { return app.id == id; });
-    if (it == m_apps.end())
-        return false;
-    m_apps.erase(it);
-    return true;
+    // NB: Every entry goes, as a hand-edited file can list an app twice.
+    return std::erase_if(m_apps, [&](auto const& app) { return app.id == id; }) > 0;
 }
 
 bool ApprovedApps::note_use(std::string_view id, int64_t now)

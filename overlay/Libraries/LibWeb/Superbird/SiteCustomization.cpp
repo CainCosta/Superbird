@@ -16,13 +16,30 @@
 
 namespace Web::Superbird::SiteCustomization {
 
+// <cctype>'s classes for ASCII only. Under a UTF-8 locale macOS takes bytes 0x80 and up for Latin-1, so 0xA0 (inside
+// "à") would count as a space.
+static constexpr bool is_ascii_space_byte(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
+}
+
+static constexpr bool is_ascii_alnum_byte(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+static constexpr char ascii_lower_byte(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+}
+
 static std::string trim(std::string_view text)
 {
     size_t begin = 0;
     size_t end = text.size();
-    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
+    while (begin < end && is_ascii_space_byte(text[begin]))
         ++begin;
-    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
+    while (end > begin && is_ascii_space_byte(text[end - 1]))
         --end;
     return std::string { text.substr(begin, end - begin) };
 }
@@ -30,7 +47,7 @@ static std::string trim(std::string_view text)
 static std::string lower(std::string_view text)
 {
     std::string result { text };
-    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(result.begin(), result.end(), result.begin(), [](char c) { return ascii_lower_byte(c); });
     return result;
 }
 
@@ -100,8 +117,8 @@ static bool wildcard_match(std::string_view pattern, std::string_view text, Ques
     size_t star = std::string_view::npos;
     size_t star_text = 0;
     while (t < text.size()) {
-        // NB: In an @include glob a '*' facing a '*' in the address is taken as that character, as it always was.
-        auto same = p < pattern.size() && (question_mark == QuestionMark::Wildcard ? (pattern[p] == '?' || pattern[p] == text[t]) : (pattern[p] != '*' && pattern[p] == text[t]));
+        // NB: A '*' in the pattern is always a wildcard, even facing a '*' in the address, so it can still backtrack.
+        auto same = p < pattern.size() && pattern[p] != '*' && (pattern[p] == text[t] || (question_mark == QuestionMark::Wildcard && pattern[p] == '?'));
         if (same) {
             ++p;
             ++t;
@@ -412,7 +429,7 @@ std::vector<std::string> tokenize(std::string_view line)
     std::vector<std::string> tokens;
     size_t i = 0;
     while (i < line.size()) {
-        while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i])))
+        while (i < line.size() && is_ascii_space_byte(line[i]))
             ++i;
         if (i >= line.size())
             break;
@@ -433,7 +450,7 @@ std::vector<std::string> tokenize(std::string_view line)
             if (i < line.size())
                 token += line[i++];
         } else {
-            while (i < line.size() && !std::isspace(static_cast<unsigned char>(line[i])))
+            while (i < line.size() && !is_ascii_space_byte(line[i]))
                 token += line[i++];
         }
         tokens.push_back(std::move(token));
@@ -511,7 +528,7 @@ bool read_document_conditions(std::string_view prelude, std::vector<UrlPattern>&
 {
     size_t i = 0;
     while (i < prelude.size()) {
-        while (i < prelude.size() && (std::isspace(static_cast<unsigned char>(prelude[i])) || prelude[i] == ','))
+        while (i < prelude.size() && (is_ascii_space_byte(prelude[i]) || prelude[i] == ','))
             ++i;
         if (i >= prelude.size())
             break;
@@ -562,7 +579,7 @@ bool only_comments_and_space(std::string_view text)
 {
     size_t i = 0;
     while (i < text.size()) {
-        if (std::isspace(static_cast<unsigned char>(text[i]))) {
+        if (is_ascii_space_byte(text[i])) {
             ++i;
         } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             skip_string_or_comment(text, i);
@@ -712,7 +729,7 @@ std::string at_rule_name(std::string_view prelude)
     if (text.empty() || text[0] != '@')
         return {};
     size_t end = 1;
-    while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '-'))
+    while (end < text.size() && (is_ascii_alnum_byte(text[end]) || text[end] == '-'))
         ++end;
     return lower(text.substr(1, end - 1));
 }
@@ -813,7 +830,9 @@ private:
             return;
         }
         auto lowered = lower(text);
-        if (text.find(':') == std::string::npos || lowered.ends_with("!important")) {
+        // NB: CSS allows space between the '!' and "important", as in "red ! important".
+        auto is_important = lowered.ends_with("important") && trim(std::string_view { lowered }.substr(0, lowered.size() - 9)).ends_with('!');
+        if (text.find(':') == std::string::npos || is_important) {
             m_out += declaration;
             return;
         }
@@ -1031,7 +1050,7 @@ public:
 private:
     void skip_space()
     {
-        while (m_i < m_text.size() && std::isspace(static_cast<unsigned char>(m_text[m_i])))
+        while (m_i < m_text.size() && is_ascii_space_byte(m_text[m_i]))
             ++m_i;
     }
 

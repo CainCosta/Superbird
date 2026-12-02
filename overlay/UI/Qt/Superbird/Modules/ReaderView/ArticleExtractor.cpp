@@ -107,7 +107,7 @@ bool is_hidden(Node const& node)
     if (auto style = node.attribute("style"); style.has_value()) {
         std::string compact;
         for (auto c : *style) {
-            if (c != ' ' && c != '\t' && c != '\n')
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f')
                 compact.push_back(ascii_lowercase(c));
         }
         if (contains(compact, "display:none") || contains(compact, "visibility:hidden"))
@@ -411,8 +411,10 @@ private:
     void add_score(Node const& node, double amount)
     {
         auto it = m_scores.find(&node);
-        if (it == m_scores.end())
+        if (it == m_scores.end()) {
+            m_score_order.emplace(&node, m_score_order.size());
             it = m_scores.emplace(&node, initial_score(node)).first;
+        }
         it->second += amount;
     }
 
@@ -455,7 +457,8 @@ private:
         for (auto& [node, score] : m_scores) {
             auto final_score = score * (1 - link_density(*node));
             m_final_scores[node] = final_score;
-            if (!top || final_score > top_score || (final_score == top_score && node < top)) {
+            // NB: A tie goes to the node scored first, which follows the page order, rather than to the lower address.
+            if (!top || final_score > top_score || (final_score == top_score && m_score_order[node] < m_score_order[top])) {
                 top = node;
                 top_score = final_score;
             }
@@ -778,6 +781,7 @@ private:
     std::string m_meta_description;
     std::unordered_set<Node const*> m_removed;
     std::unordered_map<Node const*, double> m_scores;
+    std::unordered_map<Node const*, size_t> m_score_order;
     std::unordered_map<Node const*, double> m_final_scores;
     // The resolved title, lowercased, set before serialization.
     std::string m_lowercase_title;

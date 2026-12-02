@@ -51,7 +51,8 @@ public:
     Function<void(Split::PaneId)> on_remove_pane;
     Function<void()> on_swap;
     Function<void()> on_unsplit;
-    Function<void(Split::PaneId, std::vector<double>)> on_ratios_changed;
+    // The pane a split is found by, how many splits above that pane it is, and its new ratios.
+    Function<void(Split::PaneId, size_t, std::vector<double>)> on_ratios_changed;
 
 private:
     struct Pane {

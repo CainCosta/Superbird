@@ -304,10 +304,12 @@ void SplitLayout::toggle_orientation()
     m_root->orientation = m_root->orientation == Orientation::Horizontal ? Orientation::Vertical : Orientation::Horizontal;
 }
 
-bool SplitLayout::set_ratios_around(PaneId pane, std::vector<double> ratios)
+bool SplitLayout::set_ratios_around(PaneId pane, std::vector<double> ratios, size_t levels_up)
 {
-    auto* leaf = find_leaf(pane);
-    auto* parent = leaf ? parent_of(*leaf) : nullptr;
+    Node const* node = find_leaf(pane);
+    Node* parent = nullptr;
+    for (size_t level = 0; node && level < levels_up; ++level)
+        node = parent = parent_of(*node);
     if (!parent || ratios.size() != parent->children.size())
         return false;
     parent->ratios = normalize_ratios(std::move(ratios));

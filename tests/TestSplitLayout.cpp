@@ -90,6 +90,11 @@ static void test_grid()
     EXPECT(four.root().children.size() == 2);
     EXPECT(four.root().children[0]->orientation == Orientation::Horizontal);
     EXPECT((four.panes() == std::vector<PaneId> { 1, 2, 3, 4 }));
+    // The outer split holds no pane, so it is found through a pane two levels down.
+    EXPECT(four.set_ratios_around(1, { 0.75, 0.25 }, 2));
+    EXPECT((four.root().ratios == std::vector<double> { 0.75, 0.25 }));
+    EXPECT((four.ratios_around(1) == std::vector<double> { 0.5, 0.5 }));
+    EXPECT(!four.set_ratios_around(1, { 0.5, 0.5 }, 3));
     auto three = SplitLayout::grid({ 1, 2, 3 }).value();
     EXPECT(three.root().children[1]->is_leaf());
     EXPECT(SplitLayout::grid({ 5, 6 }).value().pane_count() == 2);

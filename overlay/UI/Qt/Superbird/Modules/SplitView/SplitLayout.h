@@ -80,9 +80,10 @@ public:
     // Flips the root split between side-by-side and stacked.
     void toggle_orientation();
 
-    // Ratios of the split that directly contains this pane. Normalized to add up to 1 with each at least
-    // MINIMUM_RATIO; fails if the count doesn't match.
-    bool set_ratios_around(PaneId, std::vector<double> ratios);
+    // Ratios of the split that directly contains this pane, or of the one `levels_up` splits above it (a grid's outer
+    // split holds no pane of its own). Normalized to add up to 1 with each at least MINIMUM_RATIO; fails if the count
+    // doesn't match.
+    bool set_ratios_around(PaneId, std::vector<double> ratios, size_t levels_up = 1);
     std::vector<double> ratios_around(PaneId) const;
     // Every split gets equal shares.
     void equalize();

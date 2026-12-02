@@ -862,8 +862,9 @@ std::optional<BitwardenDecryptedLogin> BitwardenProtocol::decrypt_cipher(
     if (cipher.type != 1 || cipher.deleted)
         return std::nullopt;
 
+    // NB: A locked vault's key is empty; every field would decrypt to nothing, so refuse as resolve_cipher_key does.
     auto const* base_key = wrapping_key(cipher, user_key, org_keys);
-    if (!base_key)
+    if (!base_key || !base_key->is_valid())
         return std::nullopt;
 
     BitwardenSymmetricKey per_cipher_key;

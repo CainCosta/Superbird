@@ -223,6 +223,8 @@ int main()
         CHECK(has(forced, "background: url(data:image/png;base64,AAA) !important"));
         CHECK(has(forced, "margin: 0 !important;"));
         CHECK(!has(forced, "!important !important"));
+        // "! important" with a space is already important, so nothing is added that would void it.
+        CHECK(force_important("a { color: red ! important }") == "a { color: red ! important }");
         CHECK(has(forced, "padding: 0 !important"));
         CHECK(has(forced, "from { opacity: 0 } to { opacity: 1 }"));
         CHECK(has(forced, "font-family: X; src: url(x.woff) }"));
@@ -277,10 +279,10 @@ int main()
         CHECK(!matches({ PatternKind::Glob, "https://example.com/a?c" }, "https://example.com/ac"));
         CHECK(matches({ PatternKind::Glob, "HTTPS://EXAMPLE.com/*" }, "https://example.com/x"));
         CHECK(matches({ PatternKind::Glob, "*" }, "https://example.com/"));
-        // Current behavior (flagged): a '*' in a glob that meets a '*' in the address is read as that character, so it
-        // matches nothing more. A match pattern's '*' always matches any run.
-        CHECK(!matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/*xb"));
-        CHECK(!matches({ PatternKind::Glob, "https://a.test/x*b" }, "https://a.test/x*xb"));
+        // A '*' in a glob stays a wildcard even where the address has a '*', as a match pattern's does.
+        CHECK(matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/*xb"));
+        CHECK(matches({ PatternKind::Glob, "https://a.test/x*b" }, "https://a.test/x*xb"));
+        CHECK(!matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/*x"));
         CHECK(matches({ PatternKind::Glob, "https://a.test/*b" }, "https://a.test/axb"));
         CHECK(matches({ PatternKind::Match, "https://a.test/*b" }, "https://a.test/*xb"));
         CHECK(!matches({ PatternKind::Match, "https://example.com/a?c" }, "https://example.com/abc"));

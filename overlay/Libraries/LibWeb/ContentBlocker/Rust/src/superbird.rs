@@ -559,6 +559,11 @@ fn try_load_snapshot(cache_path: &Path) -> Option<(adblock::engine::Engine, Gene
     let mut engine = adblock::engine::Engine::default();
     engine.deserialize(&data[12..dat_end]).ok()?;
     let generic_rules = deserialize_generic_rules(&data[dat_end..])?;
+    // A snapshot in use stays fresh, so remove_stale_snapshots() keeps it.
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(cache_path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
     Some((engine, generic_rules))
 }
 
@@ -591,6 +596,34 @@ fn try_save_snapshot(
     ));
     if std::fs::write(&tmp_path, &payload).is_ok() {
         let _ = std::fs::rename(&tmp_path, cache_path);
+    }
+    remove_stale_snapshots(cache_dir, cache_path);
+}
+
+/// Each change to the lists or the site switches makes a snapshot of its own, so the ones not written for a week go.
+fn remove_stale_snapshots(cache_dir: &Path, keep: &Path) {
+    const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_snapshot = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("engine-") && n.ends_with(".sbce"));
+        if !is_snapshot || path == keep {
+            continue;
+        }
+        let is_stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > STALE_AFTER);
+        if is_stale {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -836,6 +869,10 @@ pub fn is_cosmetic_disabled_for_url(engine: &ContentBlockerEngine, url: &str) ->
     };
     let lower = host.to_ascii_lowercase();
     if engine.no_cosmetic_hosts.contains(&lower) {
+        return true;
+    }
+    // The switch stores an IPv6 host as the URL serializes it, in brackets.
+    if lower.contains(':') && engine.no_cosmetic_hosts.contains(&format!("[{lower}]")) {
         return true;
     }
     // Also match subdomains (e.g. "m.example.com" matches disabled "example.com")
@@ -2060,6 +2097,30 @@ example.com##:xpath(//div[@data-promo='1'])
         assert!(reloaded_engine.check_network_request(&req).should_block());
         assert!(!reloaded_generic.by_class.is_empty());
 
+        // Saving drops snapshots not written for a week, and keeps newer ones and other files.
+        let week_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 60 * 60);
+        let stale = cache_dir.join("engine-0000000000000001.sbce");
+        let fresh = cache_dir.join("engine-0000000000000002.sbce");
+        let other = cache_dir.join("notes.txt");
+        for path in [&stale, &fresh, &other] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        for path in [&stale, &other] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(week_ago)
+                .unwrap();
+        }
+        try_save_snapshot(
+            &cache_dir,
+            &cache_path,
+            &engine.engine,
+            &engine.generic_selector_list_rules,
+        );
+        assert!(!stale.exists() && fresh.exists() && other.exists() && cache_path.exists());
+
         // Corrupt snapshot must safely return None (no panic)
         std::fs::write(&cache_path, b"SBCE0001\x05\x00\x00\x00corrupt").unwrap();
         assert!(try_load_snapshot(&cache_path).is_none());
@@ -2303,7 +2364,7 @@ example.com##:xpath(//div[@data-promo='1'])
             "site-switches",
             0,
             "standard",
-            "@@||Example.com^$generichide, elemhide\n@@||nohide.test^$generichide\n@@||^$elemhide\n  @@||spaced.test^$elemhide  \n",
+            "@@||Example.com^$generichide, elemhide\n@@||nohide.test^$generichide\n@@||^$elemhide\n  @@||spaced.test^$elemhide  \n@@||[::1]^$elemhide\n",
         ));
         bundle.push_str("!superbird:end\n");
         let engine = create_engine(&bundle);
@@ -2314,7 +2375,9 @@ example.com##:xpath(//div[@data-promo='1'])
         assert!(!is_cosmetic_disabled_for_url(&engine, "https://nohide.test/"));
         assert!(is_cosmetic_disabled_for_url(&engine, "https://spaced.test/"));
         assert!(!is_cosmetic_disabled_for_url(&engine, "not a url"));
-        assert_eq!(engine.no_cosmetic_hosts.len(), 2);
+        assert!(is_cosmetic_disabled_for_url(&engine, "http://[::1]:8080/"));
+        assert!(!is_cosmetic_disabled_for_url(&engine, "http://[::2]/"));
+        assert_eq!(engine.no_cosmetic_hosts.len(), 3);
     }
 
     #[test]

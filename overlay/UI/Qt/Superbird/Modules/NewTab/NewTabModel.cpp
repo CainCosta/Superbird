@@ -183,7 +183,9 @@ std::vector<Tile> rank_tiles(std::vector<HistoryPage> const& history, std::vecto
             .favicon_index = page->favicon_index.has_value() ? page->favicon_index : score.favicon_index,
         };
         // A front page's own short title reads well ("GitHub"); otherwise the site's name does.
-        if (page != score.root_page || tile.title.empty() || tile.title.size() > MAXIMUM_TITLE_LENGTH)
+        // NB: The limit counts characters, not UTF-8 bytes, so an accented title isn't cut short.
+        auto title_length = std::count_if(tile.title.begin(), tile.title.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; });
+        if (page != score.root_page || tile.title.empty() || static_cast<size_t>(title_length) > MAXIMUM_TITLE_LENGTH)
             tile.title = display_name_for_site(site);
         tiles.push_back(std::move(tile));
     }

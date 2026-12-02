@@ -38,9 +38,9 @@ constexpr int64_t PENDING_LOGIN_TTL_SECONDS = 15 * 60;
 constexpr std::string_view SESSION_EXPIRED_MESSAGE = "Your Bitwarden session ended. Unlock with your master password to reconnect and sync.";
 
 // Reports a request whose answer is only a yes or a no: a network error, or `failure` with the HTTP status.
-std::function<void(int, std::string, std::string)> ok_or_error_reply(StatusCallback callback, std::string failure)
+std::function<void(int, std::string const&, std::string)> ok_or_error_reply(StatusCallback callback, std::string failure)
 {
-    return [callback = std::move(callback), failure = std::move(failure)](int status, std::string, std::string net_err) {
+    return [callback = std::move(callback), failure = std::move(failure)](int status, std::string const&, std::string net_err) {
         if (!callback)
             return;
         if (!net_err.empty())
@@ -452,7 +452,7 @@ void BitwardenProvider::reauthenticate(ReconnectMaterial material, StatusCallbac
 
     if (remember)
         cleanse_string(*remember);
-    send_http(req, [this, used_remember = remember.has_value(), email = m_email, server = endpoints(), master_key, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+    send_http(req, [this, used_remember = remember.has_value(), email = m_email, server = endpoints(), master_key, callback = std::move(callback)](int status, std::string const& body, std::string net_err) {
         m_reauthenticating = false;
         // Done with the master key whichever way this goes.
         struct ClearKey {
@@ -522,7 +522,7 @@ size_t curl_write_callback(char* ptr, size_t size, size_t nmemb, void* userdata)
 
 void BitwardenProvider::send_http(
     BitwardenHttpRequest const& req,
-    std::function<void(int status, std::string body, std::string net_error)> callback)
+    std::function<void(int status, std::string const& body, std::string net_error)> callback)
 {
     QPointer<BitwardenProvider> guard(this);
     BitwardenHttpRequest req_copy = req;
@@ -588,15 +588,23 @@ void BitwardenProvider::send_http(
         for (auto& [_, v] : req_copy.headers)
             cleanse_string(v);
 
-        if (!guard)
+        if (!guard) {
+            cleanse_string(response_body);
             return;
+        }
 
+        // NB: The response holds tokens and keys, so it is wiped like the request: once read, or when the reply is
+        //     dropped because the provider went away first.
+        struct WipedBody {
+            std::string text;
+            ~WipedBody() { cleanse_string(text); }
+        };
+        auto body = std::make_shared<WipedBody>(std::move(response_body));
         QMetaObject::invokeMethod(
             guard.data(),
-            [guard, http_status, body = std::move(response_body), net_err = std::move(net_err), callback = std::move(callback)]() mutable {
-                if (!guard || !callback)
-                    return;
-                callback(http_status, std::move(body), std::move(net_err));
+            [guard, http_status, body, net_err = std::move(net_err), callback = std::move(callback)]() mutable {
+                if (guard && callback)
+                    callback(http_status, body->text, std::move(net_err));
             },
             Qt::QueuedConnection);
     }).detach();
@@ -632,7 +640,7 @@ void BitwardenProvider::login_with_password(
     std::optional<std::string> tf_tok = two_factor_token ? std::optional<std::string>(*two_factor_token) : std::nullopt;
     std::optional<std::string> nd_otp = new_device_otp ? std::optional<std::string>(*new_device_otp) : std::nullopt;
 
-    send_http(pre_req, [this, region, custom_copy, norm_email, endpoints, pw_copy, two_factor_provider, tf_tok, nd_otp, enable_biometric, remember_device, callback = std::move(callback)](int status, std::string body, std::string net_err) mutable {
+    send_http(pre_req, [this, region, custom_copy, norm_email, endpoints, pw_copy, two_factor_provider, tf_tok, nd_otp, enable_biometric, remember_device, callback = std::move(callback)](int status, std::string const& body, std::string net_err) mutable {
         if (!net_err.empty() || status < 200 || status >= 300) {
             cleanse_string(pw_copy);
             fail_login(!net_err.empty() ? net_err : ("Prelogin failed (HTTP " + std::to_string(status) + ")"), callback);
@@ -700,7 +708,7 @@ void BitwardenProvider::login_with_password(
             cleanse_string(*token);
 
         auto stretched_ptr = std::make_shared<BitwardenSymmetricKey>(std::move(*stretched));
-        send_http(tok_req, [this, region, custom_copy, norm_email, endpoints, kdf = *kdf, stretched_ptr, enable_biometric, used_remember, callback = std::move(callback)](int tstatus, std::string tbody, std::string tnet_err) mutable {
+        send_http(tok_req, [this, region, custom_copy, norm_email, endpoints, kdf = *kdf, stretched_ptr, enable_biometric, used_remember, callback = std::move(callback)](int tstatus, std::string const& tbody, std::string tnet_err) mutable {
             if (!tnet_err.empty()) {
                 stretched_ptr->clear();
                 fail_login(tnet_err, callback);
@@ -823,7 +831,7 @@ void BitwardenProvider::login_with_api_key(
     std::string csec_copy(client_secret);
     std::string pw_copy(master_password);
 
-    send_http(req, [this, region, custom_copy, norm_email, cid_copy, csec_copy, pw_copy, enable_biometric, callback = std::move(callback)](int status, std::string body, std::string net_err) mutable {
+    send_http(req, [this, region, custom_copy, norm_email, cid_copy, csec_copy, pw_copy, enable_biometric, callback = std::move(callback)](int status, std::string const& body, std::string net_err) mutable {
         if (!net_err.empty()) {
             cleanse_string(pw_copy);
             cleanse_string(csec_copy);
@@ -1076,7 +1084,7 @@ void BitwardenProvider::ensure_valid_access_token(std::function<void(bool ok, st
         return;
     }
 
-    send_http(*req, [this, using_api_key, finish = std::move(finish)](int status, std::string body, std::string net_err) {
+    send_http(*req, [this, using_api_key, finish = std::move(finish)](int status, std::string const& body, std::string net_err) {
         m_token_renewal_was_unreachable = !net_err.empty();
         if (!net_err.empty()) {
             finish(false, net_err);
@@ -1128,7 +1136,7 @@ void BitwardenProvider::sync(StatusCallback callback)
 
         auto endpoints = BitwardenEndpoints::for_region(m_region, m_custom_server_url);
         auto req = BitwardenProtocol::build_sync_request(endpoints, m_access_token);
-        send_http(req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+        send_http(req, [this, callback = std::move(callback)](int status, std::string const& body, std::string net_err) {
             if (!net_err.empty()) {
                 m_state = ProviderState::Unlocked;
                 m_last_error = net_err;
@@ -1360,7 +1368,7 @@ void BitwardenProvider::remove_passkey(std::vector<uint8_t> const& credential_id
 
 void BitwardenProvider::send_cipher_write(BitwardenHttpRequest const& req, PasskeyWriteCallback callback, std::vector<uint8_t> credential_id, bool expect_passkey)
 {
-    send_http(req, [this, callback = std::move(callback), credential_id = std::move(credential_id), expect_passkey](int status, std::string body, std::string net_err) {
+    send_http(req, [this, callback = std::move(callback), credential_id = std::move(credential_id), expect_passkey](int status, std::string const& body, std::string net_err) {
         if (!net_err.empty()) {
             if (callback)
                 callback(false, PasskeyWriteFailure::Unreachable, net_err);
@@ -1458,7 +1466,7 @@ void BitwardenProvider::create_login(NewLogin const& login, WriteCallback callba
                 callback(std::nullopt, "Failed to encrypt Bitwarden login.");
             return;
         }
-        send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+        send_http(*req, [this, callback = std::move(callback)](int status, std::string const& body, std::string net_err) {
             finish_login_write(status, body, net_err, "creating", "Saved", callback);
         });
     });
@@ -1513,7 +1521,7 @@ void BitwardenProvider::update_login(std::string_view id, UpdatedLogin const& up
                 callback(std::nullopt, "Failed to encrypt updated Bitwarden login.");
             return;
         }
-        send_http(*req, [this, callback = std::move(callback)](int status, std::string body, std::string net_err) {
+        send_http(*req, [this, callback = std::move(callback)](int status, std::string const& body, std::string net_err) {
             finish_login_write(status, body, net_err, "updating", "Updated", callback);
         });
     });

@@ -158,7 +158,7 @@ private:
     void clear_reconnect_material();
     void reauthenticate(ReconnectMaterial, StatusCallback callback = {});
     void mark_session_expired(std::string message);
-    void send_http(BitwardenHttpRequest const& req, std::function<void(int status, std::string body, std::string net_error)> callback);
+    void send_http(BitwardenHttpRequest const& req, std::function<void(int status, std::string const& body, std::string net_error)> callback);
     void ensure_valid_access_token(std::function<void(bool ok, std::string error)> callback);
     void decrypt_cached_ciphers();
     void remember_cipher(BitwardenRawCipher const& raw);

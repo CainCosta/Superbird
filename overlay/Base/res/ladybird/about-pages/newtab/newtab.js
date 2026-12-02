@@ -159,14 +159,14 @@ let keywordCache = { engines: null, byName: new Map(), taken: new Set() };
 
 // A built-in engine has its own keyword. Any other gets the shortest start of its name that no engine before it has.
 function keywordFor(engine) {
-    if (ENGINE_KEYWORDS[engine.name]) return ENGINE_KEYWORDS[engine.name];
+    if (Object.hasOwn(ENGINE_KEYWORDS, engine.name)) return ENGINE_KEYWORDS[engine.name];
     const list = engines();
     if (keywordCache.engines !== list) {
         const byName = new Map();
         const taken = new Set(Object.values(ENGINE_KEYWORDS));
         for (const other of list) {
             // NB: An engine that shares a name with one before it gets that one's keyword.
-            if (ENGINE_KEYWORDS[other.name] || byName.has(other.name)) continue;
+            if (Object.hasOwn(ENGINE_KEYWORDS, other.name) || byName.has(other.name)) continue;
             const keyword = shortestFreeKeyword(other, taken);
             byName.set(other.name, keyword);
             taken.add(keyword);
@@ -190,7 +190,7 @@ function engineForKeyword(word) {
 function engineMark(engine) {
     return element("span", {
         className: "engine-mark",
-        style: `background-color: ${ENGINE_COLORS[engine.name] ?? colorFor(engine.name)}`,
+        style: `background-color: ${(Object.hasOwn(ENGINE_COLORS, engine.name) ? ENGINE_COLORS[engine.name] : colorFor(engine.name))}`,
         text: firstLetter(engine.name),
         "aria-hidden": "true",
     });
@@ -207,6 +207,15 @@ function addressFor(text) {
     if (/^(https?|file|about):/i.test(trimmed)) return trimmed;
     // NB: What follows the host and port can start with a path, a query or a fragment: example.com?q=1, localhost#top.
     if (/^localhost(:\d+)?([/?#].*)?$/i.test(trimmed)) return `http://${trimmed}`;
+    // An IPv4 address opens as in the address bar: over http on a local network (a router's, say), else https.
+    // NB: Only plain dotted decimal: 010.0.0.1 is octal to the URL parser, and 999.1.1.1 is no address.
+    const octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+    const ipv4 = new RegExp(`^${octet}\\.${octet}\\.${octet}\\.${octet}(:\\d+)?([/?#].*)?$`).exec(trimmed);
+    if (ipv4) {
+        const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+        const local = a === 0 || a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+        return `${local ? "http" : "https"}://${trimmed}`;
+    }
     const host = /^([\w-]+(?:\.[\w-]+)+)(:\d+)?([/?#].*)?$/.exec(trimmed);
     if (host && /\.[a-z]{2,}$/i.test(host[1])) return `https://${trimmed}`;
     return null;

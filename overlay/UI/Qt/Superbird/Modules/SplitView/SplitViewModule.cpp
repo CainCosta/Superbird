@@ -287,8 +287,8 @@ void SplitViewModule::show_split()
     m_host->on_remove_pane = [this](auto pane) { remove_from_split(pane); };
     m_host->on_swap = [this] { run(SplitCommand::SwapPanes); };
     m_host->on_unsplit = [this] { unsplit(); };
-    m_host->on_ratios_changed = [this](auto pane, auto ratios) {
-        if (m_layout && m_layout->set_ratios_around(pane, std::move(ratios)))
+    m_host->on_ratios_changed = [this](auto pane, auto levels_up, auto ratios) {
+        if (m_layout && m_layout->set_ratios_around(pane, std::move(ratios), levels_up))
             layout_changed();
     };
     m_host->rebuild(*m_layout, [this](auto pane) { return tab_for(pane); });
