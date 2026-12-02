@@ -13,6 +13,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
 
 #ifdef SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS
+#    include <LibURL/PublicSuffixData.h>
 #    include <UI/Qt/BrowserWindow.h>
 #    include <UI/Qt/RemoteView.h>
 #    include <UI/Qt/Superbird/Core/ModuleRegistry.h>
@@ -136,20 +137,33 @@ static std::optional<std::string> why_ai_theme_is_refused(Sc::Parsed const& pars
     return std::nullopt;
 }
 
+static constexpr size_t MAX_AI_SCRIPT_PATTERNS = 200;
+
 // Why an AI may not keep or switch on this script: one that runs on every site, or on sites it does not name. It saves
 // without asking, so it keeps to the sites it names, like an AI's theme.
 static std::optional<std::string> why_ai_script_is_refused(Sc::Parsed const& parsed)
 {
+    // NB: Every pattern is checked on every page load, so an AI's script keeps to a reasonable number of them, and to
+    //     none a regular expression it wrote could take the browser a long time to match.
+    if (parsed.includes.size() + parsed.excludes.size() > MAX_AI_SCRIPT_PATTERNS)
+        return "A script an AI makes can have at most " + std::to_string(MAX_AI_SCRIPT_PATTERNS) + " @match, @include and @exclude lines.";
+    for (auto const& pattern : parsed.excludes) {
+        if (pattern.kind == Sc::PatternKind::Regex)
+            return std::string("A script an AI makes leaves out sites with @exclude-match or @exclude patterns, not regular expressions.");
+    }
+    auto is_public_suffix = [](std::string_view host) {
+        return URL::PublicSuffixData::is_matching_public_suffix(StringView { host.data(), host.size() }, URL::PublicSuffixData::IncludeStarRule::Yes);
+    };
     if (parsed.includes.empty())
-        return why_ai_script_site_is_refused(AiScriptSite::Match, "");
+        return why_ai_script_site_is_refused(AiScriptSite::Match, "", is_public_suffix);
     for (auto const& pattern : parsed.includes) {
         // NB: Every site is what a match pattern naming none would take.
         if (pattern.kind == Sc::PatternKind::All)
-            return why_ai_script_site_is_refused(AiScriptSite::Match, "");
+            return why_ai_script_site_is_refused(AiScriptSite::Match, "", is_public_suffix);
         auto kind = pattern.kind == Sc::PatternKind::Match ? AiScriptSite::Match
             : pattern.kind == Sc::PatternKind::Glob        ? AiScriptSite::Glob
                                                             : AiScriptSite::Other;
-        if (auto problem = why_ai_script_site_is_refused(kind, pattern.value))
+        if (auto problem = why_ai_script_site_is_refused(kind, pattern.value, is_public_suffix))
             return problem;
     }
     return std::nullopt;

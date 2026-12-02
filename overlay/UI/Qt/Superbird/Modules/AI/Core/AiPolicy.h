@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,9 +69,10 @@ enum class AiScriptSite {
 };
 
 // Nothing when a script an AI saves or switches on may run on the sites one of its includes names, otherwise why not.
-// A script saves without asking and runs on every visit to its sites, so it must name them: "*://*.example.com/*" is
-// taken, while "*://*/*", "https://*", "https://example.*" and regular expressions could run it on any site.
-std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite, std::string_view value);
+// A script saves without asking and runs on every visit to its sites, so it must name them with @match:
+// "*://*.example.com/*" is taken, while "*://*/*", "https://*/*", "*://*.co.uk/*" (a suffix, by `is_public_suffix`),
+// any @include and regular expressions could run it on sites it does not name.
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite, std::string_view value, std::function<bool(std::string_view host)> const& is_public_suffix);
 
 // Whether an address is a web address on the public internet, by its scheme and host: https, and not the computer
 // itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.

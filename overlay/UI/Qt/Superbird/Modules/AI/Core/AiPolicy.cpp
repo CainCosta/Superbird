@@ -337,21 +337,31 @@ bool is_public_web_address(std::string_view address)
     return true;
 }
 
-std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite kind, std::string_view value)
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite kind, std::string_view value, std::function<bool(std::string_view host)> const& is_public_suffix)
 {
     static std::string const every_site = "A script an AI saves or switches on must name its sites, not run on every site. Use @match https://example.com/* (or *://*.example.com/*).";
-    if (kind == AiScriptSite::Other)
-        return std::string("A script an AI saves or switches on names its sites with @match or @include addresses, not regular expressions.");
+    // NB: An @include is matched as a wildcard over the whole address, so a * or ? in it can reach past its host
+    //     ("http*://example.com/*" runs on https://evil.com/?r=http://example.com/); only @match keeps to its host.
+    if (kind != AiScriptSite::Match)
+        return std::string("A script an AI saves or switches on names its sites with @match patterns, such as @match https://example.com/*, not @include or regular expressions.");
     auto scheme_end = value.find("://");
     if (scheme_end == std::string_view::npos)
         return every_site;
     auto rest = value.substr(scheme_end + 3);
-    auto host = rest.substr(0, rest.find_first_of("/:?#"));
-    // NB: A leading "*." takes the site's subdomains, which are still that one site. A * anywhere else in the host
-    //     ("example.*", "example.com*") could take other sites.
-    if (host.starts_with("*."))
+    auto path_start = rest.find('/');
+    if (path_start == std::string_view::npos)
+        return every_site;
+    auto host = rest.substr(0, path_start);
+    if (auto colon = host.rfind(':'); colon != std::string_view::npos)
+        host = host.substr(0, colon);
+    // NB: A leading "*." takes the site's subdomains, which are still that one site, unless what follows is a suffix
+    //     anyone can register under ("*.co.uk", "*.github.io"). A * anywhere else in the host matches nothing.
+    bool takes_subdomains = host.starts_with("*.");
+    if (takes_subdomains)
         host.remove_prefix(2);
-    if (host.find('*') != std::string_view::npos || !names_a_site(host))
+    if (!names_a_site(host))
+        return every_site;
+    if (takes_subdomains && is_public_suffix && is_public_suffix(host))
         return every_site;
     return std::nullopt;
 }

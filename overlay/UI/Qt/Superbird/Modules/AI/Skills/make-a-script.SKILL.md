@@ -35,7 +35,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 ```
 
 - `@name` is required. `@name` with `@namespace` identifies the script. To change a script you kept, pass its `id` to save_script, which keeps the old version; saving a new file with the name of a kept one is refused.
-- `@match` (or `@include`, `@exclude`, `@exclude-match`) says where it runs. Make it as narrow as the job allows. Every pattern must name its site (`https://example.com/*` or `*://*.example.com/*`): Superbird refuses to save, or switch on, a script whose patterns could match any site, such as `*://*/*`, `https://*` or a regular expression.
+- `@match` (and `@exclude-match` or `@exclude` to leave pages out) says where it runs. Make it as narrow as the job allows. Name each site with `@match` (`https://example.com/*` or `*://*.example.com/*`): Superbird refuses to save, or switch on, a script with an `@include`, a regular expression, or a `@match` that could take any site, such as `*://*/*` or `*://*.co.uk/*`.
 - `@run-at` is `document-start`, `document-end` or `document-idle` (the default).
 - `@require` loads a library from an https address on the internet (not this computer or its local network), read when the script is tried or saved; `GM_addStyle(css)` adds a style and `GM_info` describes the script. Nothing else from the Greasemonkey API exists: no `GM_xmlhttpRequest`, saved values or menu commands. A script that needs them is refused with a reason.
 - Scripts run in the page's own JavaScript, as `@grant none` scripts do, so the page can see them and they see the page's variables. Wrap the code in a function so your names do not clash with the page's.
