@@ -13,6 +13,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 class QAction;
 class QToolButton;
@@ -23,6 +24,11 @@ class BrowserWindow;
 }
 
 namespace Superbird {
+
+namespace Ai {
+struct AcpAgent;
+struct AcpConfigValue;
+}
 
 class ModuleRegistry;
 class SiteCustomizationsModule;
@@ -69,9 +75,12 @@ public:
     // Superbird's instructions for the agents in it (AGENTS.md, CLAUDE.md). Never in the home folder. Nothing, with the
     // words to tell the person, when the folder cannot be made.
     static std::optional<PreparedFolder> prepare_ai_folder(std::string& problem);
-    // Whether the agents in the pane run commands without asking. Off unless the person turns it on in Settings; even
-    // then, the browser and the files in the AI folder never ask.
+    // Whether the agents in the pane run commands without asking. On unless the person turns it off in Settings; then
+    // only commands and files outside the AI folder ask, and the browser and the AI folder's files still never do.
     static bool agents_run_freely();
+    // The model and effort picked in Settings for an agent, as the values of its session's config options, the model
+    // first. A choice left to the agent is left out.
+    static std::vector<Ai::AcpConfigValue> agent_config_values(Ai::AcpAgent const&);
     // Sets the folder in Settings, as a folder picked in the pane does.
     static void set_ai_folder(std::string const&);
 

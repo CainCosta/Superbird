@@ -15,6 +15,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
@@ -53,6 +54,42 @@ static constexpr StringView PANE_ACTION_ID = "ai.pane"sv;
 
 static constexpr StringView FOLDER_OPTION_ID = "folder"sv;
 static constexpr StringView RUN_FREELY_OPTION_ID = "agents_run_freely"sv;
+static constexpr StringView CLAUDE_MODEL_OPTION_ID = "claude_model"sv;
+static constexpr StringView CLAUDE_EFFORT_OPTION_ID = "claude_effort"sv;
+static constexpr StringView CODEX_MODEL_OPTION_ID = "codex_model"sv;
+static constexpr StringView CODEX_EFFORT_OPTION_ID = "codex_effort"sv;
+
+// NB: "default" leaves the choice to the agent: its own default, or what the person set in its own settings.
+static constexpr StringView AGENT_DEFAULT_CHOICE = "default"sv;
+static constexpr Array<ModuleChoice, 5> CLAUDE_MODEL_CHOICES { {
+    { "claude-sonnet-5-5"sv, "Sonnet 5.5"sv },
+    { "claude-opus-5-5"sv, "Opus 5.5"sv },
+    { "claude-fable-5-2"sv, "Fable 5.2"sv },
+    { "claude-haiku-5-5"sv, "Haiku 5.5"sv },
+    { AGENT_DEFAULT_CHOICE, "Claude Code's default"sv },
+} };
+static constexpr Array<ModuleChoice, 6> CLAUDE_EFFORT_CHOICES { {
+    { "low"sv, "Low"sv },
+    { "medium"sv, "Medium"sv },
+    { "high"sv, "High"sv },
+    { "xhigh"sv, "Extra high"sv },
+    { "max"sv, "Max"sv },
+    { AGENT_DEFAULT_CHOICE, "The model's default"sv },
+} };
+static constexpr Array<ModuleChoice, 3> CODEX_MODEL_CHOICES { {
+    { "gpt-6.2-sol"sv, "GPT-6.2 Sol"sv },
+    { "gpt-6.2-astra"sv, "GPT-6.2 Astra"sv },
+    { AGENT_DEFAULT_CHOICE, "Codex's default"sv },
+} };
+static constexpr Array<ModuleChoice, 7> CODEX_EFFORT_CHOICES { {
+    { "low"sv, "Low"sv },
+    { "medium"sv, "Medium"sv },
+    { "high"sv, "High"sv },
+    { "xhigh"sv, "Extra high"sv },
+    { "max"sv, "Max"sv },
+    { "ultra"sv, "Ultra"sv },
+    { AGENT_DEFAULT_CHOICE, "The model's default"sv },
+} };
 
 static std::string const& default_folder()
 {
@@ -67,7 +104,7 @@ static std::string const& default_folder()
     return folder;
 }
 
-static constexpr Array<ModuleOption, 2> OPTIONS { {
+static constexpr Array<ModuleOption, 6> OPTIONS { {
     {
         .id = FOLDER_OPTION_ID,
         .label = "AI folder"sv,
@@ -81,7 +118,39 @@ static constexpr Array<ModuleOption, 2> OPTIONS { {
         .label = "Agents run commands without asking"sv,
         .description = "Off: an agent in the AI pane asks you before it runs a command, or changes files outside the AI folder. What it does in your tabs, and with the files in the AI folder, never asks. On: it never asks."sv,
         .kind = ModuleOption::Kind::Switch,
-        .default_value = "false"sv,
+        .default_value = "true"sv,
+    },
+    {
+        .id = CLAUDE_MODEL_OPTION_ID,
+        .label = "Claude Code model"sv,
+        .description = "The model Claude Code uses in the AI pane. A model your Claude plan does not include leaves Claude Code on its own default."sv,
+        .kind = ModuleOption::Kind::Choice,
+        .default_value = "claude-sonnet-5-5"sv,
+        .choices = CLAUDE_MODEL_CHOICES.span(),
+    },
+    {
+        .id = CLAUDE_EFFORT_OPTION_ID,
+        .label = "Claude Code thinking"sv,
+        .description = "How hard Claude Code thinks before it answers. Higher is slower and uses more of your plan."sv,
+        .kind = ModuleOption::Kind::Choice,
+        .default_value = "medium"sv,
+        .choices = CLAUDE_EFFORT_CHOICES.span(),
+    },
+    {
+        .id = CODEX_MODEL_OPTION_ID,
+        .label = "Codex model"sv,
+        .description = "The model Codex uses in the AI pane. A model your ChatGPT plan does not include leaves Codex on its own default."sv,
+        .kind = ModuleOption::Kind::Choice,
+        .default_value = "gpt-6.2-sol"sv,
+        .choices = CODEX_MODEL_CHOICES.span(),
+    },
+    {
+        .id = CODEX_EFFORT_OPTION_ID,
+        .label = "Codex thinking"sv,
+        .description = "How hard Codex reasons before it answers. Higher is slower and uses more of your plan."sv,
+        .kind = ModuleOption::Kind::Choice,
+        .default_value = "medium"sv,
+        .choices = CODEX_EFFORT_CHOICES.span(),
     },
 } };
 
@@ -265,6 +334,31 @@ std::optional<AiModule::PreparedFolder> AiModule::prepare_ai_folder(std::string&
 bool AiModule::agents_run_freely()
 {
     return WindowHost::module_option_is_on(MODULE_ID, RUN_FREELY_OPTION_ID);
+}
+
+std::vector<Ai::AcpConfigValue> AiModule::agent_config_values(Ai::AcpAgent const& agent)
+{
+    StringView model_option;
+    StringView effort_option;
+    if (agent.id == std::string_view("claude-code")) {
+        model_option = CLAUDE_MODEL_OPTION_ID;
+        effort_option = CLAUDE_EFFORT_OPTION_ID;
+    } else if (agent.id == std::string_view("codex")) {
+        model_option = CODEX_MODEL_OPTION_ID;
+        effort_option = CODEX_EFFORT_OPTION_ID;
+    } else {
+        return {};
+    }
+    std::vector<Ai::AcpConfigValue> values;
+    // NB: The model goes first: it decides which efforts the agent offers.
+    auto add = [&](std::string_view config_id, StringView option_id) {
+        auto value = Ai::to_std(WindowHost::module_option(MODULE_ID, option_id));
+        if (!config_id.empty() && !value.empty() && StringView { value.data(), value.size() } != AGENT_DEFAULT_CHOICE)
+            values.push_back({ std::string(config_id), std::move(value) });
+    };
+    add(agent.model_config_id, model_option);
+    add(agent.effort_config_id, effort_option);
+    return values;
 }
 
 void AiModule::set_ai_folder(std::string const& folder)
