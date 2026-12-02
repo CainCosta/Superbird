@@ -489,8 +489,25 @@ QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Funct
     return section;
 }
 
+SiteCustomizationsModule::Running SiteCustomizationsModule::running_on_current_page() const
+{
+    Running running;
+    auto* tab = is_enabled() ? current_web_tab() : nullptr;
+    if (!tab)
+        return running;
+    auto url = to_std(tab->url().to_byte_string());
+    auto audience = m_window.is_private() == WebView::IsPrivate::Yes ? Audience::Private : Audience::Normal;
+    for (auto const* item : Store::the().model().active_for(url, audience, WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION)))
+        ++(item->kind == Kind::Theme ? running.themes : running.scripts);
+    return running;
+}
+
 void SiteCustomizationsModule::refresh_sidebar_sections(bool rows_changed)
 {
+    // NB: Every change to what runs on the current page comes through here, so the AI button hears of it here too.
+    if (on_running_changed)
+        on_running_changed();
+
     m_sections.remove_all_matching([](auto const& section) { return !section; });
 
     auto* tab = m_window.current_tab();

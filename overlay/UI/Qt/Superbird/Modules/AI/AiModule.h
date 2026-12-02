@@ -25,6 +25,7 @@ class BrowserWindow;
 namespace Superbird {
 
 class ModuleRegistry;
+class SiteCustomizationsModule;
 
 // AI: lets apps such as Claude Desktop, and the agents in its own pane, read the tabs of normal windows and click, type and open tabs in them through
 // one Model Context Protocol connection. It is off until the person turns it on; then apps connect without asking.
@@ -46,6 +47,7 @@ public:
     virtual Optional<u32> tab_marker_rgb(Ladybird::Tab&) const override;
     virtual void on_pending_opener(Ladybird::Tab*) override;
     virtual void on_tab_added(Ladybird::Tab&) override;
+    virtual void on_active_tab_changed(Ladybird::Tab*) override;
 
     Ladybird::BrowserWindow& window() { return m_window; }
     // Shows which apps may use the tabs, takes an approval back, and tells how to connect an app.
@@ -78,6 +80,12 @@ private:
     QPointer<Ladybird::Tab> m_pending_opener;
     QPointer<Ladybird::Tab> m_person_tab;
     void update_pane_button();
+    // The brain's color and the tooltip: the accent while a theme or script runs on the current tab's page, as a lit
+    // extension button, with the tooltip saying what runs.
+    void update_pane_look();
+    // Follows what Themes and Scripts runs on the current page. Only once the window is made, as the modules are made
+    // with it and the window cannot be asked for them before.
+    void follow_site_customizations();
     void remove_pane();
     bool pane_is_shown() const;
 
@@ -85,6 +93,8 @@ private:
     QPointer<QWidget> m_pane;
     QPointer<QAction> m_pane_action;
     QPointer<QToolButton> m_pane_button;
+    SiteCustomizationsModule* m_site_customizations { nullptr };
+    bool m_follows_site_customizations { false };
 };
 
 }

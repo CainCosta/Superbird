@@ -125,6 +125,22 @@ index 6ed2ea772..df9db275a 100644
  
      void exit_pointer_lock();
  
+diff --git a/Libraries/LibWeb/Page/Page.cpp b/Libraries/LibWeb/Page/Page.cpp
+index ee1536a33..72f69feb1 100644
+--- a/Libraries/LibWeb/Page/Page.cpp
++++ b/Libraries/LibWeb/Page/Page.cpp
+@@ -2387,6 +2387,11 @@ void Page::invalidate_user_style()
+         if (auto document = navigable->active_document())
+             invalidate_document(*document);
+     }
++
++    // Superbird: A new user sheet goes straight to the style engine, which records no input that asks for a frame, so a
++    //            quiet page kept its old look until something unrelated (a mouse move, say) woke its rendering. A theme
++    //            switched on, a content blocker list or a user style changes how the page looks now.
++    m_client->request_frame();
+ }
+ 
+ void Page::invalidate_style_for_preference_change()
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
 index f7e4c2d30..0d09485f9 100644
 --- a/Libraries/LibWebView/Application.cpp

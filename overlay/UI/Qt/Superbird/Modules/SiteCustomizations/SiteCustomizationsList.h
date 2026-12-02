@@ -22,6 +22,9 @@ class QVBoxLayout;
 
 namespace Superbird {
 
+// What runs, in words: "1 theme", "2 themes and 1 script", or empty when nothing does.
+QString describe_running(int themes, int scripts);
+
 // The page whose site a list is for: the list of the themes and scripts written for it.
 struct SiteCustomizationsSite {
     // Empty for a page that is not from a website, where themes and scripts never run.
