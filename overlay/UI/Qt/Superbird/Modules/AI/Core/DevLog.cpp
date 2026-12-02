@@ -72,6 +72,70 @@ bool is_secret_header(std::string_view name)
         || lower.find("api-key") != std::string::npos || lower.find("apikey") != std::string::npos;
 }
 
+static bool is_secret_key(std::string_view key)
+{
+    auto lower = lowercase(key);
+    for (std::string_view word : { "password", "passwd", "pass", "pwd", "token", "secret", "otp", "session", "auth", "credential", "apikey", "api_key", "csrf", "xsrf", "jwt", "pin", "cvv", "card" }) {
+        if (lower.find(word) != std::string::npos)
+            return true;
+    }
+    return lower == "code" || lower == "key";
+}
+
+std::string redact_secret_values(std::string_view body)
+{
+    std::string out;
+    size_t at = 0;
+    while (at < body.size()) {
+        // A JSON member: "key" : value
+        if (body[at] == '"') {
+            auto key_end = body.find('"', at + 1);
+            if (key_end == std::string_view::npos)
+                break;
+            auto key = body.substr(at + 1, key_end - at - 1);
+            out += body.substr(at, key_end - at + 1);
+            at = key_end + 1;
+            auto colon = at;
+            while (colon < body.size() && (body[colon] == ' ' || body[colon] == '\t' || body[colon] == '\n' || body[colon] == '\r'))
+                ++colon;
+            if (colon < body.size() && body[colon] == ':' && is_secret_key(key)) {
+                out += body.substr(at, colon - at + 1);
+                auto value = colon + 1;
+                while (value < body.size() && (body[value] == ' ' || body[value] == '\t'))
+                    ++value;
+                auto value_end = value;
+                if (value < body.size() && body[value] == '"') {
+                    value_end = value + 1;
+                    while (value_end < body.size() && body[value_end] != '"')
+                        value_end += body[value_end] == '\\' ? 2 : 1;
+                    value_end = std::min(value_end + 1, body.size());
+                } else {
+                    while (value_end < body.size() && body[value_end] != ',' && body[value_end] != '}' && body[value_end] != ']' && body[value_end] != '\n')
+                        ++value_end;
+                }
+                out += "\"[hidden]\"";
+                at = value_end;
+            }
+            continue;
+        }
+        // A form field: key=value&
+        if (body[at] == '=' ) {
+            auto key_start = out.find_last_of("&?;\n ");
+            auto key = key_start == std::string::npos ? std::string_view(out) : std::string_view(out).substr(key_start + 1);
+            out += '=';
+            ++at;
+            if (!key.empty() && key.find('"') == std::string_view::npos && is_secret_key(key)) {
+                auto value_end = body.find_first_of("&;\n ", at);
+                out += "[hidden]";
+                at = value_end == std::string_view::npos ? body.size() : value_end;
+            }
+            continue;
+        }
+        out += body[at++];
+    }
+    return out;
+}
+
 bool is_text_content_type(std::string_view content_type)
 {
     auto type = lowercase(content_type.substr(0, content_type.find(';')));
@@ -112,9 +176,8 @@ NetworkEntry& NetworkLog::start(uint64_t id, std::string method, std::string url
     entry.method = std::move(method);
     entry.url = std::move(url);
     entry.initiator = std::move(initiator);
-    // NB: A request body is kept only when it is text, and never in full.
-    if (!request_body.empty() && is_text_content_type(header_value(request_headers, "content-type")))
-        entry.request_body = cap_text(std::string(request_body), MAX_BODY_BYTES);
+    // NB: A request's body is never kept: it is where a sign-in form puts the password.
+    (void)request_body;
     entry.request_headers = std::move(request_headers);
     entry.started_ms = now_ms;
     m_entries.push_back(std::move(entry));
@@ -200,12 +263,12 @@ std::string NetworkLog::format(std::string_view filter, bool include_bodies) con
             continue;
         if (!entry.request_headers.empty())
             text += "  request headers:\n" + format_headers(entry.request_headers);
-        if (!entry.request_body.empty())
-            text += "  request body:\n    " + entry.request_body + "\n";
+        if (!entry.request_headers.empty() || entry.method != "GET")
+            text += "  request body: never shown\n";
         if (!entry.response_headers.empty())
             text += "  response headers:\n" + format_headers(entry.response_headers);
         if (!entry.response_body.empty())
-            text += "  response body:\n    " + entry.response_body + "\n";
+            text += "  response body (secrets hidden):\n    " + redact_secret_values(entry.response_body) + "\n";
     }
     if (shown == 0)
         text += wanted.empty() ? "No requests since Superbird started listening to this tab. Reload it to see its loads.\n" : "No requests match.\n";

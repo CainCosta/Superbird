@@ -72,7 +72,15 @@ void AiService::devtools_request(Ladybird::Tab& tab, Json request, std::function
             callback(std::move(answer));
     };
     auto serialized = request.serialize();
-    tab.view().superbird_devtools(MUST(String::from_utf8(StringView { serialized.data(), serialized.size() })), [finish](String reply) {
+    // NB: What an AI sent is not checked for UTF-8 on the way in, so it is here.
+    auto text = String::from_utf8(StringView { serialized.data(), serialized.size() });
+    if (text.is_error()) {
+        auto error = Json::object();
+        error.set("error", Json::string("The arguments are not valid UTF-8."));
+        finish(std::move(error));
+        return;
+    }
+    tab.view().superbird_devtools(text.release_value(), [finish](String reply) {
         finish(Json::parse(to_std(reply)));
     });
     QTimer::singleShot(DEVTOOLS_TIMEOUT_MS, this, [finish] { finish(std::nullopt); });
@@ -120,8 +128,14 @@ void AiService::watch_tab(Ladybird::Tab& tab, std::function<void(DevWatch*)> cal
             }
         };
         connect(view, &QObject::destroyed, this, [this, view] {
-            if (auto* gone = m_dev_watches.take(view))
-                delete gone;
+            auto* gone = m_dev_watches.take(view);
+            if (!gone)
+                return;
+            // NB: Calls waiting for the tab are answered: it is gone.
+            auto waiting = std::move(gone->waiting);
+            delete gone;
+            for (auto& waiter : waiting)
+                waiter(nullptr);
         });
     }
     watch->waiting.push_back(std::move(callback));
@@ -151,15 +165,23 @@ void AiService::console_logs(Json const& arguments, std::string const& app_name,
     mark_driven(*target->tab, app_name);
     auto errors_only = arguments.string_at("level") == "errors";
     auto clear = arguments.boolean_at("clear").value_or(false);
+    auto alive = call_alive();
+    QPointer<Ladybird::Tab> tab = target->tab;
     // NB: The page sends what its console printed before Superbird listened, a moment after it starts to.
-    watch_tab(*target->tab, [this, errors_only, clear, done](DevWatch* watch) {
+    watch_tab(*target->tab, [this, tab, errors_only, clear, done, alive](DevWatch* watch) {
         if (!watch) {
             done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
         }
-        QTimer::singleShot(300, this, [watch_alive = QPointer<AiService>(this), watch, errors_only, clear, done, alive = call_alive()] {
-            if (!watch_alive || !alive())
+        QTimer::singleShot(300, this, [this, tab, errors_only, clear, done, alive] {
+            if (!alive())
                 return;
+            // NB: Looked up again, as the tab may have closed in the meantime.
+            auto* watch = tab ? m_dev_watches.value(&tab->view()) : nullptr;
+            if (!watch) {
+                done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                return;
+            }
             auto text = watch->console.format(errors_only);
             if (clear)
                 watch->console.clear();
@@ -193,10 +215,21 @@ void AiService::cookies(Json const& arguments, std::string const& app_name, Done
     if (!target.has_value())
         return;
     mark_driven(*target->tab, app_name);
-    auto address = arguments.string_at("url").value_or(to_std(target->tab->url().serialize()));
+    auto tab_address = to_std(target->tab->url().serialize());
+    auto address = arguments.string_at("url").value_or(tab_address);
     // NB: Only the cookies of web pages; an address of the browser's own is not one an AI may see.
     if (!is_address_available(address) || !(address.starts_with("http://") || address.starts_with("https://"))) {
         done(ToolResult::error(std::string(ADDRESS_NOT_AVAILABLE)));
+        return;
+    }
+    // NB: And only of the tab's own site, as the page could read them itself: its host, or a host it is part of or
+    //     that is part of it.
+    auto host = url_host(address);
+    auto tab_host = url_host(tab_address);
+    auto related = [](std::string const& a, std::string const& b) { return a == b || a.ends_with("." + b) || b.ends_with("." + a); };
+    auto strip_www = [](std::string text) { return text.starts_with("www.") ? text.substr(4) : text; };
+    if (host.empty() || tab_host.empty() || !(related(host, tab_host) || related(strip_www(host), strip_www(tab_host)))) {
+        done(ToolResult::error("cookies lists the cookies of the tab's own site. Open a tab at that address and pass its tab_id."));
         return;
     }
     auto request = Json::object();
@@ -317,6 +350,44 @@ void AiService::evaluate(Json const& arguments, std::string const& app_name, Don
     });
 }
 
+static constexpr int PAGE_HTML_TIMEOUT_MS = 8000;
+
+// The page runs in another process than this one, so the elements are read from the page's own HTML, which the browser
+// serializes for Reader View. No script of an AI, or of Superbird's, runs in the page for this.
+void AiService::with_page_inspector(Json const& arguments, std::string const& app_name, std::function<void(PageInspector&, Done)> use, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    target->tab->ensure_loaded();
+    auto answered = std::make_shared<bool>(false);
+    auto finish_once = [answered, done](ToolResult result) {
+        if (*answered)
+            return;
+        *answered = true;
+        done(std::move(result));
+    };
+    QPointer<Ladybird::Tab> tab = target->tab;
+    auto asked_address = to_std(target->tab->url().serialize());
+    auto promise = target->tab->view().request_reader_document();
+    promise->when_resolved([this, tab, asked_address, use, finish_once](String& html) {
+        // NB: The page may have gone somewhere else, or out of reach, while it was read.
+        if (!tab || !is_tab_usable(*tab) || to_std(tab->url().serialize()) != asked_address) {
+            finish_once(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
+        use(inspector, finish_once);
+    });
+    promise->when_rejected([finish_once](Error const&) {
+        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+    });
+    QTimer::singleShot(PAGE_HTML_TIMEOUT_MS, this, [finish_once] {
+        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+    });
+}
+
 void AiService::get_html(Json const& arguments, std::string const& app_name, Done done)
 {
     auto selector = arguments.string_at("selector").value_or("");
@@ -412,9 +483,11 @@ void AiService::element_screenshot(Ladybird::Tab& tab, std::string const& ref, b
         if (!in_view && !scrolled) {
             // NB: The picture is of what shows, so the element is brought into view first.
             view.perform_accessibility_action(node->id, "scroll_into_view"_string);
-            QTimer::singleShot(400, this, [this, guarded, ref, done, alive = call_alive()] {
-                if (guarded && alive())
+            QTimer::singleShot(400, this, [this, guarded, ref, done] {
+                if (guarded)
                     element_screenshot(*guarded, ref, true, done);
+                else
+                    done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
             });
             return;
         }
@@ -610,7 +683,8 @@ void AiService::drag(Json const& arguments, std::string const& app_name, Done do
         return;
     }
     QPointer<Ladybird::Tab> tab = target->tab;
-    fetch_tree(*target->tab, [this, tab, from_ref, to_ref, to_x, to_y, done](std::optional<PageTree> page) {
+    auto alive = call_alive();
+    fetch_tree(*target->tab, [this, tab, from_ref, to_ref, to_x, to_y, done, alive](std::optional<PageTree> page) {
         if (!tab || !page) {
             done(ToolResult::error(std::string(tab ? PAGE_DID_NOT_ANSWER : TAB_NOT_AVAILABLE)));
             return;
@@ -634,10 +708,13 @@ void AiService::drag(Json const& arguments, std::string const& app_name, Done do
         auto steps = std::make_shared<int>(0);
         auto timer = new QTimer(this);
         timer->setInterval(16);
-        connect(timer, &QTimer::timeout, this, [guarded, steps, start, end, primary, timer, done, alive = call_alive(), from_ref, to_ref] {
+        connect(timer, &QTimer::timeout, this, [guarded, steps, start, end, primary, timer, done, alive, from_ref, to_ref] {
             constexpr int STEPS = 12;
             if (!guarded || !alive()) {
+                timer->stop();
                 timer->deleteLater();
+                if (alive())
+                    done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
                 return;
             }
             auto& view = guarded->view();
@@ -778,7 +855,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
         });
     };
 
-    fetch_tree(*target->tab, [this, tab, window, survey, wanted, read_fingerprint, report, done](std::optional<PageTree> page) {
+    auto alive = call_alive();
+    fetch_tree(*target->tab, [this, tab, window, survey, wanted, read_fingerprint, report, done, alive](std::optional<PageTree> page) {
         if (!tab || !window || !page) {
             done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
@@ -830,7 +908,7 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             auto started = std::make_shared<QElapsedTimer>();
             started->start();
             auto poll = std::make_shared<std::function<void()>>();
-            *poll = [this, opened, url, read_fingerprint, close_and_continue, started, weak_poll = std::weak_ptr(poll), alive = call_alive()] {
+            *poll = [this, opened, url, read_fingerprint, close_and_continue, started, weak_poll = std::weak_ptr(poll), alive] {
                 auto poll = weak_poll.lock();
                 if (!poll)
                     return;

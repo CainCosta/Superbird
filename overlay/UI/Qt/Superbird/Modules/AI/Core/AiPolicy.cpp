@@ -290,13 +290,27 @@ static std::optional<std::string> why_ai_theme_regexp_is_refused(std::string_vie
     }
     if (index >= rest.size() || !names_a_site(host))
         return pin;
+    // NB: The slash ends the host only if nothing after it can make it optional or repeat it.
+    if (index + 1 < rest.size() && (rest[index + 1] == '?' || rest[index + 1] == '*' || rest[index + 1] == '+' || rest[index + 1] == '{'))
+        return pin;
     int depth = 0;
+    bool in_class = false;
     for (size_t i = index; i < rest.size(); ++i) {
         char c = rest[i];
         if (c == '\\') {
-            if (i + 1 < rest.size() && rest[i + 1] >= '1' && rest[i + 1] <= '9')
+            if (!in_class && i + 1 < rest.size() && rest[i + 1] >= '1' && rest[i + 1] <= '9')
                 return std::string("A regexp() in a theme an AI makes has no backreferences.");
             ++i;
+            continue;
+        }
+        // NB: Inside [...] a ( ) or | is a character, not a group or an alternative.
+        if (in_class) {
+            if (c == ']')
+                in_class = false;
+            continue;
+        }
+        if (c == '[') {
+            in_class = true;
             continue;
         }
         if (c == '(') {
@@ -304,11 +318,14 @@ static std::optional<std::string> why_ai_theme_regexp_is_refused(std::string_vie
                 return std::string("A regexp() in a theme an AI makes has no lookarounds.");
             ++depth;
         } else if (c == ')') {
-            --depth;
+            if (--depth < 0)
+                return pin;
         } else if (c == '|' && depth <= 0) {
             return pin;
         }
     }
+    if (in_class || depth != 0)
+        return pin;
     return std::nullopt;
 }
 

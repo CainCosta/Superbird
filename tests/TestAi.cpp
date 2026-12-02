@@ -693,6 +693,14 @@ static void test_ai_theme_regexp()
     EXPECT(!ok("^https://example\\.com/(a)\\1"));
     EXPECT(!ok("^https://example\\.com/(?!x)"));
     EXPECT(!ok("^https://example\\.com/" + std::string(300, 'a')));
+    // Review: a | inside [...] is a character, but one after it is a second pattern; and the slash ending the host
+    // must not be optional.
+    EXPECT(!ok("^https://example\\.com/[(]|.*"));
+    EXPECT(ok("^https://example\\.com/[|(]x"));
+    EXPECT(!ok("^https://example\\.com/?.*"));
+    EXPECT(!ok("^https://example\\.com/*"));
+    EXPECT(!ok("^https://example\\.com/[abc"));
+    EXPECT(!ok("^https://example\\.com/a)|(.*"));
 }
 
 // What an AI reads of a tab's console and network stays capped, and secrets stay hidden.
@@ -732,7 +740,13 @@ static void test_dev_logs()
     EXPECT(full.find("a.png") == std::string::npos);
     EXPECT(full.find("Authorization: [hidden]") != std::string::npos && full.find("Bearer abc") == std::string::npos);
     EXPECT(full.find("Set-Cookie: [hidden]") != std::string::npos && full.find("s3cret") == std::string::npos);
-    EXPECT(full.find(R"({"ok":true})") != std::string::npos && full.find(R"({"user":"a"})") != std::string::npos);
+    // Review: a request's body is never kept (a sign-in form puts the password there), and secret-looking values in a
+    // response body are hidden.
+    EXPECT(full.find(R"({"ok":true})") != std::string::npos && full.find(R"({"user":"a"})") == std::string::npos);
+    EXPECT(full.find("request body: never shown") != std::string::npos);
+    EXPECT(redact_secret_values(R"({"user":"a","password":"hunter2","token": "abc\"d", "count": 3, "session_id":12})") == R"({"user":"a","password":"[hidden]","token":"[hidden]", "count": 3, "session_id":"[hidden]"})");
+    EXPECT(redact_secret_values("user=a&pass=hunter2&next=/home") == "user=a&pass=[hidden]&next=/home");
+    EXPECT(redact_secret_values("plain text, no = secrets") == "plain text, no = secrets");
     EXPECT(network.find(2)->response_body.empty());
     network.start(3, "GET", "https://example.com/big", "fetch", {}, {}, 0);
     network.response(3, 200, { { "content-type", "text/plain" } });

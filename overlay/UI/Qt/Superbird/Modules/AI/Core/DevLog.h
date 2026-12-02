@@ -99,6 +99,10 @@ private:
     size_t m_dropped { 0 };
 };
 
+// A body with the values of secret-looking JSON members and form fields ("password", "token", "session", "otp"...)
+// replaced by [hidden].
+std::string redact_secret_values(std::string_view body);
+
 // Whether a body of this content type is text an AI can read (text/*, JSON, JavaScript, XML, form data).
 bool is_text_content_type(std::string_view content_type);
 

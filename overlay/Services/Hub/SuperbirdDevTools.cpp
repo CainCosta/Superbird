@@ -181,7 +181,8 @@ static void watch(View& view, u64 view_id)
         if (auto event = console_event(output); event.has_value())
             send_event(view_id, *event);
     };
-    view.on_superbird_network_request_started = [view_id](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ReadonlyBytes body, Optional<String> const& initiator, bool is_navigation) {
+    // NB: A request's body is never sent on: it is where a sign-in form puts the password.
+    view.on_superbird_network_request_started = [view_id](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ReadonlyBytes, Optional<String> const& initiator, bool is_navigation) {
         JsonObject event;
         event.set("kind"sv, "request"sv);
         event.set("id"sv, request_id);
@@ -189,8 +190,6 @@ static void watch(View& view, u64 view_id)
         event.set("method"sv, capped(method, 32));
         event.set("initiator"sv, is_navigation ? "navigation"_string : initiator.value_or({}));
         event.set("headers"sv, headers_json(headers));
-        if (!body.is_empty())
-            event.set("body"sv, capped(StringView { body }, MAX_BODY_BYTES_SENT));
         event.set("time"sv, UnixDateTime::now().milliseconds_since_epoch());
         send_event(view_id, event);
     };
