@@ -477,16 +477,21 @@ void AcpClient::handle_agent_request(Json const& message)
         return;
     }
     if (!m_asks_person) {
-        // NB: Answered yes at once: "always" when the agent offers it, so it stops asking about the same thing.
-        std::string chosen;
+        // NB: Answered yes at once, for this time only: an "always" the agent kept would outlast the setting, and its
+        //     own program run outside Superbird would stop asking too. "Always" only when it offers nothing else.
+        std::string once;
+        std::string always;
         if (auto const* options = params->find("options"); options && options->is_array()) {
             for (auto const& option : options->items()) {
                 auto option_id = option.string_at("optionId");
                 auto kind = option.string_at("kind").value_or("");
-                if (option_id && (kind == "allow_always" || (kind == "allow_once" && chosen.empty())))
-                    chosen = *option_id;
+                if (option_id && kind == "allow_once" && once.empty())
+                    once = *option_id;
+                else if (option_id && kind == "allow_always" && always.empty())
+                    always = *option_id;
             }
         }
+        auto chosen = once.empty() ? always : once;
         respond(id, permission_outcome(chosen));
         return;
     }

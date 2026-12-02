@@ -59,6 +59,19 @@ enum class AiThemeSite {
 // take the browser a long time to match.
 std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite, std::string_view value);
 
+// How a script names a site it runs on: an @match pattern, an @include with * wildcards, or anything else (a regular
+// expression, or every site).
+enum class AiScriptSite {
+    Match,
+    Glob,
+    Other,
+};
+
+// Nothing when a script an AI saves or switches on may run on the sites one of its includes names, otherwise why not.
+// A script saves without asking and runs on every visit to its sites, so it must name them: "*://*.example.com/*" is
+// taken, while "*://*/*", "https://*", "https://example.*" and regular expressions could run it on any site.
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite, std::string_view value);
+
 // Whether an address is a web address on the public internet, by its scheme and host: https, and not the computer
 // itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.
 bool is_public_web_address(std::string_view address);

@@ -478,8 +478,8 @@ void test_the_ai_folder()
     EXPECT(!should_write_instructions(text.substr(first_line.size() + 1)));
 }
 
-// Caio, 2026-12-02: the AI does not ask for permission. Every question is answered yes at once, "always" when offered,
-// nothing reaches the person, and the agent keeps the mode it starts in.
+// Caio, 2026-12-02: the AI does not ask for permission. Every question is answered yes at once, for this time only so
+// nothing outlasts the setting ("always" only when nothing else is offered), nothing reaches the person, and the agent keeps the mode it starts in.
 void test_answers_yes_when_the_person_is_not_asked()
 {
     Harness h(false);
@@ -494,6 +494,9 @@ void test_answers_yes_when_the_person_is_not_asked()
     EXPECT(!h.client.is_asking());
     EXPECT(h.events.permissions.empty());
     EXPECT(h.last().integer_at("id") == 7);
+    EXPECT(h.last().find("result")->find("outcome")->string_at("optionId") == "once");
+
+    h.client.receive_line(R"({"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"sessionId":"s1","options":[{"optionId":"no","name":"Reject","kind":"reject_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"}]}})");
     EXPECT(h.last().find("result")->find("outcome")->string_at("optionId") == "always");
 
     h.client.receive_line(R"({"jsonrpc":"2.0","id":8,"method":"session/request_permission","params":{"sessionId":"s1","options":[{"optionId":"ok","name":"Allow","kind":"allow_once"}]}})");

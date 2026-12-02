@@ -136,6 +136,25 @@ static std::optional<std::string> why_ai_theme_is_refused(Sc::Parsed const& pars
     return std::nullopt;
 }
 
+// Why an AI may not keep or switch on this script: one that runs on every site, or on sites it does not name. It saves
+// without asking, so it keeps to the sites it names, like an AI's theme.
+static std::optional<std::string> why_ai_script_is_refused(Sc::Parsed const& parsed)
+{
+    if (parsed.includes.empty())
+        return why_ai_script_site_is_refused(AiScriptSite::Match, "");
+    for (auto const& pattern : parsed.includes) {
+        // NB: Every site is what a match pattern naming none would take.
+        if (pattern.kind == Sc::PatternKind::All)
+            return why_ai_script_site_is_refused(AiScriptSite::Match, "");
+        auto kind = pattern.kind == Sc::PatternKind::Match ? AiScriptSite::Match
+            : pattern.kind == Sc::PatternKind::Glob        ? AiScriptSite::Glob
+                                                            : AiScriptSite::Other;
+        if (auto problem = why_ai_script_site_is_refused(kind, pattern.value))
+            return problem;
+    }
+    return std::nullopt;
+}
+
 static std::optional<std::string> site_module_problem()
 {
     if (!ModuleRegistry::the().is_enabled(SiteCustomizationsModule::MODULE_ID))
@@ -434,11 +453,9 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
         done(ToolResult::error(parsed.error));
         return;
     }
-    if (!is_script) {
-        if (auto problem = why_ai_theme_is_refused(parsed)) {
-            done(ToolResult::error(*problem));
-            return;
-        }
+    if (auto problem = is_script ? why_ai_script_is_refused(parsed) : why_ai_theme_is_refused(parsed)) {
+        done(ToolResult::error(*problem));
+        return;
     }
     Libraries held;
     if (id) {
@@ -513,11 +530,14 @@ void AiService::set_customization_enabled(Json const& arguments, Done done)
     }
     // NB: A theme an AI switches on keeps to the rules of one it saves, so a theme the person switched off that loads
     //     from the network, or applies everywhere, stays off unless they switch it on themselves.
-    if (enabled && item->kind == Sc::Kind::Theme && !item->enabled) {
-        auto parsed = Sc::parse(Sc::Kind::Theme, item->source);
-        auto problem = parsed.error.empty() ? why_ai_theme_is_refused(parsed) : std::optional<std::string>(parsed.error);
+    //     A script keeps to the rules of one an AI saves in the same way.
+    if (enabled && !item->enabled) {
+        auto parsed = Sc::parse(item->kind, item->source);
+        auto problem = !parsed.error.empty() ? std::optional<std::string>(parsed.error)
+            : item->kind == Sc::Kind::Theme  ? why_ai_theme_is_refused(parsed)
+                                             : why_ai_script_is_refused(parsed);
         if (problem) {
-            done(ToolResult::error("This theme can be switched on only by the person, in Themes and Scripts: " + *problem));
+            done(ToolResult::error(std::string("This ") + kind_word(item->kind) + " can be switched on only by the person, in Themes and Scripts: " + *problem));
             return;
         }
     }

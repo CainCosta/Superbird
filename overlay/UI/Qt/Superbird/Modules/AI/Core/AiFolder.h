@@ -41,7 +41,8 @@ std::vector<std::string_view> const& instruction_file_names();
 std::string const& agent_instructions();
 
 // Whether to write the instructions over a file that holds `existing` (nothing when there is no file): a file Superbird
-// wrote is kept up to date, and one the person wrote or changed is theirs and left alone.
+// wrote is kept up to date while it still starts with Superbird's first line, and one the person wrote, or whose first
+// line they removed, is theirs and left alone.
 bool should_write_instructions(std::optional<std::string> const& existing);
 
 }

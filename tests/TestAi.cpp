@@ -719,6 +719,24 @@ static void test_ai_theme_sites()
     EXPECT(why_ai_theme_site_is_refused(AiThemeSite::Other, "https://.*").has_value());
 }
 
+// A script an AI saves or switches on runs without the person's yes, so it names the sites it is for.
+static void test_ai_script_sites()
+{
+    EXPECT(!why_ai_script_site_is_refused(AiScriptSite::Match, "https://example.com/*").has_value());
+    EXPECT(!why_ai_script_site_is_refused(AiScriptSite::Match, "*://*.example.com/*").has_value());
+    EXPECT(!why_ai_script_site_is_refused(AiScriptSite::Match, "http://localhost:8080/app/*").has_value());
+    EXPECT(!why_ai_script_site_is_refused(AiScriptSite::Glob, "http*://news.example.com/*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Match, "*://*/*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Match, "<all_urls>").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Match, "https://*.com/*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Match, "").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Glob, "https://example.*/*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Glob, "https://example.com*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Glob, "https://*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Glob, "*example.com*").has_value());
+    EXPECT(why_ai_script_site_is_refused(AiScriptSite::Other, "/.*/").has_value());
+}
+
 // SUPE-4: libraries an AI's script asks for are read only from the public internet, so a try cannot probe the
 // person's own computer or network.
 static void test_public_web_addresses()
@@ -779,6 +797,7 @@ int main()
     test_page_inspector_refuses_bad_and_probing_selectors();
     test_ai_theme_css();
     test_ai_theme_sites();
+    test_ai_script_sites();
     test_public_web_addresses();
     test_exact_messages();
     test_identify_app_passes_over_wrappers();

@@ -221,23 +221,26 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
     return std::nullopt;
 }
 
+// Whether a host names one site: a name with a dot, or localhost.
+static bool names_a_site(std::string_view host)
+{
+    while (host.ends_with("."))
+        host.remove_suffix(1);
+    // NB: "localhost" is one computer; another name without a dot ("com") may be a whole top-level domain.
+    if (host == "localhost")
+        return true;
+    if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
+        return false;
+    for (char c : host) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || static_cast<unsigned char>(c) >= 0x80))
+            return false;
+    }
+    return true;
+}
+
 std::optional<std::string> why_ai_theme_site_is_refused(AiThemeSite kind, std::string_view value)
 {
     static std::string const every_site = "A theme an AI makes must name its sites, not apply to every site. Use @-moz-document domain(\"example.com\").";
-    auto names_a_site = [](std::string_view host) {
-        while (host.ends_with("."))
-            host.remove_suffix(1);
-        // NB: "localhost" is one computer; another name without a dot ("com") may be a whole top-level domain.
-        if (host == "localhost")
-            return true;
-        if (host.empty() || host.starts_with(".") || host.find('.') == std::string_view::npos)
-            return false;
-        for (char c : host) {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || static_cast<unsigned char>(c) >= 0x80))
-                return false;
-        }
-        return true;
-    };
     switch (kind) {
     case AiThemeSite::Domain:
         if (!names_a_site(value))
@@ -332,6 +335,25 @@ bool is_public_web_address(std::string_view address)
     if (last_is_number)
         return is_plain_public_ipv4(host);
     return true;
+}
+
+std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite kind, std::string_view value)
+{
+    static std::string const every_site = "A script an AI saves or switches on must name its sites, not run on every site. Use @match https://example.com/* (or *://*.example.com/*).";
+    if (kind == AiScriptSite::Other)
+        return std::string("A script an AI saves or switches on names its sites with @match or @include addresses, not regular expressions.");
+    auto scheme_end = value.find("://");
+    if (scheme_end == std::string_view::npos)
+        return every_site;
+    auto rest = value.substr(scheme_end + 3);
+    auto host = rest.substr(0, rest.find_first_of("/:?#"));
+    // NB: A leading "*." takes the site's subdomains, which are still that one site. A * anywhere else in the host
+    //     ("example.*", "example.com*") could take other sites.
+    if (host.starts_with("*."))
+        host.remove_prefix(2);
+    if (host.find('*') != std::string_view::npos || !names_a_site(host))
+        return every_site;
+    return std::nullopt;
 }
 
 }
