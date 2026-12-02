@@ -54,7 +54,8 @@ static constexpr int TREE_DRAG_AUTO_EXPAND_MS = 400;
 static constexpr int TREE_DETACH_MARGIN_PX = 48;
 static constexpr int TREE_FILTER_BAR_HEIGHT = 34;
 static constexpr int TREE_COLOR_BAR_WIDTH = 3;
-// The gap between a branch line and the leading edge of the child card beside it.
+// Extra space between a child's indent and its card's leading edge, so the branch line beside the card keeps clear
+// of it (about 3px between the line's edge and the card).
 static constexpr int TREE_CARD_BRANCH_GAP = 2;
 
 QColor branch_color_to_qcolor(BranchColor color)
@@ -591,7 +592,7 @@ QRect TreeTabView::tab_card_rect(QRect const& row_rect, size_t depth) const
     if (m_collapsed_rail || depth == 0)
         return row_rect;
     auto indent = static_cast<int>(min(depth, TREE_MAX_VISUAL_DEPTH)) * TREE_INDENT_PER_LEVEL + TREE_CARD_BRANCH_GAP;
-    // A very narrow sidebar keeps at least a favicon-wide card rather than inverting the rect.
+    // A very narrow sidebar keeps the card at least a row-height wide rather than inverting the rect.
     indent = min(indent, max(0, row_rect.width() - TREE_ROW_HEIGHT));
     return row_rect.adjusted(indent, 0, 0, 0);
 }
