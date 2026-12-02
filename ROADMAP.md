@@ -181,3 +181,16 @@ Keeping Wave 1 tight means holding these until the modular platform and Wave 1 m
 - Named Session Snapshots & Export
 - Vim Mode & Link Hints (`f`/`F` overlays)
 - Per-site Boosts (user CSS / element zapper) & Command Chains
+
+---
+
+## Future Features (Parked)
+
+Ideas we've looked at and chosen to hold for later, with what each one needs before it can start.
+
+| Item | Why it's parked | What it needs |
+| :--- | :--- | :--- |
+| **AI file upload (`upload_file` MCP tool)** | When an agent clicks an `<input type=file>`, Ladybird never sends the file-picker request up to the UI, so the AI connection has nothing to answer. Medium difficulty. | A seam in Ladybird's file-picker path (WebContent → Hub → UI) so a picker opened by an AI click can be answered with a file from the AI folder. |
+| **Apple Passwords provider** | Benched 2026-11-30. Apple only lets signed, allowlisted browsers talk to its password helper. | A $99 Apple Developer ID, signing, and a PR to Apple's browser allowlist. Stopgap idea: drive a hidden Chromium-based browser the way `bendews/apw` does. |
+| **Hard tier of AI developer tools** | Each needs deep engine work, unlike the easy and medium tiers shipped in PRs #91 and #93. | Isolated AI profiles, network mocking/throttling/offline, WebSocket and SSE frame inspection, source maps (also fixes breakpoint line mapping), cache and service worker tools, memory profiling, traces/video/visual regression. |
+| **Styling alpha** | Planned as the next alpha after the current one. | Mostly visual upgrades across the app, including the AI pane, using `Theme` roles only. |
