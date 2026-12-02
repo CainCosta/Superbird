@@ -159,6 +159,7 @@ private:
     void respond_error(Json const& id, int64_t code, std::string message);
     void request_mode(std::string mode_id, Pending);
     void request_config(AcpConfigValue const&);
+    void send_changed_config();
     void send(Json const& message);
     void set_state(State);
     void fail(std::string);
@@ -184,6 +185,8 @@ private:
     std::string m_safe_mode;
     bool m_runs_freely { false };
     std::vector<AcpConfigValue> m_config;
+    // The values the agent was last given, with session/new or session/set_config_option.
+    std::vector<AcpConfigValue> m_sent_config;
     // The MCP server each tool call of the turn uses, by its id, for a question that names only the call.
     std::map<std::string, std::string> m_tool_servers;
     std::vector<AcpAuthMethod> m_auth_methods;

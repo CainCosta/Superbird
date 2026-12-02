@@ -343,6 +343,20 @@ void test_model_and_effort_go_to_the_session()
     EXPECT(h.last().find("params")->string_at("configId") == "effort");
     EXPECT(h.last().find("params")->string_at("value") == "high");
 
+    // A change made while the session is made goes to the agent once it is ready.
+    Harness early;
+    early.client.set_config_values({ { "model", "claude-sonnet-5-5" }, { "effort", "medium" } });
+    early.client.start("/p", browser_server());
+    early.reply(early.last_id(), R"({"protocolVersion":1})");
+    auto new_session = early.last_id();
+    early.client.update_config_values({ { "model", "claude-sonnet-5-5" }, { "effort", "high" } });
+    EXPECT(early.last().string_at("method") == "session/new");
+    early.reply(new_session, R"({"sessionId":"s2"})");
+    EXPECT(early.client.state() == AcpClient::State::Ready);
+    EXPECT(early.last().string_at("method") == "session/set_config_option");
+    EXPECT(early.last().find("params")->string_at("configId") == "effort");
+    EXPECT(early.last().find("params")->string_at("value") == "high");
+
     // No values, no configOptions: the agent keeps its own.
     Harness plain;
     plain.client.start("/p", browser_server());

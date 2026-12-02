@@ -53,6 +53,8 @@ void AcpClient::set_state(State state)
     if (m_state == state)
         return;
     m_state = state;
+    if (state == State::Ready)
+        send_changed_config();
     m_events.on_state_changed();
 }
 
@@ -109,17 +111,24 @@ void AcpClient::request_config(AcpConfigValue const& value)
 
 void AcpClient::update_config_values(std::vector<AcpConfigValue> values)
 {
-    // NB: Only once the session is made; before, they go with session/new.
-    // NB: A new model can move the agent to another effort, so the values after a changed one are sent again too.
-    if (!m_session_id.empty() && (m_state == State::Ready || m_state == State::Working)) {
-        bool changed = false;
-        for (auto const& value : values) {
-            changed = changed || std::find(m_config.begin(), m_config.end(), value) == m_config.end();
-            if (changed)
-                request_config(value);
-        }
-    }
     m_config = std::move(values);
+    send_changed_config();
+}
+
+// NB: Only once the session is made and ready; before, the values go with session/new, and a change made while it is
+//     made goes when it is ready. A new model can move the agent to another effort, so the values after a changed one
+//     are sent again too.
+void AcpClient::send_changed_config()
+{
+    if (m_session_id.empty() || (m_state != State::Ready && m_state != State::Working) || m_config == m_sent_config)
+        return;
+    bool changed = false;
+    for (auto const& value : m_config) {
+        changed = changed || std::find(m_sent_config.begin(), m_sent_config.end(), value) == m_sent_config.end();
+        if (changed)
+            request_config(value);
+    }
+    m_sent_config = m_config;
 }
 
 // The answer to a permission request: the option picked, or a cancellation for no option.
@@ -193,6 +202,7 @@ void AcpClient::create_session()
         }
         params.set("configOptions", std::move(values));
     }
+    m_sent_config = m_config;
     request("session/new", std::move(params), Pending::NewSession);
 }
 
