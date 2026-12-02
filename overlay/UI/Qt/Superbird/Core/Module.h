@@ -41,6 +41,13 @@ struct ModuleChoice {
     StringView label;
 };
 
+// A button beside an option in about:settings, for something the module does rather than a value it keeps. A press
+// stores a new value (the time of the press) under the button's id, and the module acts when that value changes.
+struct ModuleButton {
+    StringView id;
+    StringView label;
+};
+
 // An option a module offers under its switch in about:settings -> Superbird. Its value is text: "true" or "false" for a
 // switch, one of the choices' values for a choice, a whole number from minimum to maximum for a slider, and whatever
 // the person typed for a text field.
@@ -68,6 +75,8 @@ struct ModuleOption {
     // What an empty text field shows in grey, such as the value the module uses while it is empty. It returns text that
     // lives as long as the program.
     StringView (*placeholder)() { nullptr };
+    // Buttons shown after the option's control, as "Open AI folder" beside the AI folder.
+    ReadonlySpan<ModuleButton> buttons {};
 };
 
 // A command with a keyboard shortcut the user can change in about:settings. The command is the action on the

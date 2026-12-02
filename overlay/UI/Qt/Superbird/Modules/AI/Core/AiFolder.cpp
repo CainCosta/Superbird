@@ -86,8 +86,8 @@ std::string const& agent_instructions()
 # Superbird AI folder
 
 You are an agent running inside Superbird, a web browser. This folder is yours: you start in it, and you keep here
-whatever you make or want to remember. The person can open it from the AI pane, and choose another folder in
-Settings, Superbird, AI.
+whatever you make or want to remember. The person can open it, or choose another folder, in Settings, Superbird,
+AI.
 
 ## Layout
 

@@ -205,6 +205,17 @@ static void test_settings_schema_and_action_lookup()
     EXPECT(module_settings_schema_json(ModuleInfo { .id = "t"sv, .name = "T"sv, .description = ""sv, .options = { text_field, 1 } })
         == R"({"options":[{"id":"folder","label":"Folder","description":"","kind":"text","default":"","placeholder":"/home/a/AI","choices":[]}],"shortcuts":[]})");
 
+    // Buttons beside an option come after its control.
+    static constexpr ModuleButton folder_buttons[] = {
+        { .id = "open_folder"sv, .label = "Open"sv },
+        { .id = "change_folder"sv, .label = "Change"sv },
+    };
+    static constexpr ModuleOption with_buttons[] = {
+        { .id = "folder"sv, .label = "Folder"sv, .kind = ModuleOption::Kind::Text, .default_value = ""sv, .buttons = { folder_buttons, 2 } },
+    };
+    EXPECT(module_settings_schema_json(ModuleInfo { .id = "b"sv, .name = "B"sv, .description = ""sv, .options = { with_buttons, 1 } })
+        == R"({"options":[{"id":"folder","label":"Folder","description":"","kind":"text","default":"","buttons":[{"id":"open_folder","label":"Open"},{"id":"change_folder","label":"Change"}],"choices":[]}],"shortcuts":[]})");
+
     static constexpr ModuleOption carried_over[] = {
         { .id = "level"sv, .label = "Level"sv, .default_value = "40"sv, .fallback_value = [] { return "60"sv; } },
     };
