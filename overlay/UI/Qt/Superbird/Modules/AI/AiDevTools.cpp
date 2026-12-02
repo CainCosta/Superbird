@@ -1065,7 +1065,10 @@ void AiService::list_downloads(Done done)
     size_t shown = 0;
     for (size_t index = downloads.size(); index > 0 && shown < 30; --index, ++shown) {
         auto const& download = downloads[index - 1];
-        text += to_std(download.url.serialize()) + " -> " + std::string(download.destination.string().characters()) + " | ";
+        // NB: The address without its query, which can hold a token, and the file's name, not where the person keeps it.
+        auto address = to_std(download.url.serialize());
+        address = address.substr(0, address.find_first_of("?#"));
+        text += address + " -> " + std::string(download.destination.basename().characters_without_null_termination(), download.destination.basename().length()) + " | ";
         switch (download.status) {
         case WebView::FileDownloader::DownloadStatus::InProgress:
             text += "downloading";
@@ -1098,8 +1101,6 @@ void AiService::debugger_tool(std::string const& name, Json const& arguments, st
         request.set("line", Json::integer(arguments.integer_at("line").value_or(1)));
         if (auto column = arguments.integer_at("column"))
             request.set("column", Json::integer(*column));
-        if (auto condition = arguments.string_at("condition"))
-            request.set("condition", Json::string(*condition));
     } else if (name == "debugger_state") {
         request.set("op", Json::string("debugger_status"));
     } else if (name == "resume" || name == "step") {
@@ -1114,8 +1115,12 @@ void AiService::debugger_tool(std::string const& name, Json const& arguments, st
     QPointer<Ladybird::Tab> tab = target->tab;
     auto alive = call_alive();
     auto send = [this, tab, name, request, done, alive]() mutable {
-        if (!tab || !alive())
+        if (!alive())
             return;
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
         devtools_request(*tab, std::move(request), [this, tab, name, done](std::optional<Json> answer) {
             if (!answer || answer->find("error")) {
                 done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
@@ -1125,7 +1130,9 @@ void AiService::debugger_tool(std::string const& name, Json const& arguments, st
                 done(ToolResult::text("Done. When the page reaches it, it pauses: see debugger_state, then step, get_scope or resume. A page left paused is let go after a minute."));
             } else if (name == "resume" || name == "step") {
                 // NB: A step pauses again a moment later; say where.
-                QTimer::singleShot(400, this, [this, tab, name, done] {
+                QTimer::singleShot(400, this, [this, tab, name, done, alive = call_alive()] {
+                    if (!alive())
+                        return;
                     if (!tab) {
                         done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
                         return;
@@ -1146,20 +1153,38 @@ void AiService::debugger_tool(std::string const& name, Json const& arguments, st
             }
         });
     };
-    // NB: The debugger shows what a page's variables hold, so a page with a password field is refused, as for
-    //     evaluate. It goes through watch_tab, so turning AI off detaches it.
-    fetch_tree(*target->tab, [this, tab, send, done](std::optional<PageTree> page) mutable {
+    // NB: It goes through watch_tab, so turning AI off lets the debugger go.
+    auto watched = [this, tab, send, done]() mutable {
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        watch_tab(*tab, [send, done](DevWatch* watch) mutable {
+            if (!watch) {
+                done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                return;
+            }
+            send();
+        });
+    };
+    // NB: Setting a breakpoint and reading a frame's variables show what a page holds, so a page with a password field
+    //     is refused, as for evaluate. Stepping, resuming and letting go never are, so a tab can always be released.
+    if (name != "set_breakpoint" && name != "get_scope") {
+        watched();
+        return;
+    }
+    fetch_tree(*target->tab, [tab, watched, done](std::optional<PageTree> page) mutable {
         if (!tab || !page) {
             done(ToolResult::error(std::string(tab ? PAGE_DID_NOT_ANSWER : TAB_NOT_AVAILABLE)));
             return;
         }
         for (auto const& node : page->nodes()) {
             if (node.is_password) {
-                done(ToolResult::error("This page has a password field, so the debugger tools are not used on it."));
+                done(ToolResult::error("This page has a password field, so breakpoints and variables are not read on it."));
                 return;
             }
         }
-        watch_tab(*tab, [send](DevWatch*) mutable { send(); });
+        watched();
     });
 }
 

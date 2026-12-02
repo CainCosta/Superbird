@@ -163,9 +163,11 @@ struct Watch {
 
     // The text bodies the UI still takes, with what it has had of each.
     HashMap<u64, size_t> text_bodies;
-    // The JavaScript run for the AI that waits for its answer, and when it gives up.
+    // The JavaScript run for the AI that waits for its answer, and when it gives up. Answers to runs given up on may
+    // still come, first, and are not taken for the next run's.
     u64 evaluation { 0 };
     RefPtr<Core::Timer> evaluation_timer;
+    size_t abandoned_evaluations { 0 };
 
     // The debugger, while the AI has it attached: where the page is paused, if it is, and the frames of that pause.
     bool debugger_attached { false };
@@ -325,18 +327,21 @@ static StringView pause_reason_name(WebView::DebuggerPauseReason reason)
 }
 
 
-static void detach_debugger(View& view, Watch& state)
+// Lets go of the debugger when the AI is done with it: a page it paused runs on, and the debugger is detached unless
+// DevTools, whose it is then, is connected.
+static void release_debugger(View& view, Watch& state)
 {
     if (!state.debugger_attached)
         return;
-    if (state.auto_resume_timer)
-        state.auto_resume_timer->stop();
     if (state.pause.has_value())
         view.resume_debugger(WebView::DebuggerResumeMode::Continue);
-    view.detach_debugger();
-    state.debugger_attached = false;
+    if (state.auto_resume_timer)
+        state.auto_resume_timer->stop();
     state.pause.clear();
     state.frame_ids.clear();
+    state.debugger_attached = false;
+    if (!view.superbird_devtools_connected())
+        view.detach_debugger();
 }
 
 static void attach_debugger(View& view, u64 view_id)
@@ -348,8 +353,15 @@ static void attach_debugger(View& view, u64 view_id)
     view.attach_debugger(
         [view_id](WebView::DebuggerPause pause) {
             auto it = watches().find(view_id);
-            if (it == watches().end())
+            if (it == watches().end() || !it->value->debugger_attached) {
+                // NB: The AI is done with this tab: never leave it paused.
+                if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value()) {
+                    view->resume_debugger(WebView::DebuggerResumeMode::Continue);
+                    if (!view->superbird_devtools_connected())
+                        view->detach_debugger();
+                }
                 return;
+            }
             auto& state = *it->value;
             JsonObject json;
             json.set("reason"sv, pause_reason_name(pause.reason));
@@ -390,6 +402,11 @@ static void attach_debugger(View& view, u64 view_id)
                     it->value->auto_resume_timer->stop();
             }
         });
+    // NB: Only the AI's own breakpoints pause the page; a page's debugger statements and exceptions do not.
+    WebView::DebuggerConfiguration configuration;
+    configuration.should_pause_on_debugger_statement = false;
+    configuration.pause_on_exceptions = false;
+    view.configure_debugger(configuration);
 }
 
 static void handle_debugger_request(View& view, u64 view_id, u64 request_id, StringView op, JsonObject const& request)
@@ -400,11 +417,23 @@ static void handle_debugger_request(View& view, u64 view_id, u64 request_id, Str
     }
     auto& state = state_of(view_id);
     if (op == "debugger_detach"sv) {
-        detach_debugger(view, state);
+        release_debugger(view, state);
         reply(view_id, request_id, JsonObject {});
         return;
     }
-    attach_debugger(view, view_id);
+    // NB: Only a breakpoint attaches the debugger; asking how the tab stands does not.
+    if (op == "set_breakpoint"sv)
+        attach_debugger(view, view_id);
+    if (!state.debugger_attached) {
+        if (op == "debugger_status"sv) {
+            JsonObject answer;
+            answer.set("paused"sv, false);
+            reply(view_id, request_id, answer);
+        } else {
+            reply_error(view_id, request_id, "The debugger is not on this tab; set a breakpoint first."sv);
+        }
+        return;
+    }
 
     if (op == "set_breakpoint"sv || op == "remove_breakpoint"sv) {
         WebView::DebuggerBreakpointLocation location;
@@ -423,10 +452,8 @@ static void handle_debugger_request(View& view, u64 view_id, u64 request_id, Str
             view.remove_debugger_breakpoint(location, move(done));
             return;
         }
-        WebView::DebuggerBreakpointOptions options;
-        if (auto condition = request.get_string("condition"sv); condition.has_value() && !condition->is_empty())
-            options.condition = Utf16String::from_utf8(*condition);
-        view.set_debugger_breakpoint(location, options, move(done));
+        // NB: No condition: it would be the AI's JavaScript run in the page whenever the line runs, on whatever page.
+        view.set_debugger_breakpoint(location, WebView::DebuggerBreakpointOptions {}, move(done));
         return;
     }
 
@@ -518,8 +545,10 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
         if (auto it = watches().find(view_id); it != watches().end()) {
             if (it->value->evaluation_timer)
                 it->value->evaluation_timer->stop();
-            if (!view.superbird_devtools_connected())
-                detach_debugger(view, *it->value);
+            // NB: A run that is still waiting gives the callback back.
+            if (it->value->evaluation != 0)
+                view.on_received_js_console_result = nullptr;
+            release_debugger(view, *it->value);
             watches().remove(it);
         }
         reply(view_id, request_id, JsonObject {});
@@ -538,6 +567,10 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
         auto& state = state_of(view_id);
         auto evaluation = ++state.evaluation;
         view.on_received_js_console_result = [&view, view_id, request_id, evaluation](WebView::DebuggerValue result) {
+            if (auto it = watches().find(view_id); it != watches().end() && it->value->abandoned_evaluations > 0) {
+                --it->value->abandoned_evaluations;
+                return;
+            }
             if (auto it = watches().find(view_id); it != watches().end() && it->value->evaluation == evaluation) {
                 if (it->value->evaluation_timer)
                     it->value->evaluation_timer->stop();
@@ -553,6 +586,7 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
             if (it == watches().end() || it->value->evaluation != evaluation)
                 return;
             it->value->evaluation = 0;
+            ++it->value->abandoned_evaluations;
             if (auto view = WebView::ViewImplementation::find_view_by_id(view_id); view.has_value())
                 view->on_received_js_console_result = nullptr;
             reply_error(view_id, request_id, "The page did not answer in time."sv);

@@ -399,7 +399,8 @@ bool WorkspaceModel::adopt_reopened_tabs(Snapshot const& saved, std::span<std::p
         if (workspace->is_ai)
             target = ai_workspace();
         for (auto const& existing : m_workspaces) {
-            if (target.has_value())
+            // NB: Never into a workspace of the person's own that has the AI workspace's name.
+            if (target.has_value() || workspace->is_ai)
                 break;
             if (existing.name == name && !existing.is_ai) {
                 target = existing.id;
