@@ -23,7 +23,7 @@ Some asks have more than one good answer, and the person can only tell which the
 - Offer 2 by default. If the person asks for more ("give me 5 variations"), offer that many, up to 8.
 - Make the versions differ in one clear way the labels name (background depth, contrast, accent hue, text size), and follow every rule in this skill in each one. They may share one `@name`, since only one is kept. To change a theme you made, pass its `id`; the picked version replaces it.
 - Check each version with `try_theme` and `screenshot` first, then call `end_try` and offer them.
-- After the call, end your turn with one sentence on how the versions differ. The person's pick comes back as their next message, with the saved theme's id. If they ask for changes instead, offer new versions. If they turn all of them down, their message says so and nothing was saved; ask what to change.
+- After the call, end your turn with one sentence on how the versions differ. The person's pick comes back as their next message: the option's number, counted from 1 in the order of `options`, and the saved theme's id. If they ask for changes instead, offer new versions. If they turn all of them down, their message says so and nothing was saved; ask what to change.
 - Use it for looks that are a matter of taste: dark mode, a palette, a font, density. Do not use it for a fix with one right answer, such as hiding a banner or making text bigger by an amount they named; save that one directly.
 - It works only for agents running in Superbird's AI pane. Anywhere else the tool says so; then try each version, describe them, and let the person choose in words.
 

@@ -1012,9 +1012,21 @@ static void test_theme_options()
     EXPECT(theme_swatches("#fade { color: red } .x{background:#000}").size() == 1);
     EXPECT(theme_swatches("a{color:#12345}").empty());
     EXPECT(theme_swatches("a{color:#111;background:#222;border-color:#333}", 2).size() == 2);
+    // url(#id) names an element, and a # in a comment is no color.
+    EXPECT(theme_swatches("a{fill:url(#abc);color:#123456}") == std::vector<std::string> { "#123456" });
+    EXPECT(theme_swatches("a{/* color:#abcdef; */color:#000}") == std::vector<std::string> { "#000000" });
+    // A huge theme is read in a moment: only its start, in one pass.
+    {
+        std::string huge = "a{color:#101010;}/* " + std::string(1 << 22, '#') + " */";
+        huge += "b{" + std::string(1 << 20, ' ');
+        for (int i = 0; i < 4096; ++i)
+            huge += " #";
+        EXPECT(theme_swatches(huge) == std::vector<std::string> { "#101010" });
+    }
 
-    EXPECT(theme_pick_message("True black", 12, "") == "I picked “True black”. Superbird saved it as theme id 12, and the other options were not saved.");
-    EXPECT(theme_pick_message("True black", std::nullopt, "Nope.").find("could not save it: Nope.") != std::string::npos);
+    EXPECT(theme_pick_message(1, true, 12) == "I picked option 2. Superbird saved it as theme id 12, and the other options were not saved.");
+    EXPECT(theme_pick_message(0, true, std::nullopt) == "I picked option 1. Superbird saved it, and the other options were not saved.");
+    EXPECT(theme_pick_message(2, false, std::nullopt).starts_with("I picked option 3, but Superbird could not save it."));
 }
 
 int main()

@@ -51,20 +51,58 @@ std::string theme_option_label(std::string_view given, std::string_view name)
     return result;
 }
 
-std::vector<std::string> theme_swatches(std::string_view css, size_t limit)
+// Only the start of a theme is read for its swatches: a few colors are shown, and a huge file must not stall the browser.
+static constexpr size_t MAX_SWATCH_SCAN = 64 * 1024;
+
+std::vector<std::string> theme_swatches(std::string_view source, size_t limit)
 {
     std::vector<std::string> colors;
+    // NB: Comments are left out, so a # in one is never taken for a color.
+    std::string text;
+    source = source.substr(0, std::min(source.size(), MAX_SWATCH_SCAN));
+    text.reserve(source.size());
+    for (size_t i = 0; i < source.size(); ++i) {
+        if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '*') {
+            auto end = source.find("*/", i + 2);
+            if (end == std::string_view::npos)
+                break;
+            i = end + 1;
+            text += ' ';
+            continue;
+        }
+        text += source[i];
+    }
+    std::string_view css { text };
+    // NB: One pass each way, so every # is judged in constant time: the next ;, { or } after each place, and the last
+    //     :, ;, { or } before it.
+    std::vector<char> next_closer(css.size() + 1, '\0');
+    for (size_t i = css.size(); i-- > 0;)
+        next_closer[i] = (css[i] == ';' || css[i] == '{' || css[i] == '}') ? css[i] : next_closer[i + 1];
+    char last_opener = '\0';
+    size_t scanned = 0;
+    auto opener_before = [&](size_t at) {
+        for (; scanned < at; ++scanned) {
+            auto c = css[scanned];
+            if (c == ':' || c == ';' || c == '{' || c == '}')
+                last_opener = c;
+        }
+        return last_opener;
+    };
     for (size_t at = css.find('#'); at != std::string_view::npos && colors.size() < limit; at = css.find('#', at + 1)) {
         // NB: Only in a declaration's value, never in a selector such as #main or #fade: a colon comes before it in
         //     the same declaration, and no block opens after it.
         auto before = at == 0 ? ' ' : css[at - 1];
         if (before != ':' && before != ' ' && before != ',' && before != '(')
             continue;
-        auto opener = css.find_last_of(":;{}", at);
-        if (opener == std::string_view::npos || css[opener] != ':')
+        // NB: url(#id) names an element, not a color.
+        if (before == '(' && at >= 4) {
+            auto function = css.substr(at - 4, 3);
+            if (std::equal(function.begin(), function.end(), "url", [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; }))
+                continue;
+        }
+        if (opener_before(at) != ':')
             continue;
-        auto closer = css.find_first_of(";{}", at);
-        if (closer != std::string_view::npos && css[closer] == '{')
+        if (next_closer[at] == '{')
             continue;
         size_t end = at + 1;
         while (end < css.size() && std::isxdigit(static_cast<unsigned char>(css[end])))
@@ -95,12 +133,16 @@ std::vector<std::string> theme_swatches(std::string_view css, size_t limit)
     return colors;
 }
 
-std::string theme_pick_message(std::string_view label, std::optional<int64_t> saved_id, std::string_view problem)
+std::string theme_pick_message(size_t index, bool saved, std::optional<int64_t> saved_id)
 {
-    std::string message = "I picked “" + std::string(label) + "”.";
+    // NB: Only Superbird's own words and numbers: this goes to the agent as the person's message, so nothing the agent
+    //     wrote (a label, a name in an error) may be put in their mouth.
+    std::string message = "I picked option " + std::to_string(index + 1);
+    if (!saved)
+        return message + ", but Superbird could not save it. Try it with try_theme, then save it with save_theme to see why.";
     if (saved_id)
-        return message + " Superbird saved it as theme id " + std::to_string(*saved_id) + ", and the other options were not saved.";
-    return message + " Superbird could not save it: " + std::string(problem) + " Fix that and save it with save_theme.";
+        return message + ". Superbird saved it as theme id " + std::to_string(*saved_id) + ", and the other options were not saved.";
+    return message + ". Superbird saved it, and the other options were not saved.";
 }
 
 }

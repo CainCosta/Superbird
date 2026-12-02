@@ -81,10 +81,13 @@ public:
     struct ThemeOffer {
         uint64_t id { 0 };
         std::string app_name;
+        // The site of the tab the options are for, as the pane keeps its conversations.
+        std::string site;
         std::vector<ThemeOption> options;
     };
-    // The AI pane `key` runs an agent in the process group `process_group`: what that agent offers shows through `show`.
-    void add_offer_host(void const* key, int64_t process_group, std::function<void(ThemeOffer)> show);
+    // The AI pane `key` runs an agent in the process group `process_group`: what that agent offers shows through `show`,
+    // which says whether the pane could tell which of its conversations the offer came from.
+    void add_offer_host(void const* key, int64_t process_group, std::function<bool(ThemeOffer)> show);
     // Forgets the pane's agents, and the offers they made.
     void remove_offer_host(void const* key);
     // Shows an option of an offer on the page, without saving it, or takes the one showing away (index empty).
@@ -262,15 +265,16 @@ private:
         void const* host { nullptr };
         std::string app_name;
         std::vector<std::string> sources;
-        std::vector<std::string> labels;
         std::optional<int64_t> replacing;
     };
     std::map<uint64_t, PendingOffer> m_offers;
+    // The offer whose option is on the page now, or 0.
+    uint64_t m_previewing_offer { 0 };
     uint64_t m_next_offer_id { 1 };
     struct OfferHost {
         void const* key { nullptr };
         int64_t process_group { 0 };
-        std::function<void(ThemeOffer)> show;
+        std::function<bool(ThemeOffer)> show;
     };
     std::vector<OfferHost> m_offer_hosts;
     // The client the tool running now works for; 0 between calls.

@@ -1851,34 +1851,41 @@ private:
         if (auto group = m_process->processId(); group > 0) {
             QPointer<AgentPage> page = this;
             AiService::the().add_offer_host(this, group, [page](AiService::ThemeOffer offer) {
-                if (page)
-                    page->show_offer(std::move(offer));
+                return page && page->show_offer(std::move(offer));
             });
         }
         m_client->start(folder->path, browser_connection());
         refresh();
     }
 
-    // The conversation an offer came from: the one the agent is answering, the one on screen first.
-    std::string offering_conversation()
+    // The conversation an offer came from: the one answering. NB: Every conversation shares the agent, so when more
+    //     than one is answering, only the one for the offer's site can be told apart; otherwise there is none.
+    std::optional<std::string> offering_conversation(std::string const& site)
     {
-        auto key = shown_key();
-        if (!m_client || m_client->session_state(key) == AcpClient::SessionState::Working)
-            return key;
-        for (auto const& [other, conversation] : m_conversations) {
-            if (m_client->session_state(other) == AcpClient::SessionState::Working)
-                return other;
+        if (!m_client)
+            return std::nullopt;
+        std::vector<std::string> working;
+        for (auto const& [key, conversation] : m_conversations) {
+            if (m_client->session_state(key) == AcpClient::SessionState::Working)
+                working.push_back(key);
         }
-        return key;
+        if (working.size() == 1)
+            return working.front();
+        if (std::find(working.begin(), working.end(), site) != working.end())
+            return site;
+        return std::nullopt;
     }
 
-    void show_offer(AiService::ThemeOffer offer)
+    bool show_offer(AiService::ThemeOffer offer)
     {
+        auto key = offering_conversation(offer.site);
+        if (!key)
+            return false;
         // NB: A new offer takes the place of one the person did not pick from.
         if (m_offer)
             AiService::the().drop_theme_offer(m_offer);
         m_offer = offer.id;
-        m_offer_key = offering_conversation();
+        m_offer_key = std::move(*key);
         std::vector<ThemeOptionCards::Option> options;
         for (auto const& option : offer.options) {
             std::vector<QColor> swatches;
@@ -1889,6 +1896,7 @@ private:
         m_options->show_options(options);
         conversation(m_offer_key).view = -1;
         refresh();
+        return true;
     }
 
     void end_process()

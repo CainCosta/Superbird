@@ -472,7 +472,9 @@ ThemeOptionCard::ThemeOptionCard(QString label, QString description, std::vector
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAccessibleName(label);
     setAccessibleDescription(m_description);
-    setToolTip(m_description.isEmpty() ? label : label + "\n" + m_description);
+    // NB: Escaped, as Qt would read markup the agent wrote in a tooltip as rich text.
+    //     Always marked up, so the escapes are read as such.
+    setToolTip("<p>" + label.toHtmlEscaped() + (m_description.isEmpty() ? QString() : "<br>" + m_description.toHtmlEscaped()) + "</p>");
 }
 
 QSize ThemeOptionCard::sizeHint() const

@@ -34,7 +34,8 @@ std::string theme_option_label(std::string_view given, std::string_view name);
 // only (#rgb, #rgba, #rrggbb, #rrggbbaa, alpha dropped), each once.
 std::vector<std::string> theme_swatches(std::string_view css, size_t limit = 4);
 
-// What the agent is told when the person picks one: which, and the theme's id once it is saved, or why it was not.
-std::string theme_pick_message(std::string_view label, std::optional<int64_t> saved_id, std::string_view problem);
+// What the agent is told, as the person's message, when they pick one: which option (counted from 0 here, from 1 in
+// the message), and whether it was saved, with the theme's id when known. Never any text the agent wrote.
+std::string theme_pick_message(size_t index, bool saved, std::optional<int64_t> saved_id);
 
 }

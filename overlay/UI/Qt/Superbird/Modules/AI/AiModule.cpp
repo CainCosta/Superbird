@@ -399,7 +399,7 @@ void AiModule::on_active_tab_changed(Ladybird::Tab*)
 
 // The site a tab is on, as the AI pane keeps conversations: its registrable domain (outlook.com for outlook.live.com),
 // its host when it has none (localhost), or Superbird's own pages for every page that is not on the web.
-static std::string site_of_tab(Ladybird::Tab* tab)
+std::string AiModule::site_of_tab(Ladybird::Tab* tab)
 {
     if (!tab || !tab->is_loaded())
         return std::string(Ai::BROWSER_SITE);

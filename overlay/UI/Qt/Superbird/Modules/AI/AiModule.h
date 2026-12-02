@@ -22,6 +22,7 @@ class QWidget;
 
 namespace Ladybird {
 class BrowserWindow;
+class Tab;
 }
 
 namespace Superbird {
@@ -79,6 +80,8 @@ public:
     // Whether the agents in the pane run commands without asking. On unless the person turns it off in Settings; then
     // only commands and files outside the AI folder ask, and the browser and the AI folder's files still never do.
     static bool agents_run_freely();
+    // The site a tab is on, as the pane keeps its conversations: a registrable domain, or Ai::BROWSER_SITE.
+    static std::string site_of_tab(Ladybird::Tab*);
     // The model and effort picked in Settings for an agent, as the values of its session's config options, the model
     // first. A choice left to the agent is left out.
     static std::vector<Ai::AcpConfigValue> agent_config_values(Ai::AcpAgent const&);
