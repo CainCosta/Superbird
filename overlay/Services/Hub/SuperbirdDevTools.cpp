@@ -576,6 +576,10 @@ void handle_superbird_devtools_request(View& view, u64 view_id, u64 request_id, 
             return;
         }
         auto& state = state_of(view_id);
+        // NB: Whatever took the slot since (DevTools) also ended any wait for a late answer.
+        state.swallowing = false;
+        if (state.swallow_timer)
+            state.swallow_timer->stop();
         auto evaluation = ++state.evaluation;
         view.on_received_js_console_result = [&view, view_id, request_id, evaluation](WebView::DebuggerValue result) {
             if (auto it = watches().find(view_id); it != watches().end() && it->value->evaluation == evaluation) {
