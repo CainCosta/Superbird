@@ -52,6 +52,8 @@ public:
     std::vector<Workspace> const& workspaces() const { return m_workspaces; }
     Workspace const* workspace(WorkspaceId) const;
     std::optional<size_t> index_of(WorkspaceId) const;
+    // The first workspace with this name, ignoring ASCII case.
+    std::optional<WorkspaceId> find_by_name(std::string_view) const;
     WorkspaceId active_workspace() const { return m_active; }
 
     // Creation and editing. Names are trimmed, capped, and default to "Workspace N" when empty.

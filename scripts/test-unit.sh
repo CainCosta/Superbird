@@ -188,8 +188,10 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
     "$ROOT_DIR/tests/TestAi.cpp" \
     "$AI_DIR/AiApprovals.cpp" \
     "$AI_DIR/AiPolicy.cpp" \
+    "$AI_DIR/DevLog.cpp" \
     "$AI_DIR/Json.cpp" \
     "$AI_DIR/McpSession.cpp" \
+    "$AI_DIR/PageAudit.cpp" \
     "$AI_DIR/PageInspect.cpp" \
     "$AI_DIR/PageSnapshot.cpp" \
     "$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/ReaderView/HtmlTree.cpp" \
@@ -204,6 +206,7 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
     "$AI_DIR/AcpClient.cpp" \
     "$AI_DIR/AiFolder.cpp" \
     "$AI_DIR/Json.cpp" \
+    "$AI_DIR/Skills.cpp" \
     -o "$TMP_DIR/test_acp_client"
 "$TMP_DIR/test_acp_client"
 

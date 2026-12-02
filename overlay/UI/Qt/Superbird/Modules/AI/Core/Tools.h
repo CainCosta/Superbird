@@ -25,7 +25,7 @@ enum class ToolGroup : uint8_t {
 
 struct ToolProperty {
     std::string_view name;
-    std::string_view type; // "string", "integer", "number" or "boolean"
+    std::string_view type; // "string", "integer", "number", "boolean", or "array" (of strings)
     std::string_view description;
     bool required { false };
     // When not empty, the values the property may have, separated by "|".
@@ -39,8 +39,8 @@ struct ToolSpec {
     std::vector<ToolProperty> properties;
 };
 
-// The tools of the connection, in the order they are listed: 17 to use tabs and 11 for themes and scripts. There is no tool that runs JavaScript in a page, since
-// page script can read any password field.
+// The tools of the connection, in the order they are listed. evaluate is the one tool that runs JavaScript an AI wrote
+// in a page, and it refuses a page with a password field, since page script can read one.
 std::vector<ToolSpec> const& tool_specs();
 ToolSpec const* find_tool(std::string_view name);
 

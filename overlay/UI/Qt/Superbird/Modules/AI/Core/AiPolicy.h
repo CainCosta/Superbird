@@ -46,11 +46,12 @@ std::optional<std::string_view> why_tab_is_not_available(TabFacts const&);
 // as they could spell those out of sight.
 std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css);
 
-// How a theme names a site it applies to: @-moz-document domain(), url(), url-prefix(), or anything else (regexp()).
+// How a theme names a site it applies to: @-moz-document domain(), url(), url-prefix(), regexp(), or anything else.
 enum class AiThemeSite {
     Domain,
     Url,
     UrlPrefix,
+    Regexp,
     Other,
 };
 
@@ -78,12 +79,18 @@ std::optional<std::string> why_ai_script_site_is_refused(AiScriptSite, std::stri
 // itself or its local network (localhost, .local, and private or link-local IP addresses). The host is not looked up.
 bool is_public_web_address(std::string_view address);
 
-// A key an AI asked to press: a name ("Enter", "ArrowDown", "a"), with Shift or not. Control, Alt and Meta are left out
-// because they run the browser's own shortcuts, such as closing a tab.
+// A key an AI asked to press: a name ("Enter", "ArrowDown", "a") with modifiers in front ("Ctrl+a", "Shift+Tab",
+// "Meta+Enter"). The key goes to the page only, never to the browser's own shortcuts, so Ctrl+W does not close a tab.
 struct KeyPress {
     std::string key;
     bool shift { false };
+    bool ctrl { false };
+    bool alt { false };
+    // The Command key on a Mac, the Windows or Super key elsewhere.
+    bool meta { false };
 };
+// The press as words, such as "Ctrl+Shift+a".
+std::string describe_key_press(KeyPress const&);
 
 // Nothing when the words do not name a key Superbird presses.
 std::optional<KeyPress> parse_key_press(std::string_view);

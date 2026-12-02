@@ -44,6 +44,8 @@ public:
     virtual void on_settings_changed() override;
     virtual void on_chrome_style_changed() override;
     virtual Optional<u32> tab_marker_rgb(Ladybird::Tab&) const override;
+    virtual void on_pending_opener(Ladybird::Tab*) override;
+    virtual void on_tab_added(Ladybird::Tab&) override;
 
     Ladybird::BrowserWindow& window() { return m_window; }
     // Shows which apps may use the tabs, takes an approval back, and tells how to connect an app.
@@ -72,6 +74,9 @@ public:
     static void set_ai_folder(std::string const&);
 
 private:
+    // The tab that is opening the next one, and the tab the person had then.
+    QPointer<Ladybird::Tab> m_pending_opener;
+    QPointer<Ladybird::Tab> m_person_tab;
     void update_pane_button();
     void remove_pane();
     bool pane_is_shown() const;

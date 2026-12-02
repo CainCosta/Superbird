@@ -482,6 +482,8 @@ void test_the_ai_folder()
     auto const& text = agent_instructions();
     EXPECT(text.find("superbird") != std::string::npos);
     EXPECT(text.find("site_guide") != std::string::npos);
+    EXPECT(text.find("## Where to work") != std::string::npos);
+    EXPECT(text.find("open_tab") != std::string::npos);
     // Written when missing, kept up to date while Superbird's, and left alone once the person made it theirs.
     EXPECT(should_write_instructions(std::nullopt));
     EXPECT(!should_write_instructions(text));

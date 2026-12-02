@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 03:07:12 -0600
+Subject: [PATCH] LibWebView: Let Superbird's AI watch a page's console and
+ network
+
+A second listener for the console and network hooks, called before the
+ones DevTools sets, so the AI tools can read a page's console and requests
+without taking them from DevTools. superbird_watch_page() has the page
+report as it does to a DevTools client, and keeps it reporting when
+DevTools disconnects.
+
+Also lets the AI drop a page's context menus for a moment, so its right
+click reaches the page without a menu opening over the person's window.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 1acf7249..db1e612a 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -3178,11 +3178,23 @@ void ViewImplementation::start_sending_console_output(bool messages, bool errors
+ void ViewImplementation::did_disconnect_devtools_client()
+ {
+     m_devtools_connected = false;
++    // NB: The page keeps reporting while Superbird's AI watches it (see superbird_watch_page()).
++    if (m_superbird_watching)
++        return;
+     m_devtools_takes_console_messages = false;
+     m_devtools_takes_console_errors = false;
+     page().async_set_has_devtools_client(false);
+ }
+ 
++void ViewImplementation::superbird_watch_page()
++{
++    if (m_superbird_watching)
++        return;
++    m_superbird_watching = true;
++    page().async_set_has_devtools_client(true);
++    start_sending_console_output(true, true);
++}
++
+ void ViewImplementation::get_dom_node_inner_html(Web::UniqueNodeID node_id)
+ {
+     page().async_get_dom_node_inner_html(node_id);
+@@ -4444,7 +4456,7 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
+ 
+     // DevTools inspects the page that displays the tab, and no other. A client that took the console's messages or
+     // errors takes those of this page too.
+-    page.async_set_has_devtools_client(m_devtools_connected);
++    page.async_set_has_devtools_client(m_devtools_connected || m_superbird_watching);
+     if (m_devtools_takes_console_messages || m_devtools_takes_console_errors)
+         page.async_start_sending_console_output(m_devtools_takes_console_messages, m_devtools_takes_console_errors);
+     handle_resize();
+@@ -5837,6 +5849,8 @@ ErrorOr<LexicalPath> ViewImplementation::dump_gc_graph()
+ 
+ void ViewImplementation::send_context_menu_request(ContextMenuRequest request, Gfx::IntPoint content_position)
+ {
++    if (m_superbird_context_menus_suppressed_until.has_value() && MonotonicTime::now_coarse() < *m_superbird_context_menus_suppressed_until)
++        return;
+     request.widget_position = to_widget_position(content_position);
+     request.can_inspect_element = static_cast<bool>(on_inspect_element_request);
+     did_request_context_menu(move(request));
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 15188cbc..5a2353dd 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -768,6 +768,20 @@ public:
+     Function<void(u64 request_id, u32 status_code, Optional<String> const&, Vector<HTTP::Header> const&, Requests::CacheState)> on_network_response_headers_received;
+     Function<void(u64 request_id, ByteBuffer)> on_network_response_body_received;
+     Function<void(u64 request_id, u64 body_size, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const&)> on_network_request_finished;
++
++    // Superbird: a second listener for the console and the network, called before the ones DevTools sets, for the
++    // browser's AI tools. They are called only while superbird_watch_page() was called for the view.
++    Function<void(ConsoleOutput const&)> on_superbird_console_message;
++    Function<void(u64 request_id, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ReadonlyBytes request_body, Optional<String> const& initiator_type, bool is_navigation_request)> on_superbird_network_request_started;
++    Function<void(u64 request_id, u32 status_code, Optional<String> const&, Vector<HTTP::Header> const&, Requests::CacheState)> on_superbird_network_response_headers_received;
++    Function<void(u64 request_id, ReadonlyBytes)> on_superbird_network_response_body_received;
++    Function<void(u64 request_id, u64 body_size, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const&)> on_superbird_network_request_finished;
++    // Has the page report its console and network as it does to a DevTools client, from now on, whether or not
++    // DevTools comes and goes; the page sends what its console printed before too.
++    void superbird_watch_page();
++    bool superbird_is_watching_page() const { return m_superbird_watching; }
++    // Drops the page's context menus until then: an AI's right click is for the page, not the person.
++    void superbird_suppress_context_menus_until(MonotonicTime until) { m_superbird_context_menus_suppressed_until = until; }
+     Function<void(i32 count_waiting)> on_resource_status_change;
+     Function<void()> on_restore_window;
+     Function<void(Gfx::IntPoint)> on_reposition_window;
+@@ -1430,6 +1444,8 @@ protected:
+     DevTools::DevToolsDelegate::OnNodePickerEvent m_on_node_picker_event;
+ 
+     bool m_devtools_connected { false };
++    bool m_superbird_watching { false };
++    Optional<MonotonicTime> m_superbird_context_menus_suppressed_until;
+     bool m_devtools_takes_console_messages { false };
+     bool m_devtools_takes_console_errors { false };
+ 
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index 1064daed..1ad36bf1 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -1408,6 +1408,8 @@ void WebContentPage::did_execute_js_console_input(DebuggerValue result)
+ void WebContentPage::did_output_js_console_message(ConsoleOutput console_output)
+ {
+     if (displays_tab()) {
++        if (view().superbird_is_watching_page() && view().on_superbird_console_message)
++            view().on_superbird_console_message(console_output);
+         if (view().on_console_message)
+             view().on_console_message(move(console_output));
+     }
+@@ -1421,6 +1423,8 @@ void WebContentPage::did_block_resource(URL::URL url, String kind)
+ void WebContentPage::did_start_network_request(u64 request_id, URL::URL url, ByteString method, Vector<HTTP::Header> request_headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority)
+ {
+     if (displays_tab()) {
++        if (view().superbird_is_watching_page() && view().on_superbird_network_request_started)
++            view().on_superbird_network_request_started(request_id, url, method, request_headers, request_body.bytes(), initiator_type, is_navigation_request);
+         if (view().on_network_request_started)
+             view().on_network_request_started(request_id, url, method, request_headers, move(request_body), move(initiator_type), move(referrer_policy), is_navigation_request, priority);
+     }
+@@ -1429,6 +1433,8 @@ void WebContentPage::did_start_network_request(u64 request_id, URL::URL url, Byt
+ void WebContentPage::did_receive_network_response_body(u64 request_id, ByteBuffer data)
+ {
+     if (displays_tab()) {
++        if (view().superbird_is_watching_page() && view().on_superbird_network_response_body_received)
++            view().on_superbird_network_response_body_received(request_id, data.bytes());
+         if (view().on_network_response_body_received)
+             view().on_network_response_body_received(request_id, move(data));
+     }
+@@ -1437,6 +1443,8 @@ void WebContentPage::did_receive_network_response_body(u64 request_id, ByteBuffe
+ void WebContentPage::did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo timing_info, Optional<Requests::NetworkError> network_error)
+ {
+     if (displays_tab()) {
++        if (view().superbird_is_watching_page() && view().on_superbird_network_request_finished)
++            view().on_superbird_network_request_finished(request_id, body_size, timing_info, network_error);
+         if (view().on_network_request_finished)
+             view().on_network_request_finished(request_id, body_size, timing_info, network_error);
+     }
+@@ -3074,6 +3082,8 @@ void WebContentPage::did_complete_js_console_input(u64 request_id, Optional<Vect
+ void WebContentPage::did_receive_network_response_headers(u64 request_id, u32 status_code, Optional<String> reason_phrase, Vector<HTTP::Header> response_headers, Requests::CacheState cache_state)
+ {
+     if (displays_tab()) {
++        if (view().superbird_is_watching_page() && view().on_superbird_network_response_headers_received)
++            view().on_superbird_network_response_headers_received(request_id, status_code, reason_phrase, response_headers, cache_state);
+         if (view().on_network_response_headers_received)
+             view().on_network_response_headers_received(request_id, status_code, reason_phrase, response_headers, cache_state);
+     }

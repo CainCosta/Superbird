@@ -9,6 +9,7 @@
 #include <AK/Optional.h>
 #include <AK/Types.h>
 #include <AK/kmalloc.h>
+#include <LibURL/Forward.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
@@ -19,6 +20,7 @@
 #include <LibWeb/Superbird/SiteCustomization.h>
 
 #include <QHash>
+#include <QRect>
 #include <QObject>
 #include <QPointer>
 
@@ -61,6 +63,10 @@ public:
     void stop();
 
     Optional<u32> marker_for(Ladybird::Tab&) const;
+
+    // A page opened `tab` from `opener` (a link, window.open). `person_tab` was the window's current tab then. A tab
+    // opened from one in the AI workspace joins it, so what an AI does never takes the person's window over.
+    void note_opener(Ladybird::Tab& tab, Ladybird::Tab& opener, Ladybird::Tab* person_tab);
 
 private:
     struct Client;
@@ -111,6 +117,39 @@ private:
     void press_key(Json const&, std::string const& app_name, Done);
     void scroll(Json const&, std::string const& app_name, Done);
     void handle_dialog(Json const&, std::string const& app_name, Done);
+    void show_ai_workspace(Done);
+    // Whether a tab is in its window's AI workspace.
+    bool is_in_ai_workspace(Ladybird::BrowserWindow&, Ladybird::Tab&);
+    // Makes the tab the current one of its window, unless it is in the AI workspace, which the person may not be
+    // looking at: an AI never switches their workspace for them.
+    void bring_forward_unless_ai(Ladybird::BrowserWindow&, Ladybird::Tab&);
+
+    // The developer tools, in AiDevTools.cpp. False when the name is not one of them.
+    bool run_dev_tool(std::string const& name, Json const&, std::string const& app_name, Done);
+    // Sends a request to the tab's view in the Hub (see Hub/SuperbirdDevTools.h) and calls back with its answer, or
+    // with nothing when the page did not answer in time or the call ended.
+    void devtools_request(Ladybird::Tab&, Json request, std::function<void(std::optional<Json>)>);
+    struct DevWatch;
+    // Starts listening to the tab's console and network, the first time, and calls back once the page does.
+    void watch_tab(Ladybird::Tab&, std::function<void(DevWatch*)>);
+    void console_logs(Json const&, std::string const& app_name, Done);
+    void network_log(Json const&, std::string const& app_name, Done);
+    void cookies(Json const&, std::string const& app_name, Done);
+    void storage(Json const&, std::string const& app_name, Done);
+    void evaluate(Json const&, std::string const& app_name, Done);
+    void get_html(Json const&, std::string const& app_name, Done);
+    void layout(Json const&, std::string const& app_name, Done);
+    void accessibility_audit(Json const&, std::string const& app_name, Done);
+    void element_screenshot(Ladybird::Tab&, std::string const& ref, bool scrolled, Done);
+    void full_page_screenshot(Ladybird::Tab&, Done);
+    // A picture of what a tab that is not showing would show, or of a box of it in CSS pixels, painted by the page.
+    void hidden_screenshot(Ladybird::Tab&, std::optional<QRect> box, Done);
+    void pointer_click(Json const&, std::string const& app_name, bool at_point, Done);
+    void drag(Json const&, std::string const& app_name, Done);
+    void survey_site(Json const&, std::string const& app_name, Done);
+    void check_scope(Json const&, std::string const& app_name, Done);
+    // Opens a tab for the AI's own use, in the AI workspace when there is one, in the background otherwise.
+    Ladybird::Tab* open_ai_tab(Ladybird::BrowserWindow&, URL::URL const&);
 
     // The site tools, in AiSiteTools.cpp. Nothing when the name is not one of them.
     bool run_site_tool(std::string const& name, Json const&, std::string const& app_name, Done);
@@ -166,6 +205,8 @@ private:
     bool m_approvals_loaded { false };
 
     std::vector<std::pair<QPointer<Ladybird::Tab>, int>> m_tab_ids;
+    // Which tab opened which, for list_tabs.
+    std::vector<std::pair<QPointer<Ladybird::Tab>, QPointer<Ladybird::Tab>>> m_openers;
     int m_next_tab_id { 1 };
 
     // The theme or script an AI is trying on a tab, which is never saved.
@@ -181,6 +222,7 @@ private:
 
     struct ViewState;
     QHash<Ladybird::RemoteView*, ViewState*> m_view_states;
+    QHash<Ladybird::RemoteView*, DevWatch*> m_dev_watches;
 };
 
 }

@@ -266,6 +266,22 @@ void AiModule::set_ai_folder(std::string const& folder)
     Ladybird::Application::settings().set_superbird_module_option(MUST(String::from_utf8(MODULE_ID)), MUST(String::from_utf8(FOLDER_OPTION_ID)), MUST(String::from_utf8(StringView(value.data(), value.size()))));
 }
 
+void AiModule::on_pending_opener(Ladybird::Tab* opener)
+{
+    m_pending_opener = opener;
+    m_person_tab = m_window.current_tab();
+}
+
+void AiModule::on_tab_added(Ladybird::Tab& tab)
+{
+    auto opener = m_pending_opener;
+    auto person_tab = m_person_tab;
+    m_pending_opener = nullptr;
+    m_person_tab = nullptr;
+    if (opener && opener != &tab && ModuleRegistry::the().is_enabled(MODULE_ID))
+        AiService::the().note_opener(tab, *opener, person_tab);
+}
+
 void AiModule::on_chrome_style_changed()
 {
     if (m_pane_action)

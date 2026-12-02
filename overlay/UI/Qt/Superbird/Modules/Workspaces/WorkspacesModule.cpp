@@ -490,6 +490,50 @@ void WorkspacesModule::append_tab_context(Ladybird::Tab& tab, Vector<String>& la
     }
 }
 
+std::optional<Workspaces::WorkspaceId> WorkspacesModule::ai_workspace(bool make_if_missing)
+{
+    if (!is_enabled())
+        return std::nullopt;
+    if (auto existing = m_model.find_by_name(AI_WORKSPACE_NAME))
+        return existing;
+    if (!make_if_missing)
+        return std::nullopt;
+    auto id = m_model.create_workspace(AI_WORKSPACE_NAME, {}, AI_WORKSPACE_TINT);
+    changed();
+    return id;
+}
+
+bool WorkspacesModule::place_in_ai_workspace(Ladybird::Tab& tab, Ladybird::Tab* give_back)
+{
+    auto workspace = ai_workspace(true);
+    if (!workspace.has_value())
+        return false;
+    if (m_model.workspace_of(key_for(tab)) == workspace)
+        return true;
+    // NB: A tab that is not the current one moves without the window following it (see move_tab_to()), so the
+    //     person's own tab is made current again first.
+    if (&tab == m_window.current_tab() && give_back && give_back != &tab && !is_tab_hidden(*give_back) && m_window.tab_index(give_back) >= 0)
+        m_window.activate_tab(m_window.tab_index(give_back));
+    move_tab_to(tab, *workspace);
+    return m_model.workspace_of(key_for(tab)) == workspace;
+}
+
+bool WorkspacesModule::is_in_ai_workspace(Ladybird::Tab& tab)
+{
+    auto workspace = ai_workspace(false);
+    return workspace.has_value() && m_model.workspace_of(key_for(tab)) == workspace;
+}
+
+bool WorkspacesModule::show_ai_workspace()
+{
+    auto workspace = ai_workspace(true);
+    if (!workspace.has_value())
+        return false;
+    if (*workspace != m_model.active_workspace())
+        switch_to(*workspace);
+    return true;
+}
+
 void WorkspacesModule::switch_to(Workspaces::WorkspaceId workspace)
 {
     auto order = strip_order();
