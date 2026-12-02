@@ -11,6 +11,7 @@
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
 #include <UI/Qt/Superbird/Modules/AI/OrbWidget.h>
 #include <UI/Qt/Theme.h>
 
@@ -490,12 +491,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     return sheet;
 }
 
-constexpr std::array<char const*, 3> SUGGESTIONS { {
-    "Make this page easier to read at night",
-    "Summarize this page",
-    "What can you do here?",
-} };
-
 }
 
 // One agent's page: the program it runs in, in the AI folder, and its conversations, one per site.
@@ -553,23 +548,12 @@ public:
         exchange_row->addWidget(m_exchange);
         layout->addLayout(exchange_row, 1);
 
-        // What to ask, before the first message and after each answer.
+        // What to ask, before the first message and after each answer: the current page's site's own, or the general
+        // ones (SiteSuggestions), which the pane sets as the person moves between pages.
         m_chips = new QWidget;
-        auto* chips_layout = new FlowLayout(m_chips, 6);
-        chips_layout->setContentsMargins(22, 4, 18, 6);
-        for (auto const* suggestion : SUGGESTIONS) {
-            auto* chip = new QPushButton(QString::fromUtf8(suggestion));
-            chip->setObjectName("SuperbirdAiChip");
-            chip->setCursor(Qt::PointingHandCursor);
-            chip->setAttribute(Qt::WA_LayoutUsesWidgetRect);
-            chip->setFocusPolicy(Qt::NoFocus);
-            QObject::connect(chip, &QPushButton::clicked, this, [this, text = chip->text()] {
-                m_input->setPlainText(text);
-                send();
-                m_input->setFocus();
-            });
-            chips_layout->addWidget(chip);
-        }
+        m_chips_layout = new FlowLayout(m_chips, 6);
+        m_chips_layout->setContentsMargins(22, 4, 18, 6);
+        set_suggestions(browser_page_suggestions());
         layout->addWidget(m_chips);
 
         auto* cards = new QVBoxLayout;
@@ -727,6 +711,34 @@ public:
         if (!m_follow_site.empty())
             return m_follow_site == m_pane.site() ? std::string {} : m_follow_site;
         return m_returning_site;
+    }
+
+    // The chips for the page the person is on. The same chips stay put, so a page that keeps its site does not flicker.
+    void set_suggestions(Suggestions const& suggestions)
+    {
+        if (m_suggestions == &suggestions)
+            return;
+        m_suggestions = &suggestions;
+        while (auto* item = m_chips_layout->takeAt(0)) {
+            if (auto* widget = item->widget()) {
+                widget->hide();
+                widget->deleteLater();
+            }
+            delete item;
+        }
+        for (auto suggestion : suggestions) {
+            auto* chip = new QPushButton(QString::fromUtf8(suggestion.data(), static_cast<qsizetype>(suggestion.size())));
+            chip->setObjectName("SuperbirdAiChip");
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+            chip->setFocusPolicy(Qt::NoFocus);
+            QObject::connect(chip, &QPushButton::clicked, this, [this, text = chip->text()] {
+                m_input->setPlainText(text);
+                send();
+                m_input->setFocus();
+            });
+            m_chips_layout->addWidget(chip);
+        }
     }
 
     // The person went to another tab or another site: the pane shows that site's conversation, unless one follows them.
@@ -2195,6 +2207,8 @@ private:
     QPushButton* m_back_to_now { nullptr };
     QTextBrowser* m_exchange { nullptr };
     QWidget* m_chips { nullptr };
+    FlowLayout* m_chips_layout { nullptr };
+    Suggestions const* m_suggestions { nullptr };
     QFrame* m_sign_in_box { nullptr };
     QVBoxLayout* m_sign_in_layout { nullptr };
     QFrame* m_permission_box { nullptr };
@@ -2269,6 +2283,13 @@ void AcpPane::set_site(std::string const& site)
     for (int index = 0; index < m_pages->count(); ++index)
         static_cast<AgentPage*>(m_pages->widget(index))->site_changed();
     marked_site_changed();
+}
+
+void AcpPane::set_page(std::string const& url)
+{
+    auto const& suggestions = suggestions_for(url);
+    for (int index = 0; index < m_pages->count(); ++index)
+        static_cast<AgentPage*>(m_pages->widget(index))->set_suggestions(suggestions);
 }
 
 std::string AcpPane::marked_site() const

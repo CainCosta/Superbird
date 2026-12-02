@@ -437,8 +437,12 @@ void AiModule::follow_current_site()
 
 void AiModule::update_pane_site()
 {
-    if (auto* pane = static_cast<AcpPane*>(m_pane.data()))
-        pane->set_site(site_of_tab(m_window.current_tab()));
+    auto* pane = static_cast<AcpPane*>(m_pane.data());
+    if (!pane)
+        return;
+    auto* tab = m_window.current_tab();
+    pane->set_site(site_of_tab(tab));
+    pane->set_page(tab ? to_std_string(tab->url().to_byte_string()) : std::string {});
 }
 
 void AiModule::follow_site_customizations()

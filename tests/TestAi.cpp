@@ -12,6 +12,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Wire.h>
@@ -983,6 +984,55 @@ static void test_public_web_addresses()
     EXPECT(is_public_web_address("https://cdn-1.example.co.uk/a.js"));
 }
 
+// The AI pane's chips: a site's own on its hosts (and only on Google Search's path), the general three on any other
+// web page, and the tab set on Superbird's own pages.
+static std::string_view site_name(std::string_view url)
+{
+    auto const* entry = site_suggestion_entry_for(url);
+    return entry ? entry->name : std::string_view {};
+}
+
+static void test_site_suggestions()
+{
+    EXPECT(site_name("https://mail.google.com/mail/u/0/#inbox") == "Gmail");
+    EXPECT(site_name("https://docs.google.com/document/d/1") == "Google Docs");
+    EXPECT(site_name("https://www.google.com/search?q=superbird") == "Google Search");
+    EXPECT(site_name("https://google.com/search") == "Google Search");
+    EXPECT(site_name("https://www.google.com/") == "");
+    EXPECT(site_name("https://www.google.com/searchfoo") == "");
+    EXPECT(site_name("https://maps.google.com/search") == "");
+    EXPECT(site_name("HTTPS://WWW.YouTube.com/watch?v=1") == "YouTube");
+    EXPECT(site_name("https://m.youtube.com/") == "YouTube");
+    EXPECT(site_name("https://music.youtube.com/") == "");
+    EXPECT(site_name("https://en.wikipedia.org/wiki/Bird") == "Wikipedia");
+    EXPECT(site_name("https://en.m.wikipedia.org/wiki/Bird") == "Wikipedia");
+    EXPECT(site_name("https://wikipedia.org/") == "Wikipedia");
+    EXPECT(site_name("https://old.reddit.com/r/browsers") == "Reddit");
+    EXPECT(site_name("https://reddit.com/") == "Reddit");
+    EXPECT(site_name("https://notreddit.com/") == "");
+    EXPECT(site_name("https://twitter.com/home") == "X");
+    EXPECT(site_name("https://user:pass@x.com:443/home") == "X");
+    EXPECT(site_name("https://www.amazon.co.uk/dp/1") == "Amazon");
+    EXPECT(site_name("https://aws.amazon.com/") == "");
+    EXPECT(site_name("https://web.whatsapp.com/") == "WhatsApp");
+    EXPECT(site_name("https://github.com./a/b") == "GitHub");
+    EXPECT(site_name("http://github.com") == "GitHub");
+    EXPECT(site_name("ftp://github.com/") == "");
+
+    EXPECT(suggestions_for("https://example.com/")[0] == general_suggestions()[0]);
+    EXPECT(suggestions_for("about:newtab")[0] == browser_page_suggestions()[0]);
+    EXPECT(suggestions_for("file:///Users/me/a.html")[0] == browser_page_suggestions()[0]);
+    EXPECT(suggestions_for("https://www.youtube.com/")[0] == "Hide Shorts and recommendations");
+
+    // Every entry has three chips, short enough to fit the pane's chip row, and a name.
+    for (auto const& entry : site_suggestion_entries()) {
+        EXPECT(!entry.name.empty());
+        EXPECT(!entry.hosts.empty());
+        for (auto chip : entry.suggestions)
+            EXPECT(!chip.empty() && chip.size() <= 40);
+    }
+}
+
 int main()
 {
     test_addresses();
@@ -1017,6 +1067,7 @@ int main()
     test_exact_messages();
     test_identify_app_passes_over_wrappers();
     test_page_inspector_classes();
+    test_site_suggestions();
     std::puts("TestAi: all passed");
     return 0;
 }
