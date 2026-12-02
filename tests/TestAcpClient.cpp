@@ -535,10 +535,14 @@ void test_stays_in_the_mode_that_asks()
     stays.reply(stays.last_id(), R"({"protocolVersion":1})");
     stays.reply(stays.last_id(), R"({"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"bypassPermissions"}]}})");
     stays.client.send_prompt("site", "Hi");
+    auto stays_prompt = stays.last_id();
     stays.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}}})");
     auto mode_back = stays.sent[stays.sent.size() - 2];
     EXPECT(mode_back.string_at("method") == "session/set_mode");
     stays.reply_error(*mode_back.integer_at("id"), -32603, "No");
+    EXPECT(stays.client.state() == AcpClient::State::Failed);
+    // A late answer of the stopped agent leaves it failed, so the pane still ends it.
+    stays.reply_error(stays_prompt, -32000, "Authentication required");
     EXPECT(stays.client.state() == AcpClient::State::Failed);
 }
 

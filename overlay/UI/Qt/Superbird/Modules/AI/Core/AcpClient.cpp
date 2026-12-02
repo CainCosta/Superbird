@@ -52,6 +52,10 @@ void AcpClient::set_state(State state)
 {
     if (m_state == state)
         return;
+    // NB: A failed agent stays failed until it is started again, so no late answer of its own can make it look usable
+    //     before the pane ends it.
+    if (m_state == State::Failed && state != State::Starting)
+        return;
     m_state = state;
     m_events.on_state_changed();
 }
@@ -66,6 +70,7 @@ void AcpClient::set_session_state(Session& session, SessionState state)
 
 void AcpClient::fail(std::string why)
 {
+    m_pending.clear();
     set_state(State::Failed);
     m_events.on_problem({}, why);
 }

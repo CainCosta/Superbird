@@ -1759,6 +1759,12 @@ private:
                 drop_waiting_turn(conversation);
                 conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
             }
+            // NB: A conversation that was loading shows its turns again, with what waited after them, before what
+            //     waited is marked as not going to the agent.
+            if (conversation.loading) {
+                conversation.loading = false;
+                restore_before_load(conversation);
+            }
             conversation.queued.clear();
             conversation.titles.clear();
             conversation.asking.reset();
@@ -1768,10 +1774,6 @@ private:
             conversation.answering = -1;
             conversation.phase = Phase::None;
             conversation.tool_title.clear();
-            if (conversation.loading) {
-                conversation.loading = false;
-                restore_before_load(conversation);
-            }
         }
         m_signing_in = false;
         m_start_timer->stop();
