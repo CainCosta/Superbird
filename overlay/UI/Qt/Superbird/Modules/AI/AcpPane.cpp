@@ -824,7 +824,10 @@ public:
         update_notes();
         refresh();
         // NB: Tool lines show or hide as the setting changes, in what is on screen now too.
-        schedule_render();
+        if (auto shows_tools = AiModule::shows_tool_calls(); shows_tools != m_shows_tools) {
+            m_shows_tools = shows_tools;
+            schedule_render();
+        }
     }
 
     // Takes the interface theme's colors: the orb and its glow take the accent, lighter on a dark ground, where its dots
@@ -1722,7 +1725,7 @@ private:
         m_status->setToolTip(status != m_status->text() ? status : QString {});
         // NB: What the agent may do without asking, for the person who wonders.
         m_stage->setToolTip(AiModule::agents_run_freely()
-                ? QString("%1 works in the AI folder and acts without asking; you see what it does here.").arg(agent_name())
+                ? QString("%1 works in the AI folder and acts without asking.").arg(agent_name())
                 : QString("%1 works in the AI folder, and uses your tabs and the folder's files without asking; it asks before it runs a command or changes files elsewhere.").arg(agent_name()));
         m_stage->orb().set_state(orb);
 
@@ -2290,6 +2293,7 @@ private:
     std::shared_ptr<SiteChats> m_chats;
     std::string m_chats_folder;
     bool m_render_pending { false };
+    bool m_shows_tools { AiModule::shows_tool_calls() };
     // Whether the exchange keeps to the end of the answer, until the person scrolls it.
     bool m_follow_answer { false };
 

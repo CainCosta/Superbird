@@ -417,8 +417,9 @@ void AiModule::open_ai_folder()
 {
     std::string problem;
     if (auto prepared = prepare_ai_folder(problem)) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(prepared->path)));
-        return;
+        if (QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(prepared->path))))
+            return;
+        problem = "Superbird could not show the AI folder " + prepared->path + " in the file manager.";
     }
     QMessageBox::warning(QApplication::activeWindow(), "AI folder", QString::fromStdString(problem));
 }
