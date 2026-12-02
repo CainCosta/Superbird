@@ -54,6 +54,8 @@ static constexpr int TREE_DRAG_AUTO_EXPAND_MS = 400;
 static constexpr int TREE_DETACH_MARGIN_PX = 48;
 static constexpr int TREE_FILTER_BAR_HEIGHT = 34;
 static constexpr int TREE_COLOR_BAR_WIDTH = 3;
+// The gap between a branch line and the leading edge of the child card beside it.
+static constexpr int TREE_CARD_BRANCH_GAP = 2;
 
 QColor branch_color_to_qcolor(BranchColor color)
 {
@@ -322,7 +324,10 @@ QRect TreeTabView::shown_tab_rect(ShownTab const& shown) const
     auto pinned = compute_pinned_layout();
     if (shown.is_pinned)
         return pinned_tile_rect(pinned, shown.index);
-    return tree_row_rect(shown.index, pinned.total_height);
+    auto row_rect = tree_row_rect(shown.index, pinned.total_height);
+    if (shown.index < 0 || shown.index >= static_cast<int>(m_rows.size()))
+        return row_rect;
+    return tab_card_rect(row_rect, m_rows[static_cast<size_t>(shown.index)].depth);
 }
 
 VisibleTreeRow const* TreeTabView::row_for(ShownTab const& shown) const
@@ -578,6 +583,19 @@ QRect TreeTabView::tree_row_rect(int row_index, int pinned_height) const
     return { TREE_ROW_HORIZONTAL_INSET, y, max(0, viewport()->width() - 2 * TREE_ROW_HORIZONTAL_INSET), TREE_ROW_HEIGHT - TREE_ROW_VERTICAL_GAP };
 }
 
+// Like Sidebery's nested tabs (`.Tab[data-lvl]` pads its `.body` in by `lvl * --tabs-indent`), a child tab's card,
+// and so its hover, active and selected backgrounds, starts at the child's own indent. The gutter to its left holds
+// the branch lines, which run just outside the card's leading edge. The collapsed rail has no indent.
+QRect TreeTabView::tab_card_rect(QRect const& row_rect, size_t depth) const
+{
+    if (m_collapsed_rail || depth == 0)
+        return row_rect;
+    auto indent = static_cast<int>(min(depth, TREE_MAX_VISUAL_DEPTH)) * TREE_INDENT_PER_LEVEL + TREE_CARD_BRANCH_GAP;
+    // A very narrow sidebar keeps at least a favicon-wide card rather than inverting the rect.
+    indent = min(indent, max(0, row_rect.width() - TREE_ROW_HEIGHT));
+    return row_rect.adjusted(indent, 0, 0, 0);
+}
+
 QRect TreeTabView::twisty_rect_for_row(QRect const& row_rect, size_t depth) const
 {
     auto clamped_depth = min(depth, TREE_MAX_VISUAL_DEPTH);
@@ -728,22 +746,24 @@ void TreeTabView::paint_tree_row(QPainter& painter, int row_index, QRect const& 
     bool is_hovered = (!m_hover.is_pinned && m_hover.index == row_index);
     bool is_multi_selected = row.is_selected && m_controller.model().selected_count() > 1;
 
-    // 1. Row card background (Sidebery-style active / multi-selected / hovered)
-    paint_sidebery_tab_background(painter, QRectF(row_rect), chrome_palette, is_active, is_hovered, is_multi_selected);
+    // 1. Tab card background (Sidebery-style active / multi-selected / hovered), indented with the tab. The whole
+    //    row, gutter included, still hovers and clicks the tab, as Sidebery's padded `.Tab` does.
+    auto card_rect = tab_card_rect(row_rect, row.depth);
+    paint_sidebery_tab_background(painter, QRectF(card_rect), chrome_palette, is_active, is_hovered, is_multi_selected);
 
-    // A branch color tag shows as a slim bar at the row's leading edge.
+    // A branch color tag shows as a slim bar at the card's leading edge.
     if (row.color != BranchColor::None) {
         auto tag_color = branch_color_to_qcolor(row.color);
         tag_color.setAlphaF(is_active ? 1.0 : 0.85);
         QPainterPath tag_bar;
-        tag_bar.addRoundedRect(QRectF(row_rect.left() + 1, row_rect.top() + 4, TREE_COLOR_BAR_WIDTH, row_rect.height() - 8), 1.5, 1.5);
+        tag_bar.addRoundedRect(QRectF(card_rect.left() + 1, card_rect.top() + 4, TREE_COLOR_BAR_WIDTH, card_rect.height() - 8), 1.5, 1.5);
         painter.fillPath(tag_bar, tag_color);
     }
 
     // Active descendant highlight bar on a collapsed parent
     if (row.collapsed && row.has_active_descendant && !is_active) {
         QPainterPath accent_bar;
-        accent_bar.addRoundedRect(QRectF(row_rect.left() + 1, row_rect.top() + 5, 3, row_rect.height() - 10), 1.5, 1.5);
+        accent_bar.addRoundedRect(QRectF(card_rect.left() + 1, card_rect.top() + 5, 3, card_rect.height() - 10), 1.5, 1.5);
         painter.fillPath(accent_bar, Theme::accent());
     }
 
@@ -908,7 +928,7 @@ void TreeTabView::paint_drop_indicator(QPainter& painter, int pinned_height)
 
     if (m_drop_position == TreeDropPosition::Inside) {
         QPainterPath outline;
-        outline.addRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), TREE_ROW_RADIUS, TREE_ROW_RADIUS);
+        outline.addRoundedRect(QRectF(tab_card_rect(rect, row.depth)).adjusted(1, 1, -1, -1), TREE_ROW_RADIUS, TREE_ROW_RADIUS);
         auto fill = accent;
         fill.setAlphaF(0.14);
         painter.fillPath(outline, fill);
