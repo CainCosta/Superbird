@@ -133,7 +133,7 @@ void SiteCustomizationsPage::received_message(String const& name, JsonValue cons
 {
     auto& store = Store::the();
     if (name == "load"sv) {
-        send_state();
+        send_state({}, true);
     } else if (name == "get"sv) {
         send_item(data);
     } else if (name == "save"sv) {
@@ -192,7 +192,7 @@ static JsonObject describe_item(Item const& item)
     return object;
 }
 
-void SiteCustomizationsPage::send_state(Optional<String> note)
+void SiteCustomizationsPage::send_state(Optional<String> note, bool is_first_load)
 {
     JsonObject state;
     JsonArray items;
@@ -227,7 +227,11 @@ void SiteCustomizationsPage::send_state(Optional<String> note)
         state.set("pending"sv, move(object));
     }
 
-    if (auto draft = SiteCustomizationsModule::take_draft(); draft.has_value()) {
+    auto draft = is_first_load ? SiteCustomizationsModule::take_draft(m_is_private) : Optional<SiteCustomizationsModule::Draft> {};
+    if (draft.has_value() && draft->item.has_value()) {
+        // An item the person chose to edit from the toolbar's popup opens in the editor.
+        state.set("openItem"sv, *draft->item);
+    } else if (draft.has_value()) {
         JsonObject object;
         object.set("kind"sv, draft->is_script ? "script"sv : "theme"sv);
         object.set("site"sv, to_string(draft->site));

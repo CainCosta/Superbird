@@ -17,6 +17,9 @@
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+#    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
+#endif
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/Theme.h>
@@ -283,6 +286,9 @@ void AiModule::on_chrome_style_changed()
 {
     if (m_pane_action)
         m_pane_action->setIcon(create_brain_icon(Ladybird::Theme::chrome(m_window).icon, Ladybird::TOOLBAR_ICON_SIZE));
+    // NB: The pane takes the appearance, color theme and contrast of the chrome, as the toolbar does.
+    if (m_pane)
+        static_cast<AcpPane*>(m_pane.data())->restyle();
 }
 
 bool AiModule::can_show_pane() const
@@ -361,6 +367,15 @@ void AiModule::toggle_pane()
     }
     auto* pane = new AcpPane;
     m_pane = pane;
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    // The top of the pane: the themes and scripts of the current tab's site, which Themes and Scripts keeps up to date.
+    if (auto* site_customizations = static_cast<SiteCustomizationsModule*>(m_window.superbird().module(SiteCustomizationsModule::MODULE_ID))) {
+        pane->set_site_section(site_customizations->create_sidebar_section(*pane, [pane = QPointer(pane)](QString const& host) {
+            if (pane)
+                pane->start_message(QString("Make a theme for %1 that ").arg(host));
+        }));
+    }
+#endif
     m_window.tab_widget().set_page_side_pane(pane, PANE_WIDTH);
     pane->focus_input();
     update_pane_button();

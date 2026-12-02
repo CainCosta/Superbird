@@ -19,9 +19,9 @@
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #include <UI/Qt/Tab.h>
-#include <UI/Qt/Theme.h>
 
 #include <QAction>
 #include <QBoxLayout>
@@ -183,8 +183,10 @@ void SiteCustomizationsModule::set_draft(Optional<Draft> draft)
     s_draft = AK::move(draft);
 }
 
-Optional<SiteCustomizationsModule::Draft> SiteCustomizationsModule::take_draft()
+Optional<SiteCustomizationsModule::Draft> SiteCustomizationsModule::take_draft(bool is_private)
 {
+    if (!s_draft.has_value() || s_draft->is_private != is_private)
+        return {};
     auto draft = AK::move(s_draft);
     s_draft = {};
     return draft;
@@ -221,7 +223,7 @@ void start_draft(bool is_script)
     auto* tab = module ? module->current_web_tab() : nullptr;
     if (!tab)
         return;
-    module->open_page(SiteCustomizationsModule::Draft { .is_script = is_script, .site = to_std(tab->url().to_byte_string()) });
+    module->open_page(SiteCustomizationsModule::Draft { .is_script = is_script, .site = to_std(tab->url().to_byte_string()), .item = {}, .is_private = false });
 }
 
 }
@@ -283,13 +285,28 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
 SiteCustomizationsModule::SiteCustomizationsModule(Ladybird::BrowserWindow& window)
     : m_window(window)
 {
+    // A change from anywhere, here, about:customizations or an AI app, shows in the AI pane's list.
+    m_store_observer_id = Store::the().add_observer([this] { refresh_sidebar_sections(true); });
+
     if (is_enabled())
         install();
 }
 
 SiteCustomizationsModule::~SiteCustomizationsModule()
 {
+    Store::the().remove_observer(m_store_observer_id);
     uninstall();
+    QObject::disconnect(m_favicon_connection);
+    // NB: A section left in a pane that outlives this module no longer calls it.
+    for (auto& section : m_sections) {
+        if (!section)
+            continue;
+        section->on_set_enabled = nullptr;
+        section->on_edit = nullptr;
+        section->on_new_with_ai = nullptr;
+        section->on_manage = nullptr;
+        section->hide();
+    }
 }
 
 bool SiteCustomizationsModule::is_enabled() const
@@ -316,24 +333,25 @@ void SiteCustomizationsModule::uninstall()
 
 void SiteCustomizationsModule::on_enabled_changed(bool enabled)
 {
-    if (enabled)
+    if (enabled) {
         install();
-    else
+    } else {
         uninstall();
+    }
     publish();
+    refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::on_settings_changed()
 {
     publish();
-    for (auto& it : m_tabs)
-        update_action(*it.value);
+    refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::on_chrome_style_changed()
 {
-    for (auto& it : m_tabs)
-        update_action(*it.value);
+    // NB: The site's stand-in icon takes the panel's colors.
+    refresh_sidebar_sections();
 }
 
 SiteCustomizationsModule::TabState* SiteCustomizationsModule::state_for(Ladybird::Tab* tab)
@@ -357,7 +375,7 @@ void SiteCustomizationsModule::attach(Ladybird::Tab& tab)
         state_ref.loaded_connection = QObject::connect(&tab, &Ladybird::Tab::loaded, &m_window, [this, tab = QPointer(&tab)] {
             if (!tab)
                 return;
-            if (auto* state = state_for(tab.data()); state && !state->action)
+            if (auto* state = state_for(tab.data()); state && !state->navigation_listener_id.has_value())
                 attach_view(*state);
         });
     }
@@ -366,23 +384,17 @@ void SiteCustomizationsModule::attach(Ladybird::Tab& tab)
 void SiteCustomizationsModule::attach_view(TabState& state)
 {
     auto* tab = state.tab.data();
-    if (!tab || !tab->is_loaded())
+    if (!tab || !tab->is_loaded() || state.navigation_listener_id.has_value())
         return;
-
-    auto* action = new QAction(tab);
-    action->setVisible(false);
-    QObject::connect(action, &QAction::triggered, tab, [this] { open_page({}); });
-    state.action = action;
-    tab->location_edit().add_page_action(action);
 
     state.navigation_listener_id = tab->view().add_navigation_listener({
         .on_load_start = [this, tab = QPointer(tab)](URL::URL const&) {
             if (!tab)
                 return;
-            if (auto* state = state_for(tab.data())) {
+            if (auto* state = state_for(tab.data()))
                 dismiss_bar(*state);
-                update_action(*state);
-            }
+            if (tab.data() == m_window.current_tab())
+                refresh_sidebar_sections();
         },
         .on_load_finish = [this, tab = QPointer(tab)](URL::URL const&) {
             if (!tab)
@@ -392,7 +404,8 @@ void SiteCustomizationsModule::attach_view(TabState& state)
         },
     });
 
-    update_action(state);
+    if (tab == m_window.current_tab())
+        refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::detach(Ladybird::Tab& tab)
@@ -405,8 +418,6 @@ void SiteCustomizationsModule::detach(Ladybird::Tab& tab)
     dismiss_bar(tab_state);
     if (tab_state.navigation_listener_id.has_value() && tab.is_loaded())
         tab.view().remove_navigation_listener(*tab_state.navigation_listener_id);
-    // NB: Deleting the action takes its button out of the address field.
-    delete tab_state.action.data();
 }
 
 void SiteCustomizationsModule::on_tab_added(Ladybird::Tab& tab)
@@ -430,8 +441,7 @@ void SiteCustomizationsModule::on_active_tab_changed(Ladybird::Tab* tab)
     // NB: Only a normal window's tab, as a script being tried never runs in a private one.
     if (tab && tab->is_loaded() && is_web_page(tab->url()) && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
-    if (auto* state = state_for(tab))
-        update_action(*state);
+    refresh_sidebar_sections();
 }
 
 Ladybird::Tab* SiteCustomizationsModule::current_web_tab() const
@@ -449,35 +459,68 @@ void SiteCustomizationsModule::page_finished_loading(TabState& state)
         return;
     if (is_web_page(tab->url()) && tab == m_window.current_tab() && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
-    update_action(state);
+    if (tab == m_window.current_tab())
+        refresh_sidebar_sections();
     auto address = qstring_from_ak_string(tab->url().to_byte_string());
     if (is_web_page(tab->url()) && kind_of_address(address).has_value())
         offer_install(state, address);
 }
 
-void SiteCustomizationsModule::update_action(TabState& state)
+QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Function<void(QString const& host)> on_new_with_ai)
 {
-    auto* tab = state.tab.data();
-    if (!state.action || !tab)
-        return;
-    auto url = tab->url();
-    auto running = std::vector<Item const*> {};
-    if (is_enabled() && is_web_page(url)) {
-        auto text = url.to_byte_string();
-        auto audience = m_window.is_private() == WebView::IsPrivate::Yes ? Audience::Private : Audience::Normal;
-        running = Store::the().model().active_for(std::string_view { text.characters(), text.length() }, audience, WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION));
+    // NB: Made in its parent, so that showing it never makes a window of its own.
+    auto* section = new SiteCustomizationsSidebarSection(&parent);
+    section->on_set_enabled = [this](int64_t id, bool enabled) {
+        auto const* item = Store::the().model().find(id);
+        auto is_script = item && item->kind == Kind::Script;
+        Store::the().set_enabled(id, enabled);
+        // NB: A theme comes and goes at once, but a script already ran in the page, so the page is loaded again for the
+        //     change to show, as content blocking does when it is switched for a site.
+        if (auto* tab = current_web_tab(); tab && is_script && m_window.is_private() == WebView::IsPrivate::No)
+            tab->view().reload();
+    };
+    section->on_edit = [this](int64_t id) {
+        open_page(Draft { .is_script = false, .site = {}, .item = id, .is_private = false });
+    };
+    section->on_new_with_ai = AK::move(on_new_with_ai);
+    section->on_manage = [this] { open_page({}); };
+    m_sections.append(section);
+    refresh_sidebar_sections();
+    return section;
+}
+
+void SiteCustomizationsModule::refresh_sidebar_sections(bool rows_changed)
+{
+    m_sections.remove_all_matching([](auto const& section) { return !section; });
+
+    auto* tab = m_window.current_tab();
+    if (tab != m_favicon_tab.data()) {
+        QObject::disconnect(m_favicon_connection);
+        m_favicon_tab = tab;
+        // NB: A page's icon comes in after it loads.
+        if (tab)
+            m_favicon_connection = QObject::connect(tab, &Ladybird::Tab::favicon_changed, &m_window, [this] { refresh_sidebar_sections(); });
     }
-    state.action->setIcon(Ladybird::create_chrome_icon(Ladybird::ChromeIcon::SiteSettings, Ladybird::Theme::chrome_palette(m_window)));
-    state.action->setVisible(!running.empty());
-    auto themes = 0, scripts = 0;
-    for (auto const* item : running)
-        (item->kind == Kind::Theme ? themes : scripts)++;
-    QStringList parts;
-    if (themes)
-        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
-    if (scripts)
-        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
-    state.action->setToolTip(QString("Running on this page: %1").arg(parts.join(" and ")));
+    if (m_sections.is_empty())
+        return;
+
+    auto* web_tab = is_enabled() ? current_web_tab() : nullptr;
+    // NB: A change made while no site shows (in about:customizations, say) still reaches the rows when one does.
+    rows_changed = rows_changed || m_section_rows_stale;
+    m_section_rows_stale = rows_changed && !web_tab;
+    SiteCustomizationsSite site {
+        .url = web_tab ? to_std(web_tab->url().to_byte_string()) : std::string {},
+        .host = web_tab ? qstring_from_ak_string(web_tab->url().serialized_host()) : QString {},
+        .favicon = web_tab ? web_tab->favicon() : QIcon {},
+        .is_private = m_window.is_private() == WebView::IsPrivate::Yes,
+        .themes_in_private_windows = WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION),
+    };
+    for (auto& section : m_sections) {
+        // NB: Hidden while the module is off or the tab is not a web page, so the conversation takes the whole pane.
+        section->setVisible(web_tab != nullptr);
+        if (web_tab)
+            section->set_site(site, rows_changed);
+    }
 }
 
 void SiteCustomizationsModule::dismiss_bar(TabState& state)
@@ -530,6 +573,8 @@ void SiteCustomizationsModule::install_current_page()
 void SiteCustomizationsModule::open_page(Optional<Draft> draft)
 {
     auto has_draft = draft.has_value();
+    if (draft.has_value())
+        draft->is_private = m_window.is_private() == WebView::IsPrivate::Yes;
     set_draft(AK::move(draft));
     // An open Themes and Scripts tab of this window is shown and told what changed, rather than a second one opened.
     // NB: Not for a new file, which gets a page of its own, so the file being edited in the open one is not lost.
