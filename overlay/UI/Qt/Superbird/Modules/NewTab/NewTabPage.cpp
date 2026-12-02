@@ -371,6 +371,9 @@ void NewTabPage::open_in_new_tab(JsonValue const& data)
         return;
     if (auto const& scheme = parsed->scheme(); scheme != "http"sv && scheme != "https"sv && scheme != "about"sv && scheme != "file"sv)
         return;
+    // NB: Only a click or key press opens a tab, so the page can't open tabs on its own.
+    if (!consume_user_activation())
+        return;
     if (auto* window = Ladybird::Application::the().active_window_if_any())
         window->new_tab_from_url(*parsed, Web::HTML::ActivateTab::No, Ladybird::BrowserWindow::TabLocation::after_current_tab());
 }

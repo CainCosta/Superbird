@@ -94,6 +94,15 @@ QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Functio
         if (child->is_leaf() && !leaf_child.has_value())
             leaf_child = *child->pane;
     }
+    // A split of splits (a grid's outer one) is found by the first pane further down instead.
+    size_t levels_up = 1;
+    if (!leaf_child.has_value()) {
+        auto const* descendant = &node;
+        for (levels_up = 0; !descendant->is_leaf() && !descendant->children.empty(); ++levels_up)
+            descendant = descendant->children.front().get();
+        if (descendant->is_leaf())
+            leaf_child = *descendant->pane;
+    }
 
     // The splitter learns its size only once it's shown, so the ratios are applied then.
     QTimer::singleShot(0, splitter, [splitter, ratios = node.ratios] {
@@ -105,9 +114,9 @@ QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Functio
             splitter->setSizes(sizes);
     });
 
-    // Only a split with a pane of its own can report its ratios to the layout, which finds splits by their panes.
+    // The layout finds splits by their panes.
     if (leaf_child.has_value()) {
-        QObject::connect(splitter, &QSplitter::splitterMoved, this, [this, splitter, pane = *leaf_child] {
+        QObject::connect(splitter, &QSplitter::splitterMoved, this, [this, splitter, pane = *leaf_child, levels_up] {
             if (!on_ratios_changed)
                 return;
             auto sizes = splitter->sizes();
@@ -119,7 +128,7 @@ QWidget* SplitViewHost::build_node(Split::SplitLayout::Node const& node, Functio
             std::vector<double> ratios;
             for (auto size : sizes)
                 ratios.push_back(size / total);
-            on_ratios_changed(pane, std::move(ratios));
+            on_ratios_changed(pane, levels_up, std::move(ratios));
         });
     }
     return splitter;

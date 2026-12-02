@@ -39,7 +39,8 @@ public:
     Outcome update(int64_t id, std::string source, std::string made_by);
     Outcome restore(int64_t id, int64_t version_id, std::string made_by);
     void set_enabled(int64_t id, bool enabled);
-    void remove(int64_t id);
+    // Words to tell the person when the item is gone only until they quit; empty when it's gone for good.
+    std::string remove(int64_t id);
     Outcome set_libraries(int64_t id, std::vector<std::pair<std::string, std::string>>);
 
     // Runs after every change, whoever made it.
@@ -70,7 +71,7 @@ private:
     Optional<std::string> persist(int64_t id);
     // Adds why a change could not be written to its outcome, so the person is not told it was saved.
     Outcome persisted(Outcome);
-    void forget(int64_t id);
+    std::string forget(int64_t id);
     void notify();
 
     RefPtr<Database::Database> m_database;

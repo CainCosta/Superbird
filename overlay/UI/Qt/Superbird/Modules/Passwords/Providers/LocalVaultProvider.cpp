@@ -433,6 +433,19 @@ void LocalVaultProvider::reveal_secret(std::string_view id, SecretCallback callb
     callback(it->second.secret, {});
 }
 
+// Wipes an item's secrets before its memory is freed.
+static void cleanse_item_secrets(auto& item)
+{
+    cleanse_string(item.secret.password);
+    cleanse_string(item.secret.username);
+    if (item.secret.totp_uri)
+        cleanse_string(*item.secret.totp_uri);
+    if (item.secret.notes)
+        cleanse_string(*item.secret.notes);
+    for (auto& h : item.password_history)
+        cleanse_string(h);
+}
+
 void LocalVaultProvider::create_login(NewLogin const& login, WriteCallback callback)
 {
     if (m_state != ProviderState::Unlocked || m_dek.size() != LocalVaultCrypto::KEY_LENGTH) {
@@ -461,6 +474,7 @@ void LocalVaultProvider::create_login(NewLogin const& login, WriteCallback callb
     item.secret.notes = login.notes;
 
     if (!persist_item(item)) {
+        cleanse_item_secrets(item);
         if (callback)
             callback(std::nullopt, "Failed to encrypt and save login.");
         return;
@@ -518,12 +532,14 @@ void LocalVaultProvider::update_login(std::string_view id, UpdatedLogin const& u
         updated.summary.favorite = *update.favorite;
 
     if (!persist_item(updated)) {
+        cleanse_item_secrets(updated);
         if (callback)
             callback(std::nullopt, "Failed to update encrypted login.");
         return;
     }
 
     auto summary = updated.summary;
+    cleanse_item_secrets(it->second);
     it->second = std::move(updated);
     if (on_changed)
         on_changed();
@@ -540,9 +556,7 @@ bool LocalVaultProvider::delete_login(std::string_view id)
         return false;
     if (!m_store.delete_local_vault_item(id))
         return false;
-    cleanse_string(it->second.secret.password);
-    if (it->second.secret.totp_uri)
-        cleanse_string(*it->second.secret.totp_uri);
+    cleanse_item_secrets(it->second);
     m_items.erase(it);
     if (on_changed)
         on_changed();
@@ -635,16 +649,8 @@ bool LocalVaultProvider::persist_item(DecryptedItem const& item)
 void LocalVaultProvider::clear_decrypted_memory()
 {
     m_dek.clear();
-    for (auto& [_, item] : m_items) {
-        cleanse_string(item.secret.password);
-        cleanse_string(item.secret.username);
-        if (item.secret.totp_uri)
-            cleanse_string(*item.secret.totp_uri);
-        if (item.secret.notes)
-            cleanse_string(*item.secret.notes);
-        for (auto& h : item.password_history)
-            cleanse_string(h);
-    }
+    for (auto& [_, item] : m_items)
+        cleanse_item_secrets(item);
     m_items.clear();
 }
 

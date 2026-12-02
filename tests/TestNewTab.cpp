@@ -217,13 +217,13 @@ static void test_tile_titles_and_scores()
     EXPECT(tiles.size() == 2);
     EXPECT(tiles[0].site == "a.example");
 
-    // A front page's title is used up to 24 bytes, counted in bytes.
+    // A front page's title is used up to 24 characters, so 13 accented letters fit.
     tiles = rank_tiles({ page("https://a.example/", "123456789012345678901234", 3, 0) }, {}, {}, NOW_MS);
     EXPECT(tiles[0].title == "123456789012345678901234");
     tiles = rank_tiles({ page("https://a.example/", "1234567890123456789012345", 3, 0) }, {}, {}, NOW_MS);
     EXPECT(tiles[0].title == "a.example");
     tiles = rank_tiles({ page("https://a.example/", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", 3, 0) }, {}, {}, NOW_MS);
-    EXPECT(tiles[0].title == "a.example");
+    EXPECT(tiles[0].title.size() == 26);
     tiles = rank_tiles({ page("https://a.example/", "", 3, 0) }, {}, {}, NOW_MS);
     EXPECT(tiles[0].title == "a.example");
 

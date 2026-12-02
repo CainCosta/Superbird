@@ -636,9 +636,12 @@ void WorkspacesModule::delete_workspace(Workspaces::WorkspaceId workspace)
         delete_workspace_now(workspace);
         return;
     }
+    // NB: The tabs go where WorkspaceModel::remove_workspace() puts them: the workspace before, or after the first.
+    auto index = m_model.index_of(workspace).value_or(0);
+    auto fallback = to_qstring(m_model.workspaces()[index == 0 ? 1 : index - 1].name);
     auto body = tab_count == 1
-        ? QString("Its tab moves to the next workspace.")
-        : QString("Its %1 tabs move to the next workspace.").arg(tab_count);
+        ? QString("Its tab moves to \u201C%1\u201D.").arg(fallback)
+        : QString("Its %1 tabs move to \u201C%2\u201D.").arg(QString::number(tab_count), fallback);
     ask_to_confirm(m_window, QString("Delete \u201C%1\u201D?").arg(to_qstring(info->name)), body, "Delete Workspace", [this, workspace] {
         delete_workspace_now(workspace);
     });

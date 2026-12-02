@@ -12,6 +12,7 @@
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AiModule.h>
@@ -703,7 +704,7 @@ void AiService::select_tab(Json const& arguments, Done done)
     if (!target.has_value())
         return;
     target->window->tab_widget().set_current_tab(target->tab);
-    done(ToolResult::text("Showing tab " + arguments.string_at("tab_id").value_or("") + "."));
+    done(ToolResult::text("Showing tab " + tab_id_for(*target->tab) + "."));
 }
 
 void AiService::close_tab(Json const& arguments, Done done)
@@ -711,8 +712,9 @@ void AiService::close_tab(Json const& arguments, Done done)
     auto target = resolve_tab(arguments, done);
     if (!target.has_value())
         return;
+    auto tab_id = tab_id_for(*target->tab);
     target->tab->request_close();
-    done(ToolResult::text("Closed tab " + arguments.string_at("tab_id").value_or("") + "."));
+    done(ToolResult::text("Closed tab " + tab_id + "."));
 }
 
 void AiService::navigate(Json const& arguments, std::string const& app_name, Done done)
@@ -1032,11 +1034,7 @@ void AiService::act_on_element(std::string const& tool, Json const& arguments, s
             done(ToolResult::text("Typed into " + ref + "."));
         } else if (tool == "select_option") {
             auto wanted = arguments.string_at("option").value_or("");
-            auto lower = [](std::string text) {
-                for (auto& character : text)
-                    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-                return text;
-            };
+            auto lower = [](std::string const& text) { return ascii_lowercase(text); };
             std::vector<std::string> available;
             std::vector<int64_t> pending(node->child_ids.begin(), node->child_ids.end());
             // NB: Bounded, as a tree whose ids point back up would never end.

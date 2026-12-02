@@ -144,8 +144,10 @@ void SiteCustomizationsPage::received_message(String const& name, JsonValue cons
         if (id.has_value() && enabled.has_value())
             store.set_enabled(*id, *enabled);
     } else if (name == "remove"sv) {
-        if (auto id = number_field(data, "id"sv); id.has_value())
-            store.remove(*id);
+        if (auto id = number_field(data, "id"sv); id.has_value()) {
+            if (auto warning = store.remove(*id); !warning.empty())
+                say(to_string(warning), true);
+        }
     } else if (name == "restore"sv) {
         restore(data);
     } else if (name == "export"sv) {

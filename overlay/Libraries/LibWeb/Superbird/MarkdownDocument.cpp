@@ -462,10 +462,8 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     if (!preview || !source || !name || !download)
         return;
 
-    auto filename = url.basename();
-    if (filename.is_empty())
-        filename = url.serialize().to_byte_string();
-    auto filename_utf16 = Utf16String::from_utf8_with_replacement_character(filename);
+    // NB: Without a file name the bar shows the host, as the JSON and XML viewers do, so no query or token shows.
+    auto filename_utf16 = viewer_file_name(url, "Markdown"sv);
 
     MUST(source->set_text_content(Utf16String::from_utf8(markdown)));
     fill_viewer_bar(*name, *download, url, filename_utf16);

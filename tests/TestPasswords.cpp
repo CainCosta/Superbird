@@ -1079,6 +1079,8 @@ void test_mock_bitwarden_server_e2e()
     assert(dec1->summary.name == "GitHub Personal");
     assert(dec1->secret.username == "alice-gh" && dec1->secret.password == "gh-p@ss-123");
     assert(dec1->summary.has_totp && dec1->secret.totp_uri.value_or("") == "JBSWY3DPEHPK3PXP");
+    // A locked vault's empty key decrypts nothing, rather than a login with empty fields.
+    assert(!BitwardenProtocol::decrypt_cipher(sync.ciphers[0], BitwardenSymmetricKey {}, org_keys, email).has_value());
 
     auto dec2 = BitwardenProtocol::decrypt_cipher(sync.ciphers[1], *unwrapped_uk, org_keys, email);
     assert(dec2.has_value());

@@ -125,8 +125,8 @@ int main()
     EXPECT_HTML("[x]: https://first\n[x]: https://second\n\n[x]\n", "<p><a href=\"https://first\">x</a></p>\n");
 
     // Characterization: pins today's output for HTML blocks, tables, autolinks, emphasis edge cases, reference
-    // definitions and list shapes, so refactors can't change it. Not all of it is CommonMark: an empty item ("*" or "-"
-    // followed by an indented line) makes its list loose here, where CommonMark keeps it tight.
+    // definitions and list shapes, so refactors can't change it. An empty item ("*" or "-" followed by an indented
+    // line) keeps its list tight, as in CommonMark.
     EXPECT_HTML("<pre>\nx\n</PRE>\nafter\n", "<pre>\nx\n</PRE>\n<p>after</p>\n");
     EXPECT_HTML("<!-- c\nmore -->\ntext\n", "<!-- c\nmore -->\n<p>text</p>\n");
     EXPECT_HTML("<SCRIPT>\nlet a;\n</Script>\n# h\n", "<SCRIPT>\nlet a;\n</Script>\n<h1 id=\"h\">h</h1>\n");
@@ -166,8 +166,8 @@ int main()
     EXPECT_HTML("[Foo  Bar]\n\n[foo bar]: /u\n", "<p><a href=\"/u\">Foo  Bar</a></p>\n");
     EXPECT_HTML("[^1]: note\n\n[^1]\n", "<p>[^1]: note</p>\n<p>[^1]</p>\n");
     EXPECT_HTML("[a]: <x y> 'tt'\n\n[a]\n", "<p><a href=\"x%20y\" title=\"tt\">a</a></p>\n");
-    EXPECT_HTML("* a\n*\n* b\n", "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n");
-    EXPECT_HTML("-\n  foo\n", "<ul>\n<li>\n<p>foo</p>\n</li>\n</ul>\n");
+    EXPECT_HTML("* a\n*\n* b\n", "<ul>\n<li>a</li>\n<li></li>\n<li>b</li>\n</ul>\n");
+    EXPECT_HTML("-\n  foo\n", "<ul>\n<li>foo</li>\n</ul>\n");
     EXPECT_HTML("10. ten\n11. eleven\n", "<ol start=\"10\">\n<li>ten</li>\n<li>eleven</li>\n</ol>\n");
     EXPECT_HTML("- a\n - b\n  - c\n", "<ul>\n<li>a</li>\n<li>b</li>\n<li>c</li>\n</ul>\n");
 

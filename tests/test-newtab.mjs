@@ -233,7 +233,12 @@ test("addressFor", () => {
     assert.equal(address("sub.example.co.uk:8443/path"), "https://sub.example.co.uk:8443/path");
     assert.equal(address("readme.md"), "https://readme.md");
     assert.equal(address("main.py"), "https://main.py");
-    assert.equal(address("1.2.3.4"), null);
+    assert.equal(address("1.2.3.4"), "https://1.2.3.4");
+    assert.equal(address("192.168.1.1"), "http://192.168.1.1");
+    assert.equal(address("10.0.0.2:8080/admin"), "http://10.0.0.2:8080/admin");
+    assert.equal(address("010.0.0.1"), null);
+    assert.equal(address("999.1.1.1"), null);
+    assert.equal(address("255.255.255.255"), "https://255.255.255.255");
     assert.equal(address("example.c"), null);
     assert.equal(address("example"), null);
     assert.equal(address("a_b.example"), "https://a_b.example");
@@ -308,6 +313,8 @@ test("keywords for repeated and unlisted engines", () => {
     // An engine the list doesn't have avoids every listed engine's keyword.
     assert.equal(box.run(`keywordFor({ name: "Alpine" })`), "alp");
     assert.equal(box.run(`keywordFor({ name: "Zed" })`), "z");
+    // A name that is also an Object.prototype key is a plain name.
+    assert.equal(box.run(`keywordFor({ name: "constructor" })`), "c");
 });
 
 test("default engine fallbacks", () => {

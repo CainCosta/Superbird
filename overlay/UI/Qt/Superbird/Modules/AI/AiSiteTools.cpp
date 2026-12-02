@@ -634,8 +634,12 @@ void AiService::set_customization_enabled(Json const& arguments, std::string con
     auto apply = [id, enabled, done, shown_source] {
         // NB: The person allowed the file they were shown; if it changed meanwhile, nothing is switched on.
         auto const* now = Store::the().model().find(id);
-        if (!now || (enabled && now->source != shown_source)) {
-            done(ToolResult::error("The script changed while the person was asked, so it was not switched on."));
+        if (!now) {
+            done(ToolResult::error("That theme or script was deleted while the person was asked."));
+            return;
+        }
+        if (enabled && now->source != shown_source) {
+            done(ToolResult::error("It changed while the person was asked, so it was not switched on."));
             return;
         }
         Store::the().set_enabled(id, enabled);
