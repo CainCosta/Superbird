@@ -69,7 +69,6 @@ using namespace Ai;
 
 namespace {
 
-// A one-line label that ends in an ellipsis, with the whole text in its tooltip, when it is wider than its room.
 // How the parts of an answer look, in Qt's rich text. Its text color and size come from the answer around them.
 QString answer_style_sheet(QString const& code_background, QString const& link)
 {
@@ -78,12 +77,14 @@ QString answer_style_sheet(QString const& code_background, QString const& link)
 p { margin-top: 0; margin-bottom: 8px; line-height: 125%; }
 li { margin-bottom: 2px; line-height: 125%; }
 ul, ol { margin-top: 0; margin-bottom: 8px; }
-h1 { font-size: 17px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
-h2 { font-size: 15px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
-h3, h4, h5, h6 { font-size: 14px; font-weight: 600; margin-top: 8px; margin-bottom: 4px; }
-code { font-family: '%1'; font-size: 12px; background-color: %2; }
-pre { font-family: '%1'; font-size: 12px; margin-top: 0; margin-bottom: 0; white-space: pre-wrap; }
+li ul, li ol { margin-bottom: 0; }
+h1 { font-size: 18px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
+h2 { font-size: 16px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
+h3, h4, h5, h6 { font-size: 15px; font-weight: 600; margin-top: 8px; margin-bottom: 4px; }
+code { font-family: '%1'; font-size: 13px; background-color: %2; }
+pre { font-family: '%1'; font-size: 13px; margin-top: 0; margin-bottom: 0; white-space: pre-wrap; }
 table { margin-top: 2px; margin-bottom: 8px; }
+td, th { vertical-align: middle; }
 th { font-weight: 600; }
 blockquote { margin-left: 12px; margin-right: 0; font-style: italic; }
 a { color: %3; text-decoration: none; }
@@ -91,6 +92,7 @@ a { color: %3; text-decoration: none; }
         .arg(mono, code_background, link);
 }
 
+// A one-line label that ends in an ellipsis, with the whole text in its tooltip, when it is wider than its room.
 class ElidedLabel final : public QLabel {
 public:
     ElidedLabel()
@@ -1711,7 +1713,7 @@ private:
             auto streaming = conversation.answering >= 0 && turn == &turns[static_cast<size_t>(conversation.answering)];
             // NB: Text still arriving keeps its line end, which tells a line that ended from one still being written.
             auto answer = chat_markdown_html(to_std(streaming ? turn->answer : turn->answer.trimmed()), streaming, { opaque(panel.control).toStdString(), opaque(panel.separator).toStdString() });
-            html += QString("<div style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:14px;\">%2</div>").arg(opaque(panel.muted), to_qt(answer));
+            html += QString("<div style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:15px;\">%2</div>").arg(opaque(panel.muted), to_qt(answer));
         }
 
         if (waiting)

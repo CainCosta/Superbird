@@ -110,7 +110,9 @@ int main()
     EXPECT_HTML("Hello **wor", true, "<strong>wor</strong>");
     EXPECT_NO_HTML("Hello **wor", true, "**");
     EXPECT_HTML("use `make`", false, "<code>make</code>");
-    EXPECT_HTML("```\nx\n```\n", false, "background-color:#111111;\"><tr><td><pre><code>x\n</code></pre></td></tr></table>");
+    EXPECT_HTML("```\nx\n```\n", false, "background-color:#111111;\"><tr><td><pre><code>x</code></pre></td></tr></table>");
+    EXPECT_HTML("- [x] done\n", false, "<ul style=\"list-style-type:none;\">");
+    EXPECT_HTML("| a |\n|---|\n| 1 |\n", false, "border-style:solid;");
     EXPECT_HTML("| a |\n|---|\n| 1 |\n", false, "border-color:#222222;");
     EXPECT_HTML("- [x] done\n- [ ] not\n", false, "☑ done");
     EXPECT_HTML("- [x] done\n- [ ] not\n", false, "☐ not");

@@ -336,7 +336,12 @@ std::string chat_markdown_html(std::string_view markdown, bool streaming, ChatMa
     replace_all(html, "<input type=\"checkbox\" disabled=\"\" /> ", "☐ ");
     replace_all(html, "<del>", "<s>");
     replace_all(html, "</del>", "</s>");
-    replace_all(html, "<table>", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse; border-color:" + colors.rule + ";\">");
+    // NB: Task boxes stand in for the bullet.
+    replace_all(html, "<ul class=\"contains-task-list\">", "<ul style=\"list-style-type:none;\">");
+    // NB: Without a solid style, Qt draws the border as a bevel, half of which is lost on a light pane.
+    replace_all(html, "<table>", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse; border-style:solid; border-color:" + colors.rule + ";\">");
+    // NB: A code block's last line end would show as an empty line in its box.
+    replace_all(html, "\n</code></pre>", "</code></pre>");
     replace_all(html, "<pre>", "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"8\" style=\"background-color:" + colors.code_background + ";\"><tr><td><pre>");
     replace_all(html, "</pre>", "</pre></td></tr></table>");
     return html;
