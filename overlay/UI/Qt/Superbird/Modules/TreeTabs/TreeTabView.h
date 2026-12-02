@@ -113,6 +113,7 @@ private:
     PinnedLayout compute_pinned_layout() const;
     QRect pinned_tile_rect(PinnedLayout const&, int index) const;
     QRect tree_row_rect(int row_index, int pinned_height) const;
+    QRect tab_card_rect(QRect const& row_rect, size_t depth) const;
     QRect twisty_rect_for_row(QRect const& row_rect, size_t depth) const;
     QRect close_button_rect_for_row(QRect const& row_rect) const;
     QRect audio_button_rect_for_row(QRect const& row_rect, bool has_close_button) const;
