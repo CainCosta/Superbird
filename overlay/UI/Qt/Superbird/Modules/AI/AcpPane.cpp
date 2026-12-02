@@ -1089,10 +1089,18 @@ private:
         }
         if (m_client && m_client->state() == AcpClient::State::Ready && !m_queued.isEmpty()) {
             // Everything sent while the agent was busy goes as one message, in order.
-            auto text = m_queued.join("\n\n");
-            m_queued.clear();
-            m_client->send_prompt(text.toStdString());
-            prompt_sent();
+            // NB: Once this call returns, as the client reports the end of the turn just after it reports Ready; the
+            //     message that waited must not be taken for the turn that ended.
+            QTimer::singleShot(0, this, [this] {
+                if (!m_client || m_client->state() != AcpClient::State::Ready || m_queued.isEmpty())
+                    return;
+                auto text = m_queued.join("\n\n");
+                m_queued.clear();
+                m_client->send_prompt(text.toStdString());
+                prompt_sent();
+                refresh();
+                schedule_render();
+            });
         }
         refresh();
     }

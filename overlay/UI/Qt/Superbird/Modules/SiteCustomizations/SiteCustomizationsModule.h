@@ -139,6 +139,8 @@ private:
     Ladybird::BrowserWindow& m_window;
     HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
     Vector<QPointer<SiteCustomizationsSidebarSection>> m_sections;
+    // The items changed while the sections showed no site, so their rows are made again when they next show one.
+    bool m_section_rows_stale { false };
     // The current tab, whose favicon changes show in the sections.
     QPointer<Ladybird::Tab> m_favicon_tab;
     QMetaObject::Connection m_favicon_connection;

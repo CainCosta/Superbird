@@ -505,6 +505,9 @@ void SiteCustomizationsModule::refresh_sidebar_sections(bool rows_changed)
         return;
 
     auto* web_tab = is_enabled() ? current_web_tab() : nullptr;
+    // NB: A change made while no site shows (in about:customizations, say) still reaches the rows when one does.
+    rows_changed = rows_changed || m_section_rows_stale;
+    m_section_rows_stale = rows_changed && !web_tab;
     SiteCustomizationsSite site {
         .url = web_tab ? to_std(web_tab->url().to_byte_string()) : std::string {},
         .host = web_tab ? qstring_from_ak_string(web_tab->url().serialized_host()) : QString {},
