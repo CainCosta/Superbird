@@ -992,8 +992,9 @@ std::string entries_to_json(std::vector<Entry> const& entries)
 
 namespace {
 
-// Object members are a named struct, not std::pair<std::string, JsonValue>: libstdc++ instantiates the pair while
-// JsonValue is still incomplete and fails to compile (the Linux build), while libc++ on macOS accepts it.
+// Object members are a named struct, not std::pair<std::string, JsonValue>: with clang and libstdc++ (the Linux build)
+// the pair's traits need JsonValue's destructor, which needs the pair again, so it fails on an incomplete type. libc++
+// and g++ accept it. find() is defined after JsonMember because it needs JsonMember complete.
 struct JsonMember;
 
 struct JsonValue {
