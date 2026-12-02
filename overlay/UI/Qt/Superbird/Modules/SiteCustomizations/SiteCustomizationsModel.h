@@ -90,6 +90,8 @@ public:
     std::string entries_json(Audience, bool themes_in_private_windows) const;
     // The enabled items that run on an address.
     std::vector<Item const*> active_for(std::string_view url, Audience, bool themes_in_private_windows) const;
+    // Every item written for an address, switched on or off, for the toolbar's popup to list and switch.
+    std::vector<Item const*> written_for(std::string_view url) const;
 
 private:
     Item* find_mutable(int64_t id);

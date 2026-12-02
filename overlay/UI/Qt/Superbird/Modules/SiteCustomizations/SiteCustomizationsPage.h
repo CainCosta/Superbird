@@ -33,7 +33,9 @@ public:
     static void refresh_open_pages();
 
 private:
-    void send_state(Optional<String> note = {});
+    // A page takes the draft waiting for it only on its first load, so a page already open never takes the one meant
+    // for the new page.
+    void send_state(Optional<String> note = {}, bool is_first_load = false);
     void send_item(JsonValue const&);
     void save(JsonValue const&);
     void install_pending(JsonValue const&);

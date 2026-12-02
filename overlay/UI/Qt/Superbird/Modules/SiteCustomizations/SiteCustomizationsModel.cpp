@@ -195,4 +195,15 @@ std::vector<Item const*> Model::active_for(std::string_view url, Audience audien
     return result;
 }
 
+std::vector<Item const*> Model::written_for(std::string_view url) const
+{
+    std::vector<Item const*> result;
+    for (auto const& item : m_items) {
+        auto parsed = parse(item.kind, item.source);
+        if (parsed.error.empty() && applies(parsed, url))
+            result.push_back(&item);
+    }
+    return result;
+}
+
 }

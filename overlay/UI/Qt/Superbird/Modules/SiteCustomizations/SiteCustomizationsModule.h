@@ -22,6 +22,7 @@
 #include <vector>
 
 class QAction;
+class QToolButton;
 
 namespace Ladybird {
 class BrowserWindow;
@@ -32,9 +33,11 @@ class Tab;
 namespace Superbird {
 
 class ModuleRegistry;
+class SiteCustomizationsPopover;
 
 // Themes and Scripts: the styles and user scripts a person keeps for a site, which run in every normal window, and
-// which they manage in about:customizations. A button in the address field shows where one runs.
+// which they manage in about:customizations. A button on the toolbar, like an extension's, opens a popup listing the ones
+// for the current site, and lights up when one runs there.
 class SiteCustomizationsModule final : public SuperbirdModule {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -64,9 +67,15 @@ public:
     struct Draft {
         bool is_script { false };
         std::string site;
+        // An item to open in the editor instead of a new file, when set.
+        Optional<int64_t> item {};
+        // Set by open_page: only a page of the same kind of window takes the draft, so a private window's address never
+        // reaches a normal window's page.
+        bool is_private { false };
     };
     static void set_draft(Optional<Draft>);
-    static Optional<Draft> take_draft();
+    // The draft for a page that just opened in a window of that kind, if there is one.
+    static Optional<Draft> take_draft(bool is_private);
 
     // A file being tried: it applies to every normal window until it is cleared, and is never saved. When it is an edit
     // of a kept item, `replacing` names the item, which stands aside while the edit is tried.
@@ -95,8 +104,9 @@ public:
     virtual void on_tab_replaced(Ladybird::Tab const& old_tab, Ladybird::Tab& new_tab) override;
     virtual void on_active_tab_changed(Ladybird::Tab*) override;
 
-    // Opens about:customizations, with a new file for the current site if asked.
+    // Opens about:customizations, with a new file for the current site, or an item in the editor, if asked.
     void open_page(Optional<Draft>);
+    void open_popover();
     void install_current_page();
     Ladybird::Tab* current_web_tab() const;
 
@@ -105,7 +115,6 @@ private:
         AK_ALLOC_WITH_KMALLOC;
 
         QPointer<Ladybird::Tab> tab;
-        QPointer<QAction> action;
         Optional<u64> navigation_listener_id;
         QMetaObject::Connection loaded_connection;
         QPointer<Ladybird::NotificationBar> bar;
@@ -119,12 +128,18 @@ private:
     void detach(Ladybird::Tab&);
     TabState* state_for(Ladybird::Tab*);
     void page_finished_loading(TabState&);
-    void update_action(TabState&);
+    void update_toolbar_button();
+    void refresh_popover();
+    void fill_popover();
     void offer_install(TabState&, QString const& address);
     void dismiss_bar(TabState&);
 
     Ladybird::BrowserWindow& m_window;
     HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
+    QPointer<QAction> m_toolbar_action;
+    QPointer<QToolButton> m_toolbar_button;
+    QPointer<SiteCustomizationsPopover> m_popover;
+    size_t m_store_observer_id { 0 };
 };
 
 }
