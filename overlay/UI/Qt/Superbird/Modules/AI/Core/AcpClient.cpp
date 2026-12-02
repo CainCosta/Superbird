@@ -50,8 +50,13 @@ bool acp_agent_keeps_variable(std::string_view name)
         return true;
     // NB: Claude Code's own markers for a session and its children are many and grow with each release, so every
     //     CLAUDE_CODE_ variable is left out but the settings a person sets for themself.
-    static constexpr std::string_view kept_prefixes[] = { "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_", "CLAUDE_CODE_DISABLE_" };
+    static constexpr std::string_view kept_prefixes[] = { "CLAUDE_CODE_SKIP_", "CLAUDE_CODE_DISABLE_" };
     static constexpr std::string_view kept_names[] = {
+        // NB: Only the providers a person picks; Claude Code sets other CLAUDE_CODE_USE_ flags for the children of its
+        //     own runners.
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CODE_SHELL_PREFIX",
         "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
