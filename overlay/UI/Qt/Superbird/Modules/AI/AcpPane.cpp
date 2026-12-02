@@ -66,6 +66,39 @@ using namespace Ai;
 
 namespace {
 
+// A one-line label that ends in an ellipsis, with the whole text in its tooltip, when it is wider than its room.
+class ElidedLabel final : public QLabel {
+public:
+    ElidedLabel()
+    {
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    void set_full_text(QString const& text)
+    {
+        m_full_text = text;
+        update_elided();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        update_elided();
+    }
+
+private:
+    void update_elided()
+    {
+        auto elided = fontMetrics().elidedText(m_full_text, Qt::ElideMiddle, std::max(0, width() - std::max(0, indent())));
+        setText(elided);
+        setToolTip(elided == m_full_text ? QString {} : m_full_text);
+    }
+
+    QString m_full_text;
+};
+
 // How long an agent has to start (fetch its adapter, answer, open a session) before the pane gives up on it. A sign-in
 // the person is doing has no limit; they can cancel it.
 constexpr int START_TIMEOUT_MS = 3 * 60'000;
@@ -922,28 +955,30 @@ private:
     void build_header_tools()
     {
         m_header_tools = new QWidget;
-        auto* tools = new QHBoxLayout(m_header_tools);
+        auto* rows = new QVBoxLayout(m_header_tools);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(0);
+        auto* tools = new QHBoxLayout;
         tools->setContentsMargins(0, 0, 0, 0);
         tools->setSpacing(2);
+        rows->addLayout(tools);
 
-        // The site the conversation belongs to: its icon and name, and while it follows the person, where they are.
+        // The site the conversation belongs to: its icon and name, and while it follows the person, where they are, on
+        // a line of its own under them, which has the width of the header and not only what the buttons leave.
         m_site_icon = new QLabel;
         m_site_icon->setFixedSize(16, 16);
-        tools->addWidget(m_site_icon, 0, Qt::AlignTop);
-        tools->addSpacing(5);
-        auto* names = new QVBoxLayout;
-        names->setContentsMargins(0, 0, 0, 0);
-        names->setSpacing(0);
+        tools->addWidget(m_site_icon);
+        m_site_icon_gap = new QWidget;
+        m_site_icon_gap->setFixedWidth(5);
+        tools->addWidget(m_site_icon_gap);
         m_site_name = new QLabel;
         m_site_name->setObjectName("SuperbirdAiSiteName");
         m_site_name->setTextFormat(Qt::PlainText);
-        m_site_following = new QLabel;
+        m_site_name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        tools->addWidget(m_site_name, 1);
+        m_site_following = new ElidedLabel;
         m_site_following->setObjectName("SuperbirdAiFollowing");
-        m_site_following->setTextFormat(Qt::PlainText);
-        m_site_following->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        names->addWidget(m_site_name);
-        names->addWidget(m_site_following);
-        tools->addLayout(names, 1);
+        rows->addWidget(m_site_following);
 
         m_earlier = new QPushButton;
         m_earlier->setObjectName("SuperbirdAiPill");
@@ -990,6 +1025,9 @@ private:
         auto icon = m_pane.window_hooks().site_icon ? m_pane.window_hooks().site_icon(key) : QIcon {};
         m_site_icon->setPixmap(icon.isNull() ? QPixmap {} : icon.pixmap(QSize(16, 16), devicePixelRatioF()));
         m_site_icon->setVisible(!icon.isNull());
+        m_site_icon_gap->setVisible(!icon.isNull());
+        // NB: The line under the name starts where the name does.
+        m_site_following->setIndent(icon.isNull() ? 0 : 16 + 5);
 
         bool following = !m_follow_site.empty();
         m_follow->setChecked(following);
@@ -1002,7 +1040,7 @@ private:
                                          : QString("Stop following: %1 goes back to its tabs, and you see %2.").arg(home_label, QString::fromStdString(site_label(here))))
                 : QString("Keep this conversation with you while you switch sites"));
         bool away = following && here != m_follow_site;
-        m_site_following->setText(away ? QString("Following you to %1").arg(here == BROWSER_SITE ? QString("Superbird pages") : QString::fromStdString(here)) : QString {});
+        m_site_following->set_full_text(away ? QString("Following you to %1").arg(here == BROWSER_SITE ? QString("Superbird pages") : QString::fromStdString(here)) : QString {});
         m_site_following->setVisible(away);
 
         m_input->setPlaceholderText(away ? QString("Ask about %1 (in %2)").arg(QString::fromStdString(here), home_label)
@@ -1984,7 +2022,8 @@ private:
     QPointer<QWidget> m_header_tools;
     QLabel* m_site_icon { nullptr };
     QLabel* m_site_name { nullptr };
-    QLabel* m_site_following { nullptr };
+    ElidedLabel* m_site_following { nullptr };
+    QWidget* m_site_icon_gap { nullptr };
     QPushButton* m_earlier { nullptr };
     QToolButton* m_follow { nullptr };
     QToolButton* m_new { nullptr };
