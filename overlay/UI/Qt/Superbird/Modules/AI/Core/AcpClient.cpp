@@ -42,6 +42,41 @@ std::vector<std::string> acp_launch_arguments(AcpAgent const& agent)
     return { "npx", "--yes", std::string(agent.package) };
 }
 
+bool acp_agent_keeps_variable(std::string_view name)
+{
+    if (name == "CLAUDECODE" || name == "CLAUDE_PID" || name == "CLAUDE_EFFORT" || name.starts_with("CLAUDE_AGENT_SDK_"))
+        return false;
+    if (!name.starts_with("CLAUDE_CODE_"))
+        return true;
+    // NB: Claude Code's own markers for a session and its children are many and grow with each release, so every
+    //     CLAUDE_CODE_ variable is left out but the settings a person sets for themself.
+    static constexpr std::string_view kept_prefixes[] = { "CLAUDE_CODE_SKIP_", "CLAUDE_CODE_DISABLE_" };
+    static constexpr std::string_view kept_names[] = {
+        // NB: Only the providers a person picks; Claude Code sets other CLAUDE_CODE_USE_ flags for the children of its
+        //     own runners.
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_SHELL_PREFIX",
+        "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+        "CLAUDE_CODE_CLIENT_CERT",
+        "CLAUDE_CODE_CLIENT_KEY",
+        "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+    };
+    for (auto prefix : kept_prefixes) {
+        if (name.starts_with(prefix))
+            return true;
+    }
+    for (auto kept : kept_names) {
+        if (name == kept)
+            return true;
+    }
+    return false;
+}
+
 AcpClient::AcpClient(AcpEvents& events, std::function<void(std::string)> send_line)
     : m_events(events)
     , m_send(std::move(send_line))
@@ -268,6 +303,12 @@ void AcpClient::request_session(Session& session)
     auto options = Json::object();
     options.set("settingSources", Json::array({ Json::string("user") }));
     options.set("allowDangerouslySkipPermissions", Json::boolean(false));
+    // NB: A person who has Remote Control start with every Claude Code session (or a rollout that does it for them)
+    //     would also put each pane conversation on claude.ai, where other Claude sessions can find it and send it work
+    //     meant for them. The pane's conversations stay the pane's own.
+    auto settings = Json::object();
+    settings.set("remoteControlAtStartup", Json::boolean(false));
+    options.set("settings", std::move(settings));
     auto claude_code = Json::object();
     claude_code.set("options", std::move(options));
     auto meta = Json::object();

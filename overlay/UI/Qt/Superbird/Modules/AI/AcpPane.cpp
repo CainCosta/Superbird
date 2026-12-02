@@ -1826,6 +1826,12 @@ private:
         for (auto const& argument : arguments)
             command << QString::fromStdString(argument);
         auto environment = QProcessEnvironment::systemEnvironment();
+        // NB: The pane's agent starts as a session of its own, never as the child of a Claude session Superbird was
+        //     started from.
+        for (auto const& name : environment.keys()) {
+            if (!acp_agent_keeps_variable(name.toStdString()))
+                environment.remove(name);
+        }
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
         m_process->setProcessEnvironment(environment);
         m_process->setWorkingDirectory(QString::fromStdString(folder->path));
