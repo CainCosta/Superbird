@@ -119,9 +119,8 @@ the page by hand:
 
 1. Read the guide first: `site_guide` with topic `make-a-theme` or `make-a-script`.
 2. Try it on the open tab with `try_theme` or `try_script`, check the result with `screenshot`, then `end_try`.
-3. Save it with `save_theme` or `save_script`. A theme takes effect at once; a script is kept switched off until the
-   person switches it on. Either way they can switch it off or restore an earlier version in Themes and Scripts
-   (about:customizations), so tell them what you saved and where.
+3. Save it with `save_theme` or `save_script`. Saving takes effect at once; the person can switch it off or restore
+   an earlier version in Themes and Scripts (about:customizations).
 
 Keep each theme or script to one site and to the least that does the job, and never read, copy or send what the
 person types into forms, their cookies or their tokens.

@@ -521,14 +521,6 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             }
             auto stored = store.set_libraries(outcome.id, std::move(libraries));
             auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
-            // NB: An AI's script runs only once the person has switched it on, having seen it in Themes and Scripts: a
-            //     page the AI read could have told it what to write. A new script is saved off, and one replaced is
-            //     switched off again, as its new code is not what they switched on.
-            if (kind == Sc::Kind::Script) {
-                store.set_enabled(outcome.id, false);
-                done(ToolResult::text("Saved script “" + name + "” with id " + std::to_string(outcome.id) + ", switched off. Tell the person what it does, and that it runs once they switch it on in Themes and Scripts (about:customizations)." + (warning.empty() ? "" : " Note: " + warning)));
-                return;
-            }
             done(ToolResult::text("Saved " + std::string(kind_word(kind)) + " “" + name + "” with id " + std::to_string(outcome.id) + ". The person can switch it off or restore an earlier version in Themes and Scripts." + (warning.empty() ? "" : " Note: " + warning)));
         };
         gather_libraries(parsed.requires_, held, std::move(keep));
@@ -541,8 +533,8 @@ void AiService::save_customization(bool is_script, Json const& arguments, std::s
             return;
         }
     }
-    // NB: Saved without asking: everything an AI keeps shows in Themes and Scripts, where the person switches a script
-    //     on, and can switch anything off or restore an earlier version.
+    // NB: Saved without asking, like a theme: everything an AI keeps shows in Themes and Scripts, where the person can
+    //     switch it off or restore an earlier version.
     save();
 }
 
