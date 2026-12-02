@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <optional>
@@ -95,16 +97,30 @@ inline std::optional<int64_t> parse_duration_seconds(std::string_view value)
     if (unit_end == 0)
         return std::nullopt;
 
-    auto unit = rest.substr(0, unit_end);
-    int64_t multiplier = 0;
-    if (equals_ignore_case(unit, "day") || equals_ignore_case(unit, "days") || equals_ignore_case(unit, "d"))
-        multiplier = 24 * 60 * 60;
-    else if (equals_ignore_case(unit, "hour") || equals_ignore_case(unit, "hours") || equals_ignore_case(unit, "hr") || equals_ignore_case(unit, "hrs") || equals_ignore_case(unit, "h"))
-        multiplier = 60 * 60;
-    else if (equals_ignore_case(unit, "minute") || equals_ignore_case(unit, "minutes") || equals_ignore_case(unit, "min") || equals_ignore_case(unit, "mins") || equals_ignore_case(unit, "m"))
-        multiplier = 60;
-    else
+    struct DurationUnit {
+        std::string_view name;
+        int64_t seconds;
+    };
+    static constexpr std::array<DurationUnit, 13> units { {
+        { "day", 24 * 60 * 60 },
+        { "days", 24 * 60 * 60 },
+        { "d", 24 * 60 * 60 },
+        { "hour", 60 * 60 },
+        { "hours", 60 * 60 },
+        { "hr", 60 * 60 },
+        { "hrs", 60 * 60 },
+        { "h", 60 * 60 },
+        { "minute", 60 },
+        { "minutes", 60 },
+        { "min", 60 },
+        { "mins", 60 },
+        { "m", 60 },
+    } };
+    auto unit_name = rest.substr(0, unit_end);
+    auto const* unit = std::find_if(units.begin(), units.end(), [&](auto const& candidate) { return equals_ignore_case(unit_name, candidate.name); });
+    if (unit == units.end())
         return std::nullopt;
+    int64_t multiplier = unit->seconds;
 
     if (amount > maximum_expiry_seconds / multiplier)
         return maximum_expiry_seconds;
@@ -210,14 +226,7 @@ inline std::vector<std::string> parse_host_list(std::string_view csv)
         lower.reserve(token.size());
         for (unsigned char c : token)
             lower.push_back(static_cast<char>(std::tolower(c)));
-        bool duplicate = false;
-        for (auto const& existing : hosts) {
-            if (existing == lower) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (!duplicate)
+        if (std::find(hosts.begin(), hosts.end(), lower) == hosts.end())
             hosts.push_back(std::move(lower));
     }
     return hosts;
@@ -232,6 +241,32 @@ inline std::string serialize_host_list(std::vector<std::string> const& hosts)
         out.append(hosts[i]);
     }
     return out;
+}
+
+// Returns `hosts` with `host` removed when cosmetic filtering is enabled for it, or appended (if absent) when disabled.
+inline std::vector<std::string> with_cosmetic_filtering_for_host(std::vector<std::string> hosts, std::string const& host, bool enabled)
+{
+    auto it = std::find(hosts.begin(), hosts.end(), host);
+    if (enabled && it != hosts.end())
+        hosts.erase(it);
+    else if (!enabled && it == hosts.end())
+        hosts.push_back(host);
+    return hosts;
+}
+
+inline void append_bundle_list_section(std::string& out, std::string_view id, bool trusted, bool is_hosts_format, std::string_view contents)
+{
+    out.append("!superbird:list id=");
+    out.append(id);
+    out.append(" trust=");
+    out.push_back(trusted ? '1' : '0');
+    out.append(" format=");
+    out.append(is_hosts_format ? "hosts" : "standard");
+    out.append(" bytes=");
+    out.append(std::to_string(contents.size()));
+    out.push_back('\n');
+    out.append(contents);
+    out.push_back('\n');
 }
 
 inline std::string build_bundle_string(
@@ -266,38 +301,14 @@ inline std::string build_bundle_string(
     out.push_back(logger_enabled ? '1' : '0');
     out.push_back('\n');
 
-    for (auto const& list : lists) {
-        auto safe_id = sanitize_header_id(list.id);
-        out.append("!superbird:list id=");
-        out.append(safe_id);
-        out.append(" trust=");
-        out.push_back(list.trusted ? '1' : '0');
-        out.append(" format=");
-        out.append(list.is_hosts_format ? "hosts" : "standard");
-        out.append(" bytes=");
-        out.append(std::to_string(list.contents.size()));
-        out.push_back('\n');
-        out.append(list.contents);
-        out.push_back('\n');
-    }
+    for (auto const& list : lists)
+        append_bundle_list_section(out, sanitize_header_id(list.id), list.trusted, list.is_hosts_format, list.contents);
 
-    if (!custom_filters.empty()) {
-        out.append("!superbird:list id=custom trust=");
-        out.push_back(trust_custom_filters ? '1' : '0');
-        out.append(" format=standard bytes=");
-        out.append(std::to_string(custom_filters.size()));
-        out.push_back('\n');
-        out.append(custom_filters);
-        out.push_back('\n');
-    }
+    if (!custom_filters.empty())
+        append_bundle_list_section(out, "custom", trust_custom_filters, false, custom_filters);
 
-    if (!site_switch_rules.empty()) {
-        out.append("!superbird:list id=site-switches trust=0 format=standard bytes=");
-        out.append(std::to_string(site_switch_rules.size()));
-        out.push_back('\n');
-        out.append(site_switch_rules);
-        out.push_back('\n');
-    }
+    if (!site_switch_rules.empty())
+        append_bundle_list_section(out, "site-switches", false, false, site_switch_rules);
 
     if (!resources_json.empty()) {
         out.append("!superbird:resources bytes=");

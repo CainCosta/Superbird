@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <LibCore/Environment.h>
 #include <LibCore/File.h>
 #include <LibURL/Parser.h>
@@ -74,22 +75,32 @@ static constexpr BuiltInUboList s_ubo_default_lists[] = {
     },
 };
 
+namespace Format = ::Superbird::ContentBlockingFormat;
+
+static std::string_view to_std(StringView view)
+{
+    return { view.characters_without_null_termination(), view.length() };
+}
+
+static std::string_view to_std(ReadonlyBytes bytes)
+{
+    return { reinterpret_cast<char const*>(bytes.data()), bytes.size() };
+}
+
+static bool is_default_enabled_easylist_identifier(StringView identifier)
+{
+    return identifier == "easyList"sv || identifier == "easyPrivacy"sv;
+}
+
 void register_default_lists(Vector<ContentBlockerList>& lists)
 {
     for (auto& list : lists) {
-        if (list.identifier == "easyList"sv || list.identifier == "easyPrivacy"sv)
+        if (is_default_enabled_easylist_identifier(list.identifier))
             list.enabled = true;
     }
 
     for (auto const& def : s_ubo_default_lists) {
-        bool already_present = false;
-        for (auto const& existing : lists) {
-            if (existing.identifier == def.identifier) {
-                already_present = true;
-                break;
-            }
-        }
-        if (already_present)
+        if (any_of(lists, [&](auto const& existing) { return existing.identifier == def.identifier; }))
             continue;
 
         lists.append({
@@ -140,48 +151,32 @@ bool logger_enabled(Settings const& settings)
     return module_option_value(settings, option_enable_logger).value_or("false"sv) == "true"sv;
 }
 
+static std::vector<std::string> no_cosmetic_hosts(Settings const& settings)
+{
+    return Format::parse_host_list(to_std(module_option_value(settings, option_no_cosmetic_sites).value_or(""sv)));
+}
+
 bool is_cosmetic_filtering_enabled_for_host(Settings const& settings, StringView host)
 {
     if (host.is_empty())
         return true;
-    auto csv = module_option_value(settings, option_no_cosmetic_sites).value_or(""sv);
-    if (csv.is_empty())
+    auto hosts = no_cosmetic_hosts(settings);
+    if (hosts.empty())
         return true;
-    auto hosts = ::Superbird::ContentBlockingFormat::parse_host_list({ csv.characters_without_null_termination(), csv.length() });
-    auto target = ::Superbird::ContentBlockingFormat::parse_host_list({ host.characters_without_null_termination(), host.length() });
+    auto target = Format::parse_host_list(to_std(host));
     if (target.empty())
         return true;
-    for (auto const& disabled : hosts) {
-        if (disabled == target.front())
-            return false;
-    }
-    return true;
+    return !any_of(hosts, [&](auto const& disabled) { return disabled == target.front(); });
 }
 
 void set_cosmetic_filtering_enabled_for_host(Settings& settings, StringView host, bool enabled)
 {
-    auto target = ::Superbird::ContentBlockingFormat::parse_host_list({ host.characters_without_null_termination(), host.length() });
+    auto target = Format::parse_host_list(to_std(host));
     if (target.empty())
         return;
-    auto csv = module_option_value(settings, option_no_cosmetic_sites).value_or(""sv);
-    auto hosts = ::Superbird::ContentBlockingFormat::parse_host_list({ csv.characters_without_null_termination(), csv.length() });
 
-    std::vector<std::string> updated;
-    updated.reserve(hosts.size() + 1);
-    bool found = false;
-    for (auto const& existing : hosts) {
-        if (existing == target.front()) {
-            found = true;
-            if (!enabled)
-                updated.push_back(existing);
-        } else {
-            updated.push_back(existing);
-        }
-    }
-    if (!enabled && !found)
-        updated.push_back(target.front());
-
-    auto serialized = ::Superbird::ContentBlockingFormat::serialize_host_list(updated);
+    auto updated = Format::with_cosmetic_filtering_for_host(no_cosmetic_hosts(settings), target.front(), enabled);
+    auto serialized = Format::serialize_host_list(updated);
     settings.set_superbird_module_option(
         MUST(String::from_utf8(module_id)),
         MUST(String::from_utf8(option_no_cosmetic_sites)),
@@ -192,36 +187,31 @@ String site_switch_rules(Settings const& settings)
 {
     if (!is_ubo_mode_enabled(settings))
         return {};
-    auto csv = module_option_value(settings, option_no_cosmetic_sites).value_or(""sv);
-    if (csv.is_empty())
+    auto hosts = no_cosmetic_hosts(settings);
+    if (hosts.empty())
         return {};
-    auto hosts = ::Superbird::ContentBlockingFormat::parse_host_list({ csv.characters_without_null_termination(), csv.length() });
-    auto rules = ::Superbird::ContentBlockingFormat::build_site_switches_rules(hosts);
+    auto rules = Format::build_site_switches_rules(hosts);
     return MUST(String::from_utf8(StringView { rules.data(), rules.size() }));
 }
 
 bool is_trusted_list_identifier(StringView identifier)
 {
-    return ::Superbird::ContentBlockingFormat::is_trusted_list_id({ identifier.characters_without_null_termination(), identifier.length() });
+    return Format::is_trusted_list_id(to_std(identifier));
 }
 
 bool is_ubo_only_list_identifier(StringView identifier)
 {
-    return ::Superbird::ContentBlockingFormat::is_ubo_only_list_id({ identifier.characters_without_null_termination(), identifier.length() });
+    return Format::is_ubo_only_list_id(to_std(identifier));
 }
 
 bool is_default_enabled_list_identifier(StringView identifier)
 {
-    if (identifier == "easyList"sv || identifier == "easyPrivacy"sv)
-        return true;
-    return is_ubo_only_list_identifier(identifier);
+    return is_default_enabled_easylist_identifier(identifier) || is_ubo_only_list_identifier(identifier);
 }
 
 i64 parse_list_expiry_seconds(ReadonlyBytes header_bytes, StringView identifier)
 {
-    return ::Superbird::ContentBlockingFormat::parse_list_expiry_seconds(
-        { reinterpret_cast<char const*>(header_bytes.data()), header_bytes.size() },
-        { identifier.characters_without_null_termination(), identifier.length() });
+    return Format::parse_list_expiry_seconds(to_std(header_bytes), to_std(identifier));
 }
 
 i64 list_expiry_seconds_for_file(ByteString const& path, StringView identifier)
@@ -257,25 +247,24 @@ ErrorOr<ByteBuffer> build_bundle(
     StringView site_switches_rules,
     bool logger_enabled)
 {
-    std::vector<::Superbird::ContentBlockingFormat::ListEntry> entries;
+    std::vector<Format::ListEntry> entries;
     entries.reserve(lists.size());
     for (auto const& list : lists) {
-        auto id_view = list.id.bytes_as_string_view();
         entries.push_back({
-            .id = std::string(id_view.characters_without_null_termination(), id_view.length()),
+            .id = std::string(to_std(list.id.bytes_as_string_view())),
             .trusted = list.trusted,
             .is_hosts_format = list.is_hosts_format,
-            .contents = { reinterpret_cast<char const*>(list.contents.data()), list.contents.size() },
+            .contents = to_std(list.contents.bytes()),
         });
     }
 
-    auto out = ::Superbird::ContentBlockingFormat::build_bundle_string(
+    auto out = Format::build_bundle_string(
         ubo_mode,
         entries,
-        { custom_filters.characters_without_null_termination(), custom_filters.length() },
+        to_std(custom_filters),
         trust_custom_filters,
-        { reinterpret_cast<char const*>(resources_json.data()), resources_json.size() },
-        { site_switches_rules.characters_without_null_termination(), site_switches_rules.length() },
+        to_std(resources_json),
+        to_std(site_switches_rules),
         logger_enabled);
 
     if (out.empty())

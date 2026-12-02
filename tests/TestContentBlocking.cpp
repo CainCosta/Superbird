@@ -127,6 +127,85 @@ void test_module_info_and_settings_schema()
     assert(schema.find("uBlock Origin") == std::string::npos);
 }
 
+void test_characterize_format_helpers()
+{
+    // Duration units, case and spacing.
+    assert(parse_duration_seconds("2 Days") == 2 * 86400);
+    assert(parse_duration_seconds("3d") == 3 * 86400);
+    assert(parse_duration_seconds(" 5 HRS ") == 5 * 3600);
+    assert(parse_duration_seconds("2hr") == 2 * 3600);
+    assert(parse_duration_seconds("1 hour") == 3600);
+    assert(parse_duration_seconds("120 mins") == 120 * 60);
+    assert(parse_duration_seconds("61m") == 61 * 60);
+    assert(parse_duration_seconds("10 min") == minimum_expiry_seconds);
+    assert(parse_duration_seconds("4 days (update frequency)") == 4 * 86400);
+    assert(parse_duration_seconds("4 weeks") == std::nullopt);
+    assert(parse_duration_seconds("4") == std::nullopt);
+    assert(parse_duration_seconds("days") == std::nullopt);
+    assert(parse_duration_seconds("") == std::nullopt);
+    assert(parse_duration_seconds("0 days") == std::nullopt);
+    assert(parse_duration_seconds("15 days") == maximum_expiry_seconds);
+    assert(parse_duration_seconds("20161 minutes") == maximum_expiry_seconds);
+    assert(parse_duration_seconds("20160 minutes") == maximum_expiry_seconds);
+    assert(parse_duration_seconds("99999999999999999999999 m") == maximum_expiry_seconds);
+
+    // Expiry header scanning details.
+    assert(parse_list_expiry_seconds("!Expires:2 hours\n") == 2 * 3600);
+    assert(parse_list_expiry_seconds("! expires: 2 hours\n") == 2 * 3600);
+    assert(parse_list_expiry_seconds("! Expires:\n") == default_expiry_seconds);
+    assert(parse_list_expiry_seconds("\n\n! Title\n! Expires: 3 hours\n") == 3 * 3600);
+    assert(parse_list_expiry_seconds("! Expires: bad\n! Expires: 7 hours\n", "uboQuickFixes") == 7 * 3600);
+    std::string long_header(2040, '!');
+    long_header.append("\n! Expires: 2 hours\n");
+    assert(parse_list_expiry_seconds(long_header) == default_expiry_seconds);
+
+    // Header ids.
+    assert(sanitize_header_id("") == "list");
+    assert(sanitize_header_id("a.b-c_d9") == "a.b-c_d9");
+    assert(sanitize_header_id("a=b c") == "a_b_c");
+
+    // Host lists and site switches.
+    assert(parse_host_list("").empty());
+    assert(parse_host_list(" , ,").empty());
+    assert((parse_host_list("B.test,a.test,b.TEST") == std::vector<std::string> { "b.test", "a.test" }));
+    assert(serialize_host_list({}) == "");
+    assert(serialize_host_list({ "x" }) == "x");
+    using Hosts = std::vector<std::string>;
+    assert((with_cosmetic_filtering_for_host({ "a", "b" }, "c", false) == Hosts { "a", "b", "c" }));
+    assert((with_cosmetic_filtering_for_host({ "a", "b" }, "a", false) == Hosts { "a", "b" }));
+    assert((with_cosmetic_filtering_for_host({ "a", "b" }, "a", true) == Hosts { "b" }));
+    assert((with_cosmetic_filtering_for_host({ "a", "b" }, "c", true) == Hosts { "a", "b" }));
+    assert(build_site_switches_rules({}) == "");
+    assert(build_site_switches_rules({ " [::1]:8080 ", "", "a_b.test", "ok-1.test" }) == "@@||[::1]:8080^$elemhide,generichide\n@@||ok-1.test^$elemhide,generichide\n");
+}
+
+void test_characterize_exact_bundle_bytes()
+{
+    std::vector<ListEntry> lists = {
+        { .id = "", .trusted = true, .is_hosts_format = false, .contents = "" },
+        { .id = "peterLowe", .trusted = false, .is_hosts_format = true, .contents = "0.0.0.0 a" },
+    };
+    auto bundle = build_bundle_string(true, lists, "##.c", true, "[]", "@@||h^$elemhide,generichide\n", true);
+    assert(bundle
+        == "!superbird:meta version=1 mode=ubo logger=1\n"
+           "!superbird:list id=list trust=1 format=standard bytes=0\n\n"
+           "!superbird:list id=peterLowe trust=0 format=hosts bytes=9\n0.0.0.0 a\n"
+           "!superbird:list id=custom trust=1 format=standard bytes=4\n##.c\n"
+           "!superbird:list id=site-switches trust=0 format=standard bytes=28\n@@||h^$elemhide,generichide\n\n"
+           "!superbird:resources bytes=2\n[]\n"
+           "!superbird:end\n");
+
+    // An empty list entry still produces a bundle; only resources or switches also do.
+    assert(!build_bundle_string(true, { { .id = "x", .contents = "" } }, "", false).empty());
+    assert(build_bundle_string(true, {}, "", false, "[]") == "!superbird:meta version=1 mode=ubo logger=0\n!superbird:resources bytes=2\n[]\n!superbird:end\n");
+    assert(build_bundle_string(true, {}, "", false, "", "s") == "!superbird:meta version=1 mode=ubo logger=0\n!superbird:list id=site-switches trust=0 format=standard bytes=1\ns\n!superbird:end\n");
+
+    // Default mode keeps list order, ignores trust, resources, switches and logger.
+    auto plain = build_bundle_string(false, { { .id = "a", .contents = "A" }, { .id = "urlhaus", .contents = "U" }, { .id = "b", .contents = "B" } }, "C", true, "[]", "s", true);
+    assert(plain == "A\nB\nC\n");
+    assert(build_bundle_string(false, { { .id = "a", .contents = "" } }, "", false) == "\n");
+}
+
 }
 
 int main()
@@ -135,6 +214,8 @@ int main()
     test_trust_and_ubo_list_classification();
     test_bundle_serialization_ubo_and_default_modes();
     test_module_info_and_settings_schema();
+    test_characterize_format_helpers();
+    test_characterize_exact_bundle_bytes();
     std::cout << "TestContentBlocking: all assertions passed\n";
     return 0;
 }
