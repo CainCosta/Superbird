@@ -992,23 +992,34 @@ std::string entries_to_json(std::vector<Entry> const& entries)
 
 namespace {
 
+// Object members are a named struct, not std::pair<std::string, JsonValue>: libstdc++ instantiates the pair while
+// JsonValue is still incomplete and fails to compile (the Linux build), while libc++ on macOS accepts it.
+struct JsonMember;
+
 struct JsonValue {
     enum class Type { Null, Bool, Number, String, Array, Object } type { Type::Null };
     bool boolean { false };
     double number { 0 };
     std::string string;
     std::vector<JsonValue> array;
-    std::vector<std::pair<std::string, JsonValue>> object;
+    std::vector<JsonMember> object;
 
-    JsonValue const* find(std::string_view key) const
-    {
-        for (auto const& member : object) {
-            if (member.first == key)
-                return &member.second;
-        }
-        return nullptr;
-    }
+    JsonValue const* find(std::string_view key) const;
 };
+
+struct JsonMember {
+    std::string key;
+    JsonValue value;
+};
+
+JsonValue const* JsonValue::find(std::string_view key) const
+{
+    for (auto const& member : object) {
+        if (member.key == key)
+            return &member.value;
+    }
+    return nullptr;
+}
 
 class JsonReader {
 public:
@@ -1168,7 +1179,7 @@ private:
                 JsonValue member;
                 if (!value_at(member, depth + 1))
                     return false;
-                value.object.emplace_back(std::move(key), std::move(member));
+                value.object.push_back({ std::move(key), std::move(member) });
                 skip_space();
                 if (m_i >= m_text.size())
                     return false;
