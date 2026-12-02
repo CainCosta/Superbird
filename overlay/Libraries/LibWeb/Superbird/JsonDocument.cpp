@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/StringBuilder.h>
 #include <AK/StringView.h>
 #include <AK/Utf16String.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
@@ -14,7 +13,6 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/DocumentFragment.h>
 #include <LibWeb/DOM/Element.h>
-#include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/HTML/BrowsingContext.h>
@@ -23,7 +21,6 @@
 #include <LibWeb/HTML/Parser/HTMLParser.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
-#include <LibWeb/Namespace.h>
 #include <LibWeb/Superbird/JsonDocument.h>
 #include <LibWeb/Superbird/JsonView.h>
 #include <LibWeb/Superbird/ViewerPage.h>
@@ -113,12 +110,9 @@ constexpr auto page_shell = u""
                             "</main>"
                             "</body></html>"sv;
 
-void add_note(DOM::Document& document, DOM::Element& section, Utf16View text, bool is_error)
+void add_note(DOM::Element& section, Utf16View text, bool is_error)
 {
-    auto note = MUST(DOM::create_element(document, "p"_utf16_fly_string, Namespace::HTML));
-    note->set_attribute_value("class"_utf16_fly_string, is_error ? u"sbj-note sbj-error"_utf16 : u"sbj-note"_utf16);
-    MUST(note->set_text_content(Utf16String::from_utf16(text)));
-    section.insert_before(note, section.first_child());
+    add_viewer_note(section, Utf16String::from_utf16(text), is_error ? u"sbj-note sbj-error"_utf16 : u"sbj-note"_utf16);
 }
 
 void build_page(DOM::Document& document, String const& json, URL::URL const& url)
@@ -138,29 +132,12 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     if (!tree || !pretty_section || !pretty || !raw_section || !raw || !name || !download)
         return;
 
-    auto filename = url.basename();
-    // A URL with no file name (an API's root, say) is named for its host, so a query or a token in it isn't shown.
-    if (filename.is_empty())
-        filename = url.serialized_host();
-    if (filename.is_empty())
-        filename = "JSON"sv;
-    auto filename_utf16 = Utf16String::from_utf8_with_replacement_character(filename);
-    MUST(name->set_text_content(filename_utf16));
-    MUST(document.set_title(filename_utf16));
+    auto filename = viewer_file_name(url, "JSON"sv);
+    MUST(document.set_title(filename));
     MUST(raw->set_text_content(Utf16String::from_utf8(json)));
+    fill_viewer_bar(*name, *download, url, filename);
 
-    // A local file is already on disk, so it only gets a download link when it came from the web.
-    if (url.scheme() == "file"sv) {
-        download->remove();
-    } else {
-        download->set_attribute_value("href"_utf16_fly_string, Utf16String::from_utf8(url.serialize()));
-        download->set_attribute_value("download"_utf16_fly_string, filename_utf16);
-    }
-
-    auto select = [&](Utf16View id) {
-        if (auto tab = document.get_element_by_id(id))
-            tab->set_attribute_value("checked"_utf16_fly_string, Utf16String {});
-    };
+    auto select = [&](Utf16View id) { select_viewer_tab(document, id); };
 
     auto json_view = json.bytes_as_string_view();
     bool build_tree = json_view.length() <= max_tree_source_size;
@@ -196,9 +173,9 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
             message = u"This JSON is too big to lay out, so it's shown as it came."sv;
             break;
         }
-        add_note(document, *tree, message, is_error);
-        add_note(document, *pretty_section, message, is_error);
-        add_note(document, *raw_section, message, is_error);
+        add_note(*tree, message, is_error);
+        add_note(*pretty_section, message, is_error);
+        add_note(*raw_section, message, is_error);
         select(u"superbird-json-show-raw"sv);
         return;
     }
@@ -208,8 +185,8 @@ void build_page(DOM::Document& document, String const& json, URL::URL const& url
     if (!build_tree) {
         // The note goes on the formatted view too, since that's the one the page opens on.
         constexpr auto message = u"This file is too big for the tree. The formatted view shows all of it."sv;
-        add_note(document, *tree, message, false);
-        add_note(document, *pretty_section, message, false);
+        add_note(*tree, message, false);
+        add_note(*pretty_section, message, false);
         select(u"superbird-json-show-pretty"sv);
         return;
     }

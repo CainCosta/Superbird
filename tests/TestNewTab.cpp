@@ -12,12 +12,12 @@
 
 using namespace Superbird::NewTab;
 
-#define EXPECT(cond)                                                               \
-    do {                                                                           \
-        if (!(cond)) {                                                             \
+#define EXPECT(cond)                                                                \
+    do {                                                                            \
+        if (!(cond)) {                                                              \
             std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            std::exit(1);                                                          \
-        }                                                                          \
+            std::exit(1);                                                           \
+        }                                                                           \
     } while (0)
 
 static constexpr int64_t DAY_MS = 86'400'000;
@@ -139,6 +139,122 @@ static void test_limit_and_non_web_pages()
     EXPECT(rank_tiles(history, {}, {}, NOW_MS, 8).size() == 8);
 }
 
+// Characterization tests: they pin how ranking behaves today, edge cases included.
+
+static void test_display_name_is_the_site()
+{
+    EXPECT(display_name_for_site("github.com") == "github.com");
+    EXPECT(display_name_for_site("") == "");
+}
+
+static void test_site_for_url_edge_cases()
+{
+    EXPECT(site_for_url("HTTPS://WWW.Example.COM") == "example.com");
+    EXPECT(site_for_url("https://www.") == "www");
+    EXPECT(site_for_url("https://www.x/") == "x");
+    EXPECT(site_for_url("https://example.com...") == "example.com");
+    EXPECT(site_for_url("https://example.com?q=1") == "example.com");
+    EXPECT(site_for_url("https://example.com#top") == "example.com");
+    EXPECT(site_for_url("https://[::1") == "[::1");
+    EXPECT(site_for_url("https://user@:80/") == std::nullopt);
+    EXPECT(!site_for_url("ftp://example.com/").has_value());
+    EXPECT(!site_for_url("example.com").has_value());
+    EXPECT(!site_for_url("").has_value());
+}
+
+static void test_pinned_favicon_prefers_exact_page()
+{
+    std::vector<HistoryPage> history {
+        page("https://site.example/other", "Other", 1, 0),
+        page("https://site.example/inbox", "Inbox", 1, 0),
+        page("https://site.example/third", "Third", 1, 0),
+    };
+    history[0].favicon_index = 0;
+    history[1].favicon_index = 1;
+    history[2].favicon_index = 2;
+    auto tiles = rank_tiles(history, { { "https://site.example/inbox", "Inbox" } }, {}, NOW_MS);
+    EXPECT(tiles.size() == 1);
+    EXPECT(tiles[0].favicon_index == std::optional<size_t> { 1 });
+
+    // Without an exact match, the first page of the site with a favicon lends it.
+    history[1].favicon_index = {};
+    tiles = rank_tiles(history, { { "https://site.example/inbox", "Inbox" } }, {}, NOW_MS);
+    EXPECT(tiles[0].favicon_index == std::optional<size_t> { 0 });
+
+    // An exact match without a favicon doesn't stop the search.
+    history[0].favicon_index = {};
+    tiles = rank_tiles(history, { { "https://site.example/inbox", "Inbox" } }, {}, NOW_MS);
+    EXPECT(tiles[0].favicon_index == std::optional<size_t> { 2 });
+}
+
+static void test_pins_without_a_site()
+{
+    // A pin that isn't a web address keeps its url as the title and takes no site.
+    std::vector<PinnedSite> pinned { { "about:blank", "" }, { "about:blank", "Again" }, { "https://a.example/x", "A1" }, { "https://a.example/y", "A2" } };
+    auto tiles = rank_tiles({ page("https://a.example/", "A", 5, 0) }, pinned, {}, NOW_MS);
+    EXPECT(tiles.size() == 3);
+    EXPECT(tiles[0].title == "about:blank");
+    EXPECT(tiles[0].site.empty());
+    EXPECT(!tiles[0].favicon_index.has_value());
+    // A second pin of the same address is dropped; a second page of a pinned site is kept.
+    EXPECT(tiles[1].url == "https://a.example/x");
+    EXPECT(tiles[2].url == "https://a.example/y");
+}
+
+static void test_pins_of_hidden_sites_still_show_and_fill_the_limit()
+{
+    std::vector<PinnedSite> pinned { { "https://hidden.example/", "Hidden" }, { "https://b.example/", "B" }, { "https://c.example/", "C" } };
+    auto tiles = rank_tiles({ page("https://d.example/", "D", 5, 0) }, pinned, { "hidden.example" }, NOW_MS, 2);
+    EXPECT(tiles.size() == 2);
+    EXPECT(tiles[0].site == "hidden.example");
+    EXPECT(tiles[1].site == "b.example");
+}
+
+static void test_tile_titles_and_scores()
+{
+    // Equal scores order by site name.
+    auto tiles = rank_tiles({ page("https://b.example/", "B", 3, 0), page("https://a.example/", "A", 3, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles.size() == 2);
+    EXPECT(tiles[0].site == "a.example");
+
+    // A front page's title is used up to 24 bytes, counted in bytes.
+    tiles = rank_tiles({ page("https://a.example/", "123456789012345678901234", 3, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].title == "123456789012345678901234");
+    tiles = rank_tiles({ page("https://a.example/", "1234567890123456789012345", 3, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].title == "a.example");
+    tiles = rank_tiles({ page("https://a.example/", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", 3, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].title == "a.example");
+    tiles = rank_tiles({ page("https://a.example/", "", 3, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].title == "a.example");
+
+    // A front page can carry a query or a fragment without a slash.
+    tiles = rank_tiles({ page("https://a.example/deep", "Deep", 9, 0), page("https://a.example?x=1", "Q", 1, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].url == "https://a.example?x=1");
+    tiles = rank_tiles({ page("https://a.example/deep", "Deep", 9, 0), page("https://a.example/?x=1", "Q", 1, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles[0].url == "https://a.example/deep");
+
+    // A tile takes its page's favicon, or else the first one its site has in history.
+    std::vector<HistoryPage> history { page("https://a.example/deep", "Deep", 1, 0), page("https://a.example/", "A", 1, 0) };
+    history[0].favicon_index = 7;
+    tiles = rank_tiles(history, {}, {}, NOW_MS);
+    EXPECT(tiles[0].url == "https://a.example/");
+    EXPECT(tiles[0].favicon_index == std::optional<size_t> { 7 });
+    history[1].favicon_index = 3;
+    tiles = rank_tiles(history, {}, {}, NOW_MS);
+    EXPECT(tiles[0].favicon_index == std::optional<size_t> { 3 });
+
+    // A page with no score still shows for its recent visit, until that fades to nothing.
+    tiles = rank_tiles({ page("https://zero.example/", "Z", 0, 0, 1) }, {}, {}, NOW_MS);
+    EXPECT(tiles.size() == 1);
+    tiles = rank_tiles({ page("https://zero.example/", "Z", 0, 0, 100000) }, {}, {}, NOW_MS);
+    EXPECT(tiles.empty());
+    // A negative score (a broken history row) leaves the site out.
+    tiles = rank_tiles({ page("https://neg.example/", "N", -5, 0) }, {}, {}, NOW_MS);
+    EXPECT(tiles.empty());
+    EXPECT(rank_tiles({}, {}, {}, NOW_MS, 0).empty());
+    EXPECT(rank_tiles({ page("https://a.example/", "A", 1, 0) }, { { "https://p.example/", "P" } }, {}, NOW_MS, 0).empty());
+}
+
 int main()
 {
     test_site_for_url();
@@ -148,6 +264,12 @@ int main()
     test_picks_the_front_page_visited_most();
     test_pins_come_first_and_hidden_sites_stay_out();
     test_limit_and_non_web_pages();
+    test_display_name_is_the_site();
+    test_site_for_url_edge_cases();
+    test_pinned_favicon_prefers_exact_page();
+    test_pins_without_a_site();
+    test_pins_of_hidden_sites_still_show_and_fill_the_limit();
+    test_tile_titles_and_scores();
     std::printf("TestNewTab: all tests passed\n");
     return 0;
 }

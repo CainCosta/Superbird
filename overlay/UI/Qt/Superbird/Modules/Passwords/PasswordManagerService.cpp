@@ -164,24 +164,24 @@ bool PasswordManagerService::any_provider_configured() const
     return false;
 }
 
-std::vector<CredentialSummary> PasswordManagerService::match_for_url(std::string_view url) const
+static std::vector<CredentialSummary> credentials_of(std::vector<PasswordProvider*> const& providers)
 {
     std::vector<CredentialSummary> all;
-    for (auto* p : unlocked_providers()) {
+    for (auto* p : providers) {
         auto creds = p->all_credentials();
         all.insert(all.end(), std::make_move_iterator(creds.begin()), std::make_move_iterator(creds.end()));
     }
-    return UriMatcher::filter_and_rank(url, all);
+    return all;
+}
+
+std::vector<CredentialSummary> PasswordManagerService::match_for_url(std::string_view url) const
+{
+    return UriMatcher::filter_and_rank(url, credentials_of(unlocked_providers()));
 }
 
 std::vector<CredentialSummary> PasswordManagerService::search(std::string_view query) const
 {
-    std::vector<CredentialSummary> all;
-    for (auto* p : unlocked_providers()) {
-        auto creds = p->all_credentials();
-        all.insert(all.end(), std::make_move_iterator(creds.begin()), std::make_move_iterator(creds.end()));
-    }
-    return UriMatcher::search(query, all);
+    return UriMatcher::search(query, credentials_of(unlocked_providers()));
 }
 
 void PasswordManagerService::reveal_secret(CredentialSummary const& summary, SecretCallback callback)
@@ -280,12 +280,11 @@ void PasswordManagerService::refresh_settings()
     else
         m_auto_lock_minutes = 0; // On quit
 
-    if (!is_provider_enabled(ProviderKind::LocalVault) && m_local_vault->status() == ProviderState::Unlocked)
-        m_local_vault->lock();
-    if (!is_provider_enabled(ProviderKind::Bitwarden) && m_bitwarden->status() == ProviderState::Unlocked)
-        m_bitwarden->lock();
-    if (!is_provider_enabled(ProviderKind::OnePassword) && m_one_password->status() == ProviderState::Unlocked)
-        m_one_password->lock();
+    for (auto kind : { ProviderKind::LocalVault, ProviderKind::Bitwarden, ProviderKind::OnePassword }) {
+        auto* p = provider(kind);
+        if (!is_provider_enabled(kind) && p->status() == ProviderState::Unlocked)
+            p->lock();
+    }
 
     touch_activity();
     emit stateChanged();

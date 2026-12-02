@@ -17,17 +17,17 @@
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/SessionStore.h>
-#include <UI/Qt/Tab.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModel.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModule.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabPage.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabStore.h>
+#include <UI/Qt/Tab.h>
 #if defined(SUPERBIRD_MODULE_WORKSPACES)
 #    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesActions.h>
 #endif
-#include <UI/Qt/WebUIPage.h>
 
 #include <QPointer>
 
@@ -43,11 +43,6 @@ static constexpr size_t REMOTE_SUGGESTION_LIMIT = 6;
 static constexpr size_t LOCAL_SUGGESTION_LIMIT = 4;
 static constexpr size_t MAXIMUM_QUERY_LENGTH = 1024;
 static constexpr size_t MAXIMUM_PINNED_SITES = NewTab::MAXIMUM_TILES;
-
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
-}
 
 static String to_string(std::string const& text)
 {
@@ -71,6 +66,13 @@ static Optional<String> string_field(JsonValue const& data, StringView key)
     if (!value.has_value())
         return {};
     return String { *value };
+}
+
+static Optional<i64> integer_field(JsonValue const& data, StringView key)
+{
+    if (!data.is_object())
+        return {};
+    return data.as_object().get_integer<i64>(key);
 }
 
 // Only web pages can be pinned or opened from the page.
@@ -310,7 +312,7 @@ void NewTabPage::send_suggestions(JsonValue const& data)
 
     auto query = string_field(data, "query"sv).value_or(String {});
     auto engine_name = string_field(data, "engine"sv).value_or(String {});
-    auto request_id = data.is_object() ? data.as_object().get_integer<i64>("requestId"sv).value_or(0) : 0;
+    auto request_id = integer_field(data, "requestId"sv).value_or(0);
     // NB: A query too long to look up still gets an answer, so the page drops the rows for the text before it.
     auto can_look_up = !query.is_empty() && query.bytes().size() <= MAXIMUM_QUERY_LENGTH;
 
@@ -388,11 +390,7 @@ void NewTabPage::pin_site(JsonValue const& data)
     auto url_text = to_std_string(serialized);
     if (url_text.size() > NewTabStore::MAXIMUM_URL_BYTES)
         return;
-    for (auto const& pin : pinned) {
-        if (pin.url == url_text)
-            return;
-    }
-    if (pinned.size() >= MAXIMUM_PINNED_SITES)
+    if (pinned.size() >= MAXIMUM_PINNED_SITES || std::ranges::any_of(pinned, [&](auto const& pin) { return pin.url == url_text; }))
         return;
     pinned.push_back({ .url = url_text, .title = to_std_string(title) });
     store.set_pinned_sites(move(pinned));
@@ -416,7 +414,7 @@ void NewTabPage::unpin_site(JsonValue const& data)
 void NewTabPage::move_pinned_site(JsonValue const& data)
 {
     auto url = string_field(data, "url"sv);
-    auto index = data.is_object() ? data.as_object().get_integer<i64>("index"sv) : Optional<i64> {};
+    auto index = integer_field(data, "index"sv);
     if (!url.has_value() || !index.has_value() || *index < 0)
         return;
     auto url_text = to_std_string(*url);
@@ -454,7 +452,7 @@ void NewTabPage::hide_site(JsonValue const& data)
 
 void NewTabPage::reopen_closed(JsonValue const& data)
 {
-    auto id = data.is_object() ? data.as_object().get_integer<i64>("id"sv) : Optional<i64> {};
+    auto id = integer_field(data, "id"sv);
     if (!id.has_value() || m_is_private == WebView::IsPrivate::Yes || !consume_user_activation())
         return;
     auto& application = Ladybird::Application::the();
@@ -475,7 +473,7 @@ void NewTabPage::reopen_closed(JsonValue const& data)
 void NewTabPage::switch_workspace([[maybe_unused]] JsonValue const& data)
 {
 #if defined(SUPERBIRD_MODULE_WORKSPACES)
-    auto slot = data.is_object() ? data.as_object().get_integer<i64>("slot"sv) : Optional<i64> {};
+    auto slot = integer_field(data, "slot"sv);
     if (!slot.has_value() || *slot < 0 || static_cast<size_t>(*slot) >= WORKSPACE_SWITCH_SLOTS)
         return;
     trigger_action(workspace_switch_action_id(static_cast<size_t>(*slot)));

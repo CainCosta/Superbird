@@ -17,6 +17,9 @@ namespace {
 
 constexpr int MAXIMUM_NESTING = 64;
 
+constexpr bool is_ascii_digit(char c) { return c >= '0' && c <= '9'; }
+constexpr bool is_ascii_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
 // A recursive-descent parser over the grammar:
 //   expression := term (('+' | '-') term)*
 //   term       := unary (('*' | '/' | '%' | '×' | '÷') unary)*
@@ -102,24 +105,31 @@ private:
             if (consume("*") || consume("\xC3\x97")) {
                 value *= parse_unary();
             } else if (consume("/") || consume("\xC3\xB7")) {
-                auto divisor = parse_unary();
-                if (divisor == 0) {
-                    set_error("Division by zero");
+                auto divisor = parse_divisor();
+                if (!divisor.has_value())
                     return 0;
-                }
-                value /= divisor;
+                value /= *divisor;
             } else if (consume("%")) {
-                auto divisor = parse_unary();
-                if (divisor == 0) {
-                    set_error("Division by zero");
+                auto divisor = parse_divisor();
+                if (!divisor.has_value())
                     return 0;
-                }
-                value = std::fmod(value, divisor);
+                value = std::fmod(value, *divisor);
             } else {
                 break;
             }
         }
         return value;
+    }
+
+    // The right-hand side of a division or remainder, or nothing (with the error set) when it is zero.
+    std::optional<double> parse_divisor()
+    {
+        auto divisor = parse_unary();
+        if (divisor == 0) {
+            set_error("Division by zero");
+            return {};
+        }
+        return divisor;
     }
 
     double parse_unary()
@@ -165,9 +175,9 @@ private:
                 set_error("Missing )");
             return value;
         }
-        if ((c >= '0' && c <= '9') || c == '.')
+        if (is_ascii_digit(c) || c == '.')
             return parse_number();
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+        if (is_ascii_alpha(c))
             return parse_identifier();
 
         set_error("Unexpected input");
@@ -195,11 +205,11 @@ private:
             }
         };
 
-        while (!at_end() && m_input[m_position] >= '0' && m_input[m_position] <= '9')
+        while (!at_end() && is_ascii_digit(m_input[m_position]))
             add_digit(m_input[m_position++], false);
         if (!at_end() && m_input[m_position] == '.') {
             ++m_position;
-            while (!at_end() && m_input[m_position] >= '0' && m_input[m_position] <= '9')
+            while (!at_end() && is_ascii_digit(m_input[m_position]))
                 add_digit(m_input[m_position++], true);
         }
         if (!saw_digit) {
@@ -215,9 +225,9 @@ private:
                 negative = m_input[lookahead] == '-';
                 ++lookahead;
             }
-            if (lookahead < m_input.size() && m_input[lookahead] >= '0' && m_input[lookahead] <= '9') {
+            if (lookahead < m_input.size() && is_ascii_digit(m_input[lookahead])) {
                 int exponent = 0;
-                while (lookahead < m_input.size() && m_input[lookahead] >= '0' && m_input[lookahead] <= '9') {
+                while (lookahead < m_input.size() && is_ascii_digit(m_input[lookahead])) {
                     if (exponent < 10000)
                         exponent = exponent * 10 + (m_input[lookahead] - '0');
                     ++lookahead;
@@ -240,7 +250,7 @@ private:
         auto start = m_position;
         while (!at_end()) {
             auto c = m_input[m_position];
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            if (!is_ascii_alpha(c) && !is_ascii_digit(c))
                 break;
             ++m_position;
         }

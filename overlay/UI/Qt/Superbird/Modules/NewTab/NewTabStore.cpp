@@ -8,6 +8,7 @@
 #include <AK/Format.h>
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabStore.h>
 
@@ -18,10 +19,8 @@ namespace Superbird {
 static constexpr auto NEW_TAB_STORE_NAME = "NewTab"sv;
 static constexpr size_t MAXIMUM_SITE_BYTES = 512;
 
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
-}
+// For a statement that takes no parameters.
+static constexpr auto bind_nothing = [](auto&) -> ErrorOr<void> { return {}; };
 
 static StringView to_string_view(std::string const& text)
 {
@@ -100,7 +99,7 @@ void NewTabStore::load()
 
     auto result = m_database->try_execute_bound_statement(
         m_statements.select_pins,
-        [](auto&) -> ErrorOr<void> { return {}; },
+        bind_nothing,
         [&](Database::ResultRow& row) -> ErrorOr<void> {
             // NB: A row that can't be read is skipped, so that it never costs the user the pins after it.
             auto url = row.read_text("url"sv, MAXIMUM_URL_BYTES);
@@ -115,7 +114,7 @@ void NewTabStore::load()
 
     result = m_database->try_execute_bound_statement(
         m_statements.select_hidden,
-        [](auto&) -> ErrorOr<void> { return {}; },
+        bind_nothing,
         [&](Database::ResultRow& row) -> ErrorOr<void> {
             if (auto site = row.read_text("site"sv, MAXIMUM_SITE_BYTES); !site.is_error())
                 m_hidden.push_back(to_std_string(site.value()));
@@ -133,7 +132,7 @@ void NewTabStore::set_pinned_sites(std::vector<NewTab::PinnedSite> pinned)
 
     // NB: One transaction, so that a failed write leaves the pins as they were rather than cut short.
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
-        TRY(m_database->try_execute_bound_statement(m_statements.delete_pins, [](auto&) -> ErrorOr<void> { return {}; }));
+        TRY(m_database->try_execute_bound_statement(m_statements.delete_pins, bind_nothing));
         for (size_t position = 0; position < m_pinned.size(); ++position) {
             auto const& pin = m_pinned[position];
             TRY(m_database->try_execute_bound_statement(m_statements.insert_pin, [&](auto& bind) -> ErrorOr<void> {
@@ -170,7 +169,7 @@ void NewTabStore::show_all_sites()
     if (!m_database)
         return;
 
-    auto result = m_database->try_execute_bound_statement(m_statements.delete_hidden, [](auto&) -> ErrorOr<void> { return {}; });
+    auto result = m_database->try_execute_bound_statement(m_statements.delete_hidden, bind_nothing);
     if (result.is_error())
         dbgln("NewTabStore: failed to show the hidden sites again: {}", result.error());
 }

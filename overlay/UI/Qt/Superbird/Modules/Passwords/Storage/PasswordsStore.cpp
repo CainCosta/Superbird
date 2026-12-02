@@ -9,12 +9,14 @@
 #include <AK/Format.h>
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/KeyringScope.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Storage/PasswordsStore.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
@@ -32,12 +34,6 @@ ErrorOr<String> to_ak_string(std::string_view sv)
     return String::from_utf8(StringView { sv.data(), sv.size() });
 }
 
-std::string to_std_string(String const& s)
-{
-    auto v = s.bytes_as_string_view();
-    return std::string(v.characters_without_null_termination(), v.length());
-}
-
 constexpr std::string_view SETTINGS_NS = "settings";
 
 std::string normalized_directory(ByteString const& directory)
@@ -48,13 +44,6 @@ std::string normalized_directory(ByteString const& directory)
     if (ec)
         return raw;
     return canonical.string();
-}
-
-int64_t now_epoch_seconds()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
 }
 
 } // namespace
@@ -463,8 +452,7 @@ bool PasswordsStore::clear_bitwarden_ciphers(std::string_view account_id)
 
 bool PasswordsStore::is_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (!m_database)
         return m_mem_never_hosts.contains(lower);
 
@@ -483,8 +471,7 @@ bool PasswordsStore::is_never_save_host(std::string_view host)
 
 bool PasswordsStore::add_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (lower.empty())
         return false;
     if (!m_database) {
@@ -501,8 +488,7 @@ bool PasswordsStore::add_never_save_host(std::string_view host)
 
 bool PasswordsStore::remove_never_save_host(std::string_view host)
 {
-    std::string lower(host);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto lower = ascii_lower(host);
     if (!m_database) {
         m_mem_never_hosts.erase(lower);
         return true;

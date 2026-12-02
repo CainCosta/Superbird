@@ -9,6 +9,7 @@
 #include <AK/OwnPtr.h>
 #include <AK/Time.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 
@@ -21,11 +22,6 @@ static constexpr size_t MAXIMUM_SHORT_TEXT_BYTES = 1024;
 static String to_ak_string(std::string const& text)
 {
     return String::from_utf8_with_replacement_character(StringView { text.data(), text.size() });
-}
-
-static std::string to_std_string(String const& text)
-{
-    return std::string { text.bytes_as_string_view().characters_without_null_termination(), text.bytes_as_string_view().length() };
 }
 
 static int64_t now_ms()

@@ -430,6 +430,73 @@ static void test_adopt_reopened_tabs()
     }
 }
 
+// Characterization: pins the cleaning and naming rules the refactor touches.
+static void test_names_tints_and_reopened_name_matching()
+{
+    WorkspaceModel model;
+    // Empty names fall back to "Workspace N", counting the workspaces already there.
+    auto second = model.create_workspace(" \t ");
+    EXPECT(model.workspace(second)->name == "Workspace 2");
+    // Inner whitespace turns into spaces; tints keep only their RGB bits, both on create and on set.
+    auto spaced = model.create_workspace("A\tB\nC", {}, 0xAB123456);
+    EXPECT(model.workspace(spaced)->name == "A B C");
+    EXPECT(model.workspace(spaced)->tint == 0x123456u);
+    EXPECT(model.set_tint(spaced, 0xFFFFFFFF));
+    EXPECT(model.workspace(spaced)->tint == 0xFFFFFFu);
+    EXPECT(!model.set_tint(9999, 0x1));
+    EXPECT(!model.set_icon(9999, "x"));
+    // Names are capped without splitting a UTF-8 character.
+    std::string long_name(MAXIMUM_WORKSPACE_NAME_LENGTH - 1, 'x');
+    long_name += "\xC3\xA9";
+    auto capped = model.create_workspace(long_name);
+    EXPECT(model.workspace(capped)->name == std::string(MAXIMUM_WORKSPACE_NAME_LENGTH - 1, 'x'));
+    // Icons are capped at 16 bytes.
+    EXPECT(model.set_icon(capped, "0123456789abcdefXYZ"));
+    EXPECT(model.workspace(capped)->icon == "0123456789abcdef");
+
+    // A snapshot's unnamed workspaces get "Workspace N" by their position among the kept ones.
+    WorkspaceModel::Snapshot snapshot;
+    snapshot.workspaces = { { .id = 3, .name = "Kept", .icon = {}, .tint = {} }, { .id = 7, .name = "", .icon = {}, .tint = {} } };
+    snapshot.active = 7;
+    auto restored = WorkspaceModel::from_snapshot(snapshot);
+    EXPECT(restored.workspaces().size() == 2 && restored.workspaces()[1].name == "Workspace 2");
+    EXPECT(restored.active_workspace() == 7);
+    EXPECT(restored.create_workspace("Next") == 8);
+
+    // Reopened tabs join the existing workspace whose name matches the saved one once cleaned.
+    WorkspaceModel closed;
+    auto saved_work = closed.create_workspace("Work");
+    closed.add_tab(10, saved_work);
+    auto saved = closed.snapshot();
+    for (auto& workspace : saved.workspaces) {
+        if (workspace.id == saved_work)
+            workspace.name = "  Work\t";
+    }
+    WorkspaceModel busy;
+    auto home = busy.create_workspace("Home");
+    auto work = busy.create_workspace("Work");
+    busy.add_tab(1, home);
+    std::pair<TabKey, TabKey> const reopened[] = { { 10, 100 } };
+    EXPECT(busy.adopt_reopened_tabs(saved, reopened));
+    EXPECT(busy.workspaces().size() == 3);
+    EXPECT(busy.workspace_of(100) == work);
+
+    // Removing a tab forgets it as its workspace's last active tab.
+    WorkspaceModel switching;
+    auto first = switching.active_workspace();
+    auto other = switching.create_workspace("Other");
+    switching.add_tab(1, first);
+    switching.add_tab(2, first);
+    switching.add_tab(3, other);
+    (void)switching.tab_activated(2);
+    TabKey const strip[] = { 1, 2, 3 };
+    EXPECT(switching.activate(other, strip).has_value());
+    switching.remove_tab(2);
+    TabKey const strip_after[] = { 1, 3 };
+    auto back = switching.activate(first, strip_after);
+    EXPECT(back.has_value() && back->tab_to_activate == 1);
+}
+
 int main()
 {
     test_glyph_icons_round_trip();
@@ -445,6 +512,7 @@ int main()
     test_snapshot_and_rows_round_trip();
     test_snapshot_validation();
     test_adopt_reopened_tabs();
+    test_names_tints_and_reopened_name_matching();
     std::printf("All Workspaces unit tests passed!\n");
     return 0;
 }

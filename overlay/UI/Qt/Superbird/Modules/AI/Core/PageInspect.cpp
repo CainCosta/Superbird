@@ -42,6 +42,23 @@ std::string trim(std::string_view text)
     return std::string(text.substr(start, end - start));
 }
 
+// The words of a class attribute, split at whitespace.
+std::vector<std::string_view> class_names(std::string_view classes)
+{
+    std::vector<std::string_view> names;
+    size_t at = 0;
+    while (at < classes.size()) {
+        while (at < classes.size() && std::isspace(static_cast<unsigned char>(classes[at])))
+            ++at;
+        auto start = at;
+        while (at < classes.size() && !std::isspace(static_cast<unsigned char>(classes[at])))
+            ++at;
+        if (at > start)
+            names.push_back(classes.substr(start, at - start));
+    }
+    return names;
+}
+
 // MARK: Selectors
 
 struct Simple {
@@ -272,17 +289,8 @@ bool matches_simple(Node const& element, Simple const& simple)
         auto classes = element.attribute("class");
         if (!classes)
             return false;
-        size_t at = 0;
-        while (at < classes->size()) {
-            while (at < classes->size() && std::isspace(static_cast<unsigned char>((*classes)[at])))
-                ++at;
-            auto start = at;
-            while (at < classes->size() && !std::isspace(static_cast<unsigned char>((*classes)[at])))
-                ++at;
-            if (at > start && classes->substr(start, at - start) == simple.name)
-                return true;
-        }
-        return false;
+        auto names = class_names(*classes);
+        return std::find(names.begin(), names.end(), simple.name) != names.end();
     }
     case Simple::Kind::Attribute: {
         auto found = element.attribute(simple.name);
@@ -400,18 +408,9 @@ std::string describe(Node const& element)
     if (auto id = element.attribute("id"); id && !id->empty())
         text += "#" + std::string(*id);
     if (auto classes = element.attribute("class")) {
-        size_t at = 0, shown = 0;
-        while (at < classes->size() && shown < 6) {
-            while (at < classes->size() && std::isspace(static_cast<unsigned char>((*classes)[at])))
-                ++at;
-            auto start = at;
-            while (at < classes->size() && !std::isspace(static_cast<unsigned char>((*classes)[at])))
-                ++at;
-            if (at > start) {
-                text += "." + std::string(classes->substr(start, at - start));
-                ++shown;
-            }
-        }
+        auto names = class_names(*classes);
+        for (size_t index = 0; index < names.size() && index < 6; ++index)
+            text += "." + std::string(names[index]);
     }
     return text;
 }
@@ -547,18 +546,18 @@ void collect_rules(std::string_view css, std::string const& context, Node const&
         auto body = css.substr(open + 1, close > open ? close - open - 1 : 0);
         at = close + 1;
         if (prelude.starts_with("@")) {
-            auto name = lower(prelude.substr(1, prelude.find_first_of(" (") == std::string::npos ? std::string::npos : prelude.find_first_of(" (") - 1));
+            auto name_end = prelude.find_first_of(" (");
+            auto name = lower(prelude.substr(1, name_end == std::string::npos ? std::string::npos : name_end - 1));
             if (name == "media" || name == "supports" || name == "layer" || name == "container")
                 collect_rules(body, context.empty() ? prelude : context + " " + prelude, element, out, level + 1);
             continue;
         }
-        bool matched = false;
-        for (auto const& selector : split_top_level(prelude, ',')) {
+        auto selectors = split_top_level(prelude, ',');
+        auto matched = std::any_of(selectors.begin(), selectors.end(), [&](auto const& selector) {
             std::string ignored;
             auto parsed = parse_complex(selector, ignored);
-            if (parsed && matches_from(element, *parsed, parsed->size() - 1))
-                matched = true;
-        }
+            return parsed && matches_from(element, *parsed, parsed->size() - 1);
+        });
         if (matched)
             out.push_back({ context, prelude, trim(body) });
     }

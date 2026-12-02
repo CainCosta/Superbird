@@ -124,6 +124,53 @@ int main()
     EXPECT_HTML("- [x]: https://l\n\n[x]\n", "<ul>\n<li></li>\n</ul>\n<p><a href=\"https://l\">x</a></p>\n");
     EXPECT_HTML("[x]: https://first\n[x]: https://second\n\n[x]\n", "<p><a href=\"https://first\">x</a></p>\n");
 
+    // Characterization: pins today's output for HTML blocks, tables, autolinks, emphasis edge cases, reference
+    // definitions and list shapes, so refactors can't change it. Not all of it is CommonMark: an empty item ("*" or "-"
+    // followed by an indented line) makes its list loose here, where CommonMark keeps it tight.
+    EXPECT_HTML("<pre>\nx\n</PRE>\nafter\n", "<pre>\nx\n</PRE>\n<p>after</p>\n");
+    EXPECT_HTML("<!-- c\nmore -->\ntext\n", "<!-- c\nmore -->\n<p>text</p>\n");
+    EXPECT_HTML("<SCRIPT>\nlet a;\n</Script>\n# h\n", "<SCRIPT>\nlet a;\n</Script>\n<h1 id=\"h\">h</h1>\n");
+    EXPECT_HTML("| a | b | c |\n|:-:|---|--:|\n| 1 | 2 | 3 |\n", "<table>\n<thead>\n<tr><th align=\"center\">a</th><th>b</th><th align=\"right\">c</th></tr>\n</thead>\n<tbody>\n<tr><td align=\"center\">1</td><td>2</td><td align=\"right\">3</td></tr>\n</tbody>\n</table>\n");
+    EXPECT_HTML("see www.example.com/x) and https://a.b/c_(d) and https://a.b/q&amp; end\n", "<p>see <a href=\"http://www.example.com/x\">www.example.com/x</a>) and <a href=\"https://a.b/c_(d)\">https://a.b/c_(d)</a> and <a href=\"https://a.b/q\">https://a.b/q</a>&amp; end</p>\n");
+    EXPECT_HTML("www.nodot here\n", "<p>www.nodot here</p>\n");
+    EXPECT_HTML("![a &amp; *b*](i.png \"T\")\n", "<p><img src=\"i.png\" alt=\"a &amp; b\" title=\"T\" /></p>\n");
+    EXPECT_HTML("[l](u 'single') [m](u (paren))\n", "<p><a href=\"u\" title=\"single\">l</a> <a href=\"u\" title=\"paren\">m</a></p>\n");
+    EXPECT_HTML("> a\n>\n> b\n", "<blockquote>\n<p>a</p>\n<p>b</p>\n</blockquote>\n");
+    EXPECT_HTML("  > indented quote\n    > code\n", "<blockquote>\n<p>indented quote\n&gt; code</p>\n</blockquote>\n");
+    EXPECT_HTML("- [X] Big\n- [ ]\n- [x]tight\n", "<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" disabled=\"\" checked=\"\" /> Big</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" disabled=\"\" /> </li>\n<li>[x]tight</li>\n</ul>\n");
+    EXPECT_HTML("1) a\n2) b\n", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>\n");
+    EXPECT_HTML("- a\n\n  more\n- b\n", "<ul>\n<li>\n<p>a</p>\n<p>more</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n");
+    EXPECT_HTML("<div>\n*x*\n\n*y*\n", "<div>\n*x*\n<p><em>y</em></p>\n");
+    EXPECT_HTML("para\n<div>\nin\n</div>\n", "<p>para</p>\n<div>\nin\n</div>\n");
+    EXPECT_HTML("para\n<span>x</span>\n", "<p>para\n<span>x</span></p>\n");
+    EXPECT_HTML("<span>\n*x*\n", "<span>\n*x*\n");
+    EXPECT_HTML("foo\n***\nbar\n", "<p>foo</p>\n<hr />\n<p>bar</p>\n");
+    EXPECT_HTML("a\n===\n", "<h1 id=\"a\">a</h1>\n");
+    EXPECT_HTML("# heading #\n## heading ##x\n#\n", "<h1 id=\"heading\">heading</h1>\n<h2 id=\"heading-x\">heading ##x</h2>\n<h1></h1>\n");
+    EXPECT_HTML("a | b\n- | -\n", "<table>\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n</table>\n");
+    EXPECT_HTML("``` ruby startline=3\nx\n```\n", "<pre><code class=\"language-ruby\">x\n</code></pre>\n");
+    EXPECT_HTML("`` ` ``\n", "<p><code>`</code></p>\n");
+    EXPECT_HTML("**a*b**\n", "<p><strong>a*b</strong></p>\n");
+    EXPECT_HTML("*a **b** c*\n", "<p><em>a <strong>b</strong> c</em></p>\n");
+    EXPECT_HTML("_a_b_ __x__y\n", "<p><em>a_b</em> __x__y</p>\n");
+    EXPECT_HTML("~a~ ~~~b~~~\n", "<p><del>a</del> ~~~b~~~</p>\n");
+    EXPECT_HTML("x <a href=\"y\">z</a> <!-- c --> <br/> </b >\n", "<p>x <a href=\"y\">z</a> <!-- c --> <br/> </b ></p>\n");
+    EXPECT_HTML("&notanentity; &#x1F600; &#12345678;\n", "<p>&notanentity; &#x1F600; &amp;#12345678;</p>\n");
+    EXPECT_HTML("mail: <a.b-c@ex.co>, scheme <irc://x>\n", "<p>mail: <a href=\"mailto:a.b-c@ex.co\">a.b-c@ex.co</a>, scheme <a href=\"irc://x\">irc://x</a></p>\n");
+    EXPECT_HTML("\tTabbed\n", "<pre><code>Tabbed\n</code></pre>\n");
+    EXPECT_HTML("a\\\nb\n", "<p>a<br />\nb</p>\n");
+    EXPECT_HTML("---\nnot: closed\n", "<hr />\n<p>not: closed</p>\n");
+    EXPECT_HTML("---\n---\n", "<hr />\n<hr />\n");
+    EXPECT_HTML("---\nfoo bar\n---\n", "<hr />\n<h2 id=\"foo-bar\">foo bar</h2>\n");
+    EXPECT_HTML("[foo][]\n\n[foo]: /url \"t\"\n", "<p><a href=\"/url\" title=\"t\">foo</a></p>\n");
+    EXPECT_HTML("[Foo  Bar]\n\n[foo bar]: /u\n", "<p><a href=\"/u\">Foo  Bar</a></p>\n");
+    EXPECT_HTML("[^1]: note\n\n[^1]\n", "<p>[^1]: note</p>\n<p>[^1]</p>\n");
+    EXPECT_HTML("[a]: <x y> 'tt'\n\n[a]\n", "<p><a href=\"x%20y\" title=\"tt\">a</a></p>\n");
+    EXPECT_HTML("* a\n*\n* b\n", "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n");
+    EXPECT_HTML("-\n  foo\n", "<ul>\n<li>\n<p>foo</p>\n</li>\n</ul>\n");
+    EXPECT_HTML("10. ten\n11. eleven\n", "<ol start=\"10\">\n<li>ten</li>\n<li>eleven</li>\n</ol>\n");
+    EXPECT_HTML("- a\n - b\n  - c\n", "<ul>\n<li>a</li>\n<li>b</li>\n<li>c</li>\n</ul>\n");
+
     // Deep nesting must not blow the stack.
     {
         std::string deep(5000, '>');

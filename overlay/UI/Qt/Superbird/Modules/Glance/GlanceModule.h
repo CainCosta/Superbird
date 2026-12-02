@@ -60,6 +60,8 @@ private:
     void unwatch(Ladybird::Tab&);
     Glance::OpenerId opener_id(Ladybird::Tab&);
     Ladybird::Tab* opener_tab(Glance::OpenerId) const;
+    // Hides the sheet and lets it go; returns the tab it was over.
+    Ladybird::Tab* close_overlay();
     void promote();
     void dismiss();
     void update_strip();

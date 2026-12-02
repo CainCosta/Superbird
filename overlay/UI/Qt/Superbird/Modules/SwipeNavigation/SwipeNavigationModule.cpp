@@ -28,6 +28,8 @@
 namespace Superbird {
 
 static constexpr int SETTLE_TIMEOUT_MS = 300;
+// How long after a swipe navigates a new scroll counts as the tail of that swipe, not fingers.
+static constexpr double NAVIGATION_TAIL_MS = 500;
 
 using SwipeNavigation::Direction;
 using SwipeNavigation::SwipeTracker;
@@ -207,11 +209,6 @@ private:
 
 namespace {
 
-Ladybird::WebContentView* page_view_of(QObject* watched)
-{
-    return qobject_cast<Ladybird::WebContentView*>(watched);
-}
-
 // Sees the scrolls and gestures over the pages in the module's window before the pages do.
 class SwipeEventFilter final : public QObject {
 public:
@@ -228,7 +225,7 @@ private:
         auto type = event->type();
         if (type != QEvent::Wheel && type != QEvent::NativeGesture)
             return false;
-        auto* view = page_view_of(watched);
+        auto* view = qobject_cast<Ladybird::WebContentView*>(watched);
         if (!view || !m_window || view->window() != m_window)
             return false;
         if (type == QEvent::Wheel)
@@ -419,14 +416,10 @@ bool SwipeNavigationModule::handle_wheel_event(Ladybird::WebContentView& view, Q
     case Qt::ScrollBegin: {
         // NB: The lift of a swipe that is still settling stays as it is, as the momentum after it begins no gesture.
         auto is_settling = m_tracker.state() == SwipeTracker::State::Settling;
-        if (event.modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
-            if (!is_settling)
-                m_tracker.reset();
-            break;
-        }
+        auto has_modifiers = event.modifiers().testAnyFlags(Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
         // Momentum that Qt reports as a scroll of its own, or the tail of the swipe that just navigated, isn't fingers.
-        auto follows_navigation = m_last_navigation_time_ms >= 0 && time_ms - m_last_navigation_time_ms < 500;
-        if (SwipeNavigation::current_scroll_event_is_momentum() || follows_navigation || !SwipeNavigation::system_swipes_between_pages_with_scrolls()) {
+        auto follows_navigation = m_last_navigation_time_ms >= 0 && time_ms - m_last_navigation_time_ms < NAVIGATION_TAIL_MS;
+        if (has_modifiers || SwipeNavigation::current_scroll_event_is_momentum() || follows_navigation || !SwipeNavigation::system_swipes_between_pages_with_scrolls()) {
             if (!is_settling)
                 m_tracker.reset();
             break;

@@ -39,7 +39,6 @@ const SCRIPT_TEMPLATE = site => `// ==UserScript==
 `;
 
 const state = {
-    loaded: false,
     items: [],
     pending: null,
     // The item open in the editor, or a new file with id null.
@@ -75,6 +74,11 @@ function siteOf(address) {
 
 function when(milliseconds) {
     return new Date(milliseconds).toLocaleString();
+}
+
+// Who made a change: "you", or an AI app by its name.
+function makerName(madeBy) {
+    return madeBy.replace(/^ai:/, "");
 }
 
 function describeSites(sites) {
@@ -133,7 +137,7 @@ function renderList() {
         const title = element("div", {}, [
             element("span", { class: "name" }, item.name || "Unnamed"),
             element("span", { class: "badge" }, item.kind === "theme" ? "Theme" : "Script"),
-            item.madeBy && item.madeBy !== "you" ? element("span", { class: "badge" }, `by ${item.madeBy.replace(/^ai:/, "")}`) : null,
+            item.madeBy && item.madeBy !== "you" ? element("span", { class: "badge" }, `by ${makerName(item.madeBy)}`) : null,
         ]);
         const row = element(
             "div",
@@ -168,7 +172,7 @@ function renderEditor() {
         for (const version of editing.versions) {
             versions.append(
                 element("div", { class: "version" }, [
-                    element("span", {}, `${when(version.madeAt)} · ${version.madeBy === "you" ? "you" : version.madeBy.replace(/^ai:/, "")}`),
+                    element("span", {}, `${when(version.madeAt)} · ${makerName(version.madeBy)}`),
                     element("button", { onclick: () => send("restore", { id: editing.id, versionId: version.id }) }, "Restore"),
                 ])
             );
@@ -219,7 +223,6 @@ document.addEventListener("WebUILoaded", () => send("load"));
 document.addEventListener("WebUIMessage", event => {
     const { name, data } = event.detail;
     if (name === "state") {
-        state.loaded = true;
         state.items = data.items ?? [];
         state.pending = data.pending ?? null;
         state.note = data.note ? { message: data.note, isError: false } : null;

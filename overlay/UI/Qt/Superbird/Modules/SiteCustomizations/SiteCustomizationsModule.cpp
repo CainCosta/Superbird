@@ -13,6 +13,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
@@ -97,13 +98,15 @@ void SiteCustomizationsModule::publish()
     auto themes_in_private = WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION);
     auto enabled = ModuleRegistry::the().is_enabled(MODULE_ID);
     auto& model = Store::the().model();
-    auto normal = enabled ? model.entries_json(Audience::Normal, themes_in_private) : std::string("[]");
-    if (enabled && !s_trial.empty()) {
+    auto normal = std::string("[]");
+    if (enabled) {
         auto entries = model.entries(Audience::Normal, themes_in_private);
-        // NB: An edit being tried takes the place of the kept item, so the page does not get both.
-        if (s_trial_replacing.has_value())
-            std::erase_if(entries, [](auto const& entry) { return entry.id == *s_trial_replacing; });
-        entries.insert(entries.end(), s_trial.begin(), s_trial.end());
+        if (!s_trial.empty()) {
+            // NB: An edit being tried takes the place of the kept item, so the page does not get both.
+            if (s_trial_replacing.has_value())
+                std::erase_if(entries, [](auto const& entry) { return entry.id == *s_trial_replacing; });
+            entries.insert(entries.end(), s_trial.begin(), s_trial.end());
+        }
         normal = Sc::entries_to_json(entries);
     }
     auto for_private = enabled ? model.entries_json(Audience::Private, themes_in_private) : std::string("[]");
@@ -197,10 +200,28 @@ namespace {
 // Routes the commands from the action bus to the active window's module.
 SiteCustomizationsModule* active_module()
 {
-    auto* window = Ladybird::Application::the().active_window_if_any();
-    if (!window)
-        return nullptr;
-    return static_cast<SiteCustomizationsModule*>(window->superbird().module(SiteCustomizationsModule::MODULE_ID));
+    return active_window_module<SiteCustomizationsModule>(SiteCustomizationsModule::MODULE_ID);
+}
+
+std::string to_std(ByteString const& text)
+{
+    return std::string(text.characters(), text.length());
+}
+
+bool can_start_draft()
+{
+    auto* module = active_module();
+    return ModuleRegistry::the().is_enabled(SiteCustomizationsModule::MODULE_ID) && module && module->current_web_tab();
+}
+
+// Opens a new theme or script for the site of the active window's web page.
+void start_draft(bool is_script)
+{
+    auto* module = active_module();
+    auto* tab = module ? module->current_web_tab() : nullptr;
+    if (!tab)
+        return;
+    module->open_page(SiteCustomizationsModule::Draft { .is_script = is_script, .site = to_std(tab->url().to_byte_string()) });
 }
 
 }
@@ -214,7 +235,6 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
     Store::the().add_observer([] { publish(); });
     // NB: Modules register before the connection to the Hub exists, so the first publish waits for it.
     wait_then_publish();
-
 
     registry.register_action(ActionDescriptor {
         .id = OPEN_ACTION_ID,
@@ -232,34 +252,16 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
         .module_id = MODULE_ID,
         .title = "New Theme for This Site"sv,
         .category = ACTION_CATEGORY,
-        .is_available = [] {
-            auto* module = active_module();
-            return ModuleRegistry::the().is_enabled(MODULE_ID) && module && module->current_web_tab();
-        },
-        .trigger = [] {
-            auto* module = active_module();
-            auto* tab = module ? module->current_web_tab() : nullptr;
-            if (!tab)
-                return;
-            module->open_page(Draft { .is_script = false, .site = std::string(tab->url().to_byte_string().characters(), tab->url().to_byte_string().length()) });
-        },
+        .is_available = [] { return can_start_draft(); },
+        .trigger = [] { start_draft(false); },
     });
     registry.register_action(ActionDescriptor {
         .id = NEW_SCRIPT_ACTION_ID,
         .module_id = MODULE_ID,
         .title = "New Script for This Site"sv,
         .category = ACTION_CATEGORY,
-        .is_available = [] {
-            auto* module = active_module();
-            return ModuleRegistry::the().is_enabled(MODULE_ID) && module && module->current_web_tab();
-        },
-        .trigger = [] {
-            auto* module = active_module();
-            auto* tab = module ? module->current_web_tab() : nullptr;
-            if (!tab)
-                return;
-            module->open_page(Draft { .is_script = true, .site = std::string(tab->url().to_byte_string().characters(), tab->url().to_byte_string().length()) });
-        },
+        .is_available = [] { return can_start_draft(); },
+        .trigger = [] { start_draft(true); },
     });
     registry.register_action(ActionDescriptor {
         .id = INSTALL_ACTION_ID,
@@ -516,8 +518,7 @@ void SiteCustomizationsModule::install_current_page()
     auto* tab = current_web_tab();
     if (!tab)
         return;
-    auto address_text = tab->url().to_byte_string();
-    auto address = std::string(address_text.characters(), address_text.length());
+    auto address = to_std(tab->url().to_byte_string());
     fetch_text(address, [this, address, window = QPointer(&m_window)](bool ok, std::string text) {
         if (!window)
             return;

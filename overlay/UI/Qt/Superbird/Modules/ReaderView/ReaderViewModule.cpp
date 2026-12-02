@@ -10,6 +10,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/ArticleExtractor.h>
@@ -419,20 +420,13 @@ void ReaderViewModule::run(ReaderCommand command)
         preferences.zoom_by(-1);
         break;
     case ReaderCommand::CycleFont:
-        preferences.font = preferences.font == Reader::ReaderFont::Serif ? Reader::ReaderFont::Sans
-            : preferences.font == Reader::ReaderFont::Sans               ? Reader::ReaderFont::Mono
-                                                                         : Reader::ReaderFont::Serif;
+        preferences.cycle_font();
         break;
     case ReaderCommand::CycleTheme:
-        preferences.theme = preferences.theme == Reader::ReaderTheme::System ? Reader::ReaderTheme::Light
-            : preferences.theme == Reader::ReaderTheme::Light                ? Reader::ReaderTheme::Sepia
-            : preferences.theme == Reader::ReaderTheme::Sepia                ? Reader::ReaderTheme::Dark
-                                                                             : Reader::ReaderTheme::System;
+        preferences.cycle_theme();
         break;
     case ReaderCommand::CycleWidth:
-        preferences.width = preferences.width == Reader::ReaderWidth::Narrow ? Reader::ReaderWidth::Medium
-            : preferences.width == Reader::ReaderWidth::Medium               ? Reader::ReaderWidth::Wide
-                                                                             : Reader::ReaderWidth::Narrow;
+        preferences.cycle_width();
         break;
     }
     apply_preferences_everywhere();
@@ -458,10 +452,7 @@ public:
 private:
     static ReaderViewModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<ReaderViewModule*>(window->superbird().module(READER_VIEW_MODULE_ID));
+        return active_window_module<ReaderViewModule>(READER_VIEW_MODULE_ID);
     }
 };
 

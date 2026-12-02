@@ -41,6 +41,32 @@ int main()
         CHECK(has(r.tree_html, "<span class=\"json-key\">0</span>: <span class=\"json-string\">&quot;a&quot;</span>"));
     }
 
+    // Characterization: the exact tree and text for nested containers, counts, every kind of value and the link rule,
+    // so refactors can't change them.
+    {
+        auto result = render("{\"k<\":{\"a\":1},\"l\":[true],\"e\":[],\"n\":-0.5E+10,\"s\":\"\\u0001\\b\\f\\r\\t/\\/\"}");
+        CHECK(result.has_value());
+        CHECK(result->tree_html == "<ul class=\"json-tree\"><li><details open><summary><span class=\"json-brace\">{</span><span class=\"json-count\">5 keys</span></summary><ul><li><details open><summary><span class=\"json-key\">k&lt;</span>: <span class=\"json-brace\">{</span><span class=\"json-count\">1 key</span></summary><ul><li><span class=\"json-key\">a</span>: <span class=\"json-number\">1</span></li></ul><span class=\"json-brace\">}</span></details></li><li><details open><summary><span class=\"json-key\">l</span>: <span class=\"json-brace\">[</span><span class=\"json-count\">1 item</span></summary><ul><li><span class=\"json-key\">0</span>: <span class=\"json-bool\">true</span></li></ul><span class=\"json-brace\">]</span></details></li><li><details open><summary><span class=\"json-key\">e</span>: <span class=\"json-brace\">[</span><span class=\"json-count\">0 items</span></summary><ul></ul><span class=\"json-brace\">]</span></details></li><li><span class=\"json-key\">n</span>: <span class=\"json-number\">-0.5E+10</span></li><li><span class=\"json-key\">s</span>: <span class=\"json-string\">&quot;\x01"
+                                   "\x08"
+                                   "\x0C"
+                                   "\x0D"
+                                   "\x09"
+                                   "//&quot;</span></li></ul><span class=\"json-brace\">}</span></details></li></ul>");
+        CHECK(result->pretty_text == "{\n  \"k<\": {\n    \"a\": 1\n  },\n  \"l\": [\n    true\n  ],\n  \"e\": [],\n  \"n\": -0.5E+10,\n  \"s\": \"\\u0001\\b\\f\\r\\t//\"\n}\n");
+    }
+    {
+        auto result = render("[\"http://x y\", \"HTTPS://up\", \"https://ok\"]");
+        CHECK(result.has_value());
+        CHECK(result->tree_html == "<ul class=\"json-tree\"><li><details open><summary><span class=\"json-brace\">[</span><span class=\"json-count\">3 items</span></summary><ul><li><span class=\"json-key\">0</span>: <span class=\"json-string\">&quot;http://x y&quot;</span></li><li><span class=\"json-key\">1</span>: <span class=\"json-string\">&quot;HTTPS://up&quot;</span></li><li><span class=\"json-key\">2</span>: <a class=\"json-string\" href=\"https://ok\" rel=\"noreferrer\">&quot;https://ok&quot;</a></li></ul><span class=\"json-brace\">]</span></details></li></ul>");
+        CHECK(result->pretty_text == "[\n  \"http://x y\",\n  \"HTTPS://up\",\n  \"https://ok\"\n]\n");
+    }
+    {
+        auto result = render("-0");
+        CHECK(result.has_value());
+        CHECK(result->tree_html == "<ul class=\"json-tree\"><li><span class=\"json-number\">-0</span></li></ul>");
+        CHECK(result->pretty_text == "-0\n");
+    }
+
     // Everything from the document is escaped, keys included.
     {
         auto result = render(R"J({"<script>": "</ul><img src=x onerror=alert(1)>"})J");

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/ArticleExtractor.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/HtmlTree.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/UrlResolver.h>
@@ -27,17 +28,9 @@ constexpr double READERABLE_MINIMUM_SCORE = 20;
 constexpr int WORDS_PER_MINUTE = 238;
 constexpr size_t MAXIMUM_SERIALIZATION_DEPTH = HTML_MAXIMUM_DEPTH + 8;
 
-constexpr char ascii_lowercase(char c)
+constexpr bool is_html_whitespace(char c)
 {
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-}
-
-std::string lowercase(std::string_view input)
-{
-    std::string result(input);
-    for (auto& c : result)
-        c = ascii_lowercase(c);
-    return result;
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
 bool contains(std::string_view haystack, std::string_view needle)
@@ -47,10 +40,9 @@ bool contains(std::string_view haystack, std::string_view needle)
 
 std::string_view trim(std::string_view text)
 {
-    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
-    while (!text.empty() && is_space(text.front()))
+    while (!text.empty() && is_html_whitespace(text.front()))
         text.remove_prefix(1);
-    while (!text.empty() && is_space(text.back()))
+    while (!text.empty() && is_html_whitespace(text.back()))
         text.remove_suffix(1);
     return text;
 }
@@ -72,7 +64,7 @@ std::string class_and_id(Node const& node)
     combined += ' ';
     if (auto value = node.attribute("id"); value.has_value())
         combined += *value;
-    return lowercase(combined);
+    return ascii_lowercase(combined);
 }
 
 bool is_unlikely_candidate(Node const& node)
@@ -110,7 +102,7 @@ bool is_hidden(Node const& node)
 {
     if (node.has_attribute("hidden"))
         return true;
-    if (auto aria_hidden = node.attribute("aria-hidden"); aria_hidden.has_value() && lowercase(*aria_hidden) == "true")
+    if (auto aria_hidden = node.attribute("aria-hidden"); aria_hidden.has_value() && ascii_lowercase(*aria_hidden) == "true")
         return true;
     if (auto style = node.attribute("style"); style.has_value()) {
         std::string compact;
@@ -129,7 +121,7 @@ bool has_chrome_role(Node const& node)
     auto role = node.attribute("role");
     if (!role.has_value())
         return false;
-    auto value = lowercase(*role);
+    auto value = ascii_lowercase(*role);
     return value == "navigation" || value == "complementary" || value == "contentinfo" || value == "dialog" || value == "alertdialog" || value == "menu" || value == "menubar" || value == "banner" || value == "search";
 }
 
@@ -153,6 +145,12 @@ bool is_block_level(std::string_view tag)
         "ul", "img", "select",
     };
     return std::find(std::begin(tags), std::end(tags), tag) != std::end(tags);
+}
+
+// Chrome, hidden and unlikely regions, which scoring, serialization and the readerable check skip.
+bool is_unlikely_or_hidden(Node const& node)
+{
+    return is_never_content(node.name) || is_hidden(node) || has_chrome_role(node) || is_unlikely_candidate(node);
 }
 
 // ---- Words & reading time ----
@@ -232,6 +230,7 @@ public:
         }
 
         article.title = resolve_title();
+        m_lowercase_title = ascii_lowercase(article.title);
         article.byline = find_byline(*body);
         article.site_name = resolve_site_name();
         article.excerpt = m_meta_description;
@@ -257,7 +256,7 @@ private:
             if (auto lang = html->attribute("lang"); lang.has_value())
                 article.language = std::string(trim(*lang));
             if (auto dir = html->attribute("dir"); dir.has_value()) {
-                auto value = lowercase(trim(*dir));
+                auto value = ascii_lowercase(trim(*dir));
                 if (value == "ltr" || value == "rtl")
                     article.direction = value;
             }
@@ -286,7 +285,7 @@ private:
             if (!child->is_element())
                 continue;
             if (child->is_element("meta")) {
-                auto key = lowercase(child->attribute("property").value_or(child->attribute("name").value_or("")));
+                auto key = ascii_lowercase(child->attribute("property").value_or(child->attribute("name").value_or("")));
                 auto content = std::string(trim(child->attribute("content").value_or("")));
                 if (content.empty())
                     continue;
@@ -314,7 +313,7 @@ private:
         for (auto const& child : node.children) {
             if (!child->is_element())
                 continue;
-            if (is_never_content(child->name) || is_hidden(*child) || has_chrome_role(*child) || is_unlikely_candidate(*child)) {
+            if (is_unlikely_or_hidden(*child)) {
                 m_removed.insert(child.get());
                 continue;
             }
@@ -329,8 +328,7 @@ private:
         std::string collapsed;
         bool last_space = true;
         for (auto c : raw) {
-            bool space = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-            if (space) {
+            if (is_html_whitespace(c)) {
                 if (!last_space)
                     collapsed.push_back(' ');
                 last_space = true;
@@ -374,7 +372,11 @@ private:
 
     double link_density(Node const& node) const
     {
-        auto text_length = inner_text(node).size();
+        return link_density(node, inner_text(node).size());
+    }
+
+    double link_density(Node const& node, size_t text_length) const
+    {
         if (text_length == 0)
             return 0;
         return std::min(1.0, static_cast<double>(link_text_length(node)) / static_cast<double>(text_length));
@@ -466,16 +468,14 @@ private:
     std::vector<Node const*> gather_with_siblings(Node const& top)
     {
         auto const* parent = top.parent;
-        std::vector<Node const*> nodes;
-        if (!parent) {
-            nodes.push_back(&top);
-            return nodes;
-        }
+        if (!parent)
+            return { &top };
 
         auto top_score = m_final_scores[&top];
         auto threshold = std::max(10.0, top_score * 0.2);
         auto top_class = top.attribute("class").value_or("");
 
+        std::vector<Node const*> nodes;
         for (auto const& sibling : parent->children) {
             if (sibling.get() == &top) {
                 nodes.push_back(&top);
@@ -492,7 +492,7 @@ private:
             }
             if (sibling->is_element("p")) {
                 auto text = inner_text(*sibling);
-                auto density = link_density(*sibling);
+                auto density = link_density(*sibling, text.size());
                 if ((text.size() > 80 && density < 0.25) || (!text.empty() && text.size() <= 80 && density == 0 && contains(text, ". ")))
                     nodes.push_back(sibling.get());
             }
@@ -556,12 +556,12 @@ private:
                 continue;
             // Navigation holds links and labels about other pages, never this one's author. So do the page's own footer
             // and sidebars, but an article's footer or aside often credits its author.
-            if (child->name == "nav" || lowercase(child->attribute("role").value_or("")) == "navigation")
+            if (child->name == "nav" || ascii_lowercase(child->attribute("role").value_or("")) == "navigation")
                 continue;
             if (!inside_article && (child->name == "footer" || child->name == "aside"))
                 continue;
-            auto rel = lowercase(child->attribute("rel").value_or(""));
-            auto itemprop = lowercase(child->attribute("itemprop").value_or(""));
+            auto rel = ascii_lowercase(child->attribute("rel").value_or(""));
+            auto itemprop = ascii_lowercase(child->attribute("itemprop").value_or(""));
             auto match = class_and_id(*child);
             if (rel == "author" || contains(itemprop, "author") || names_author(match)) {
                 auto text = child->text_content();
@@ -577,7 +577,7 @@ private:
     static std::string clean_byline(std::string_view byline)
     {
         auto text = trim(byline);
-        if (text.size() > 3 && (lowercase(text.substr(0, 3)) == "by "))
+        if (text.size() > 3 && (ascii_lowercase(text.substr(0, 3)) == "by "))
             text = trim(text.substr(3));
         return std::string(text);
     }
@@ -598,7 +598,7 @@ private:
         host = host.substr(0, host.find(':'));
         if (host.substr(0, 4) == "www.")
             host.remove_prefix(4);
-        return lowercase(host);
+        return ascii_lowercase(host);
     }
 
     // ---- Sanitizing serializer ----
@@ -655,8 +655,7 @@ private:
         if (node.type == Node::Type::Comment)
             return;
         if (node.type == Node::Type::Document) {
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             return;
         }
         if (is_removed(node))
@@ -665,7 +664,7 @@ private:
         // The title already heads the page; drop a heading that repeats it.
         if ((node.is_element("h1") || node.is_element("h2")) && !m_dropped_title_heading) {
             auto text = node.text_content();
-            if (!text.empty() && lowercase(text) == lowercase(resolve_title_cached())) {
+            if (!text.empty() && ascii_lowercase(text) == m_lowercase_title) {
                 m_dropped_title_heading = true;
                 return;
             }
@@ -680,13 +679,11 @@ private:
         case Treatment::Drop:
             return;
         case Treatment::Unwrap:
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             return;
         case Treatment::UnwrapAsBlock:
             out += "<div>";
-            for (auto const& child : node.children)
-                serialize(*child, out, depth + 1, false);
+            serialize_children(node, out, depth);
             out += "</div>";
             return;
         case Treatment::Keep:
@@ -699,8 +696,7 @@ private:
             std::optional<std::string> safe = href.has_value() ? safe_link_url(m_base_url, *href) : std::nullopt;
             if (!safe.has_value()) {
                 // A link to somewhere Reader View won't go keeps its words but not its target.
-                for (auto const& child : node.children)
-                    serialize(*child, out, depth + 1, false);
+                serialize_children(node, out, depth);
                 return;
             }
             attributes += " href=\"" + escape_html_attribute(*safe) + "\"";
@@ -762,16 +758,14 @@ private:
         out += "<" + tag + attributes + ">";
         if (is_void_element(tag))
             return;
-        for (auto const& child : node.children)
-            serialize(*child, out, depth + 1, false);
+        serialize_children(node, out, depth);
         out += "</" + tag + ">";
     }
 
-    std::string const& resolve_title_cached()
+    void serialize_children(Node const& node, std::string& out, size_t depth)
     {
-        if (!m_title_cache.has_value())
-            m_title_cache = resolve_title();
-        return *m_title_cache;
+        for (auto const& child : node.children)
+            serialize(*child, out, depth + 1, false);
     }
 
     std::unique_ptr<Node> m_document;
@@ -785,14 +779,10 @@ private:
     std::unordered_set<Node const*> m_removed;
     std::unordered_map<Node const*, double> m_scores;
     std::unordered_map<Node const*, double> m_final_scores;
-    std::optional<std::string> m_title_cache;
+    // The resolved title, lowercased, set before serialization.
+    std::string m_lowercase_title;
     bool m_dropped_title_heading { false };
 };
-
-bool is_unlikely_or_hidden(Node const& node)
-{
-    return is_never_content(node.name) || is_hidden(node) || has_chrome_role(node) || is_unlikely_candidate(node);
-}
 
 void readerable_score(Node const& node, double& score)
 {
@@ -837,15 +827,14 @@ bool is_probably_readerable(std::string_view html)
 
 std::optional<std::string> best_srcset_candidate(std::string_view srcset)
 {
-    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
     std::optional<std::string> best;
     double best_size = -1;
     size_t i = 0;
     while (i < srcset.size()) {
-        while (i < srcset.size() && (is_space(srcset[i]) || srcset[i] == ','))
+        while (i < srcset.size() && (is_html_whitespace(srcset[i]) || srcset[i] == ','))
             ++i;
         auto url_start = i;
-        while (i < srcset.size() && !is_space(srcset[i]))
+        while (i < srcset.size() && !is_html_whitespace(srcset[i]))
             ++i;
         auto url = srcset.substr(url_start, i - url_start);
         bool candidate_ended = false;

@@ -8,6 +8,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/AI/AcpPane.h>
@@ -184,16 +185,24 @@ void AiModule::update_pane_button()
         m_pane_button->setVisible(wanted);
 }
 
+// Hides or removes the pane, and gives the page the focus back rather than leaving it in a pane that goes.
+template<typename Callback>
+static void put_pane_away(Ladybird::BrowserWindow& window, QWidget& pane, Callback hide_or_remove)
+{
+    auto pane_had_focus = pane.isAncestorOf(QApplication::focusWidget());
+    hide_or_remove();
+    if (auto* tab = window.current_tab(); tab && pane_had_focus)
+        tab->view().setFocus(Qt::OtherFocusReason);
+}
+
 void AiModule::remove_pane()
 {
     if (!m_pane)
         return;
-    // The page takes the focus back, rather than leaving it in a pane that goes.
-    auto pane_had_focus = m_pane->isAncestorOf(QApplication::focusWidget());
-    m_window.tab_widget().set_page_side_pane(nullptr, 0);
-    delete m_pane.data();
-    if (auto* tab = m_window.current_tab(); tab && pane_had_focus)
-        tab->view().setFocus(Qt::OtherFocusReason);
+    put_pane_away(m_window, *m_pane, [this] {
+        m_window.tab_widget().set_page_side_pane(nullptr, 0);
+        delete m_pane.data();
+    });
 }
 
 void AiModule::toggle_pane()
@@ -204,11 +213,7 @@ void AiModule::toggle_pane()
         return;
     if (m_pane) {
         if (!m_pane->isHidden()) {
-            // The page takes the focus back, rather than leaving it in the hidden pane.
-            auto pane_had_focus = m_pane->isAncestorOf(QApplication::focusWidget());
-            m_pane->hide();
-            if (auto* tab = m_window.current_tab(); tab && pane_had_focus)
-                tab->view().setFocus(Qt::OtherFocusReason);
+            put_pane_away(m_window, *m_pane, [this] { m_pane->hide(); });
         } else if (can_show_pane()) {
             m_pane->show();
             static_cast<AcpPane*>(m_pane.data())->focus_input();
@@ -315,19 +320,9 @@ void AiModule::show_connections()
     dialog->show();
 }
 
-namespace {
-
-class ActiveWindowAiHandler {
-public:
-    static AiModule* active_module()
-    {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<AiModule*>(window->superbird().module(AiModule::MODULE_ID));
-    }
-};
-
+static AiModule* active_module()
+{
+    return active_window_module<AiModule>(AiModule::MODULE_ID);
 }
 
 void AiModule::register_actions(ModuleRegistry& registry)
@@ -338,11 +333,11 @@ void AiModule::register_actions(ModuleRegistry& registry)
         .title = "Show or hide the AI pane"sv,
         .category = "AI"sv,
         .is_available = [] {
-            auto* module = ActiveWindowAiHandler::active_module();
+            auto* module = active_module();
             return module && module->can_show_pane();
         },
         .trigger = [] {
-            if (auto* module = ActiveWindowAiHandler::active_module())
+            if (auto* module = active_module())
                 module->toggle_pane();
         },
     });
@@ -351,9 +346,9 @@ void AiModule::register_actions(ModuleRegistry& registry)
         .module_id = MODULE_ID,
         .title = "AI connections…"sv,
         .category = "AI"sv,
-        .is_available = [] { return ActiveWindowAiHandler::active_module() != nullptr; },
+        .is_available = [] { return active_module() != nullptr; },
         .trigger = [] {
-            if (auto* module = ActiveWindowAiHandler::active_module())
+            if (auto* module = active_module())
                 module->show_connections();
         },
     });

@@ -6,6 +6,7 @@
 
 #include <AK/Function.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceGlyphs.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspacePicker.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspacePresets.h>
@@ -38,17 +39,6 @@ static constexpr int TINT_CHOICE_SIZE = 26;
 static constexpr int PREVIEW_SIZE = 36;
 static constexpr int LETTER_ICON_ID = 0;
 static constexpr int ACCENT_TINT_ID = 0;
-
-static QString to_qstring(std::string_view string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
-}
-
-static std::string to_std_string(QString const& string)
-{
-    auto utf8 = string.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
-}
 
 // An icon painted at each of the device pixel ratios the chrome's icons come in.
 static QIcon paint_icon(int size, Function<void(QPainter&, QRectF const&)> const& paint)
@@ -126,11 +116,7 @@ void WorkspacePicker::build_presets_page()
     for (auto const& preset : Workspaces::PRESETS) {
         auto* tile = add_tile(to_qstring(preset.name), index++);
         QObject::connect(tile, &QToolButton::clicked, this, [this, &preset] {
-            auto accept = AK::move(on_accept);
-            close();
-            if (accept)
-                accept({ .name = std::string(preset.name), .icon = Workspaces::icon_for_glyph(preset.glyph), .tint = preset.tint });
-            on_accept = AK::move(accept);
+            close_and_accept({ .name = std::string(preset.name), .icon = Workspaces::icon_for_glyph(preset.glyph), .tint = preset.tint });
         });
         m_preset_tiles.append(tile);
     }
@@ -494,7 +480,11 @@ void WorkspacePicker::accept_editor()
     auto name = m_name_field->text().trimmed();
     if (name.isEmpty())
         return;
-    Result result { .name = to_std_string(name), .icon = m_icon, .tint = m_tint };
+    close_and_accept({ .name = to_std_string(name), .icon = m_icon, .tint = m_tint });
+}
+
+void WorkspacePicker::close_and_accept(Result result)
+{
     // NB: Closing may lead to the picker being reused, so the callback is held across it.
     auto accept = AK::move(on_accept);
     close();

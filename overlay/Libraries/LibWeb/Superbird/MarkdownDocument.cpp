@@ -200,13 +200,11 @@ bool contains(StringView const (&list)[N], Utf16FlyString const& name)
     return false;
 }
 
-// Links may go to the web, to email, or (from a local file) to other local files. Anything else, javascript: and
-// data: included, is dropped.
-bool is_allowed_url(StringView value, bool allow_file_urls)
+// A URL as URL parsing reads it, which ignores tabs and newlines inside it, and leading or trailing controls and spaces.
+// The result lives in the builder.
+StringView cleaned_url(StringView value, StringBuilder& cleaned)
 {
-    StringBuilder cleaned;
     for (auto c : value) {
-        // URL parsing ignores tabs and newlines inside a URL, and leading or trailing controls and spaces.
         if (c == '\t' || c == '\n' || c == '\r')
             continue;
         cleaned.append(c);
@@ -214,6 +212,24 @@ bool is_allowed_url(StringView value, bool allow_file_urls)
     auto url = cleaned.string_view().trim_whitespace();
     while (!url.is_empty() && static_cast<u8>(url[0]) <= 0x20)
         url = url.substring_view(1);
+    return url;
+}
+
+// The URL of one candidate in a srcset, without its size descriptor.
+StringView srcset_candidate_url(StringView candidate)
+{
+    auto url = candidate.trim_whitespace();
+    if (auto space = url.find_any_of(" \t\n"sv); space.has_value())
+        url = url.substring_view(0, *space);
+    return url;
+}
+
+// Links may go to the web, to email, or (from a local file) to other local files. Anything else, javascript: and
+// data: included, is dropped.
+bool is_allowed_url(StringView value, bool allow_file_urls)
+{
+    StringBuilder cleaned;
+    auto url = cleaned_url(value, cleaned);
 
     for (size_t i = 0; i < url.length(); ++i) {
         auto c = url[i];
@@ -233,16 +249,9 @@ bool is_allowed_url(StringView value, bool allow_file_urls)
 // references like //host/image.png.
 bool is_remote_url(StringView value)
 {
+    // "/<TAB>/host" is "//host" once cleaned.
     StringBuilder cleaned;
-    for (auto c : value) {
-        // As in is_allowed_url: URL parsing ignores tabs and newlines inside a URL, so "/<TAB>/host" is "//host".
-        if (c == '\t' || c == '\n' || c == '\r')
-            continue;
-        cleaned.append(c);
-    }
-    auto url = cleaned.string_view().trim_whitespace();
-    while (!url.is_empty() && static_cast<u8>(url[0]) <= 0x20)
-        url = url.substring_view(1);
+    auto url = cleaned_url(value, cleaned);
     if (url.length() >= 2 && (url[0] == '/' || url[0] == '\\') && (url[1] == '/' || url[1] == '\\'))
         return true;
     for (size_t i = 0; i < url.length(); ++i) {
@@ -258,10 +267,7 @@ bool is_remote_url(StringView value)
 bool has_remote_srcset(StringView value)
 {
     for (auto candidate : value.split_view(',')) {
-        auto url = candidate.trim_whitespace();
-        if (auto space = url.find_any_of(" \t\n"sv); space.has_value())
-            url = url.substring_view(0, *space);
-        if (is_remote_url(url))
+        if (is_remote_url(srcset_candidate_url(candidate)))
             return true;
     }
     return false;
@@ -279,10 +285,7 @@ bool is_remote_source_attribute(DOM::Element const& element, Utf16FlyString cons
 bool is_allowed_srcset(StringView value, bool allow_file_urls)
 {
     for (auto candidate : value.split_view(',')) {
-        auto url = candidate.trim_whitespace();
-        if (auto space = url.find_any_of(" \t\n"sv); space.has_value())
-            url = url.substring_view(0, *space);
-        if (!is_allowed_url(url, allow_file_urls))
+        if (!is_allowed_url(srcset_candidate_url(candidate), allow_file_urls))
             return false;
     }
     return true;
@@ -465,14 +468,7 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     auto filename_utf16 = Utf16String::from_utf8_with_replacement_character(filename);
 
     MUST(source->set_text_content(Utf16String::from_utf8(markdown)));
-    MUST(name->set_text_content(filename_utf16));
-    // A local file is already on disk, so it only gets a download link when it came from the web.
-    if (url.scheme() == "file"sv) {
-        download->remove();
-    } else {
-        download->set_attribute_value("href"_utf16_fly_string, Utf16String::from_utf8(url.serialize()));
-        download->set_attribute_value("download"_utf16_fly_string, filename_utf16);
-    }
+    fill_viewer_bar(*name, *download, url, filename_utf16);
 
     auto markdown_view = markdown.bytes_as_string_view();
     auto html = ::Superbird::Markdown::to_html(std::string_view { markdown_view.characters_without_null_termination(), markdown_view.length() });
@@ -490,12 +486,11 @@ void build_page(DOM::Document& document, String const& markdown, URL::URL const&
     auto remote_media_left_out = sanitize(*fragment.value(), url.scheme() == "file"sv);
     MUST(preview->append_child(*fragment.value()));
     if (remote_media_left_out > 0) {
-        auto note = MUST(DOM::create_element(document, "p"_utf16_fly_string, Namespace::HTML));
-        note->set_attribute_value("class"_utf16_fly_string, u"sbmd-note"_utf16);
-        MUST(note->set_text_content(remote_media_left_out == 1
+        add_viewer_note(*preview,
+            remote_media_left_out == 1
                 ? u"1 image or media file from the web wasn't loaded, so opening this file doesn't contact other sites."_utf16
-                : Utf16String::formatted("{} images or media files from the web weren't loaded, so opening this file doesn't contact other sites.", remote_media_left_out)));
-        preview->insert_before(note, preview->first_child());
+                : Utf16String::formatted("{} images or media files from the web weren't loaded, so opening this file doesn't contact other sites.", remote_media_left_out),
+            u"sbmd-note"_utf16);
     }
 
     // Name the tab after the first heading, like a README on GitHub, or else after the file.

@@ -59,7 +59,8 @@ void SwipeTracker::lock_axis()
     }
     // Content moving right is a scroll toward the page's start, past which lies the page before.
     auto direction = m_total_dx > 0 ? Direction::Back : Direction::Forward;
-    if ((direction == Direction::Back && !m_can_go_back) || (direction == Direction::Forward && !m_can_go_forward) || m_page_used_early) {
+    auto can_go = direction == Direction::Back ? m_can_go_back : m_can_go_forward;
+    if (!can_go || m_page_used_early) {
         m_state = State::Ignored;
         return;
     }

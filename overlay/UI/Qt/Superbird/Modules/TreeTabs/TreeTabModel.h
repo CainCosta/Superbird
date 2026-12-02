@@ -181,6 +181,10 @@ private:
     Vector<TreeNodeId> const& sibling_list(Optional<TreeNodeId> parent_id) const;
     void detach_from_parent(TreeNodeId node_id);
     void append_subtree(TreeNodeId node_id, Vector<TreeNodeId>& out) const;
+    Vector<TreeNodeId> all_nodes_in_order() const;
+    Vector<Tab*> tabs_of(Vector<TreeNodeId> const&) const;
+    void insert_children(Vector<TreeNodeId> const& children, Optional<TreeNodeId> parent_id, size_t index);
+    BranchColor next_root_auto_color(TreeNodeId root_id, Function<bool(Tab const&)> const& is_hidden, size_t& branch_index) const;
     bool is_visible_branch(TreeNodeId root_id, Function<bool(Tab const&)> const& is_hidden) const;
     void append_visible_rows(
         TreeNodeId node_id,
@@ -201,15 +205,19 @@ private:
         BranchColor inherited_color,
         HashTable<TreeNodeId> const& included,
         Vector<VisibleTreeRow>& out) const;
+    // What a collapsed branch hides: how many tabs, and whether any is active, playing audio or wants attention.
+    struct DescendantIndicators {
+        size_t count { 0 };
+        bool has_active { false };
+        bool has_audio { false };
+        bool has_attention { false };
+    };
     void collect_descendant_indicators(
         TreeNodeId node_id,
         Tab const* active_tab,
         Function<bool(Tab const&)> const& has_audio,
         Function<bool(Tab const&)> const& needs_attention,
-        size_t& count,
-        bool& has_active,
-        bool& has_audio_flag,
-        bool& has_attention_flag) const;
+        DescendantIndicators&) const;
 
     TreeNodeId m_next_id { 1 };
     HashMap<TreeNodeId, TreeNode> m_nodes;

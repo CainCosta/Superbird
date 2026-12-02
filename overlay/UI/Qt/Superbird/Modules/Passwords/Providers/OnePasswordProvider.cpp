@@ -5,9 +5,11 @@
  */
 
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
+#include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/OnePasswordParser.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Providers/OnePasswordProvider.h>
+#include <UI/Qt/Superbird/Modules/Passwords/QtText.h>
 
 #include <QFileInfo>
 #include <QJsonArray>
@@ -16,25 +18,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 
-#include <chrono>
-
 namespace Superbird::Passwords {
-
-namespace {
-
-int64_t now_epoch()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-QString to_qstr(std::string_view s)
-{
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-
-} // namespace
 
 OnePasswordProvider::OnePasswordProvider(QObject* parent)
     : QObject(parent)
@@ -181,7 +165,7 @@ void OnePasswordProvider::sync(StatusCallback callback)
         }
 
         m_cached_summaries = std::move(*parsed);
-        m_last_sync_time = now_epoch();
+        m_last_sync_time = now_epoch_seconds();
         m_state = ProviderState::Unlocked;
         m_last_error.clear();
         if (on_changed)

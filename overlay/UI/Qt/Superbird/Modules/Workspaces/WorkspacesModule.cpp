@@ -10,6 +10,8 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
+#include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/Confirm.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
@@ -53,11 +55,6 @@ static constexpr Array<ModuleShortcut, 13> SHORTCUTS { {
     { .command_id = "workspaces.move_tab_to_next"sv, .title = "Move the current tab to the next workspace"sv },
 } };
 
-static QString to_qstring(std::string const& string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
-}
-
 namespace {
 
 // Tells the module when its window becomes the active one, so the bus's workspace titles follow the active window.
@@ -80,10 +77,6 @@ private:
     Function<void()> m_on_activate;
 };
 
-}
-
-namespace {
-
 // Routes Workspaces actions from the action bus to the active window's module.
 class ActiveWindowWorkspacesHandler final : public WorkspacesCommandHandler {
 public:
@@ -101,10 +94,7 @@ public:
 
     static WorkspacesModule* active_module()
     {
-        auto* window = Ladybird::Application::the().active_window_if_any();
-        if (!window)
-            return nullptr;
-        return static_cast<WorkspacesModule*>(window->superbird().module(WORKSPACES_MODULE_ID));
+        return active_window_module<WorkspacesModule>(WORKSPACES_MODULE_ID);
     }
 };
 
@@ -136,8 +126,7 @@ WorkspacesModule::WorkspacesModule(Ladybird::BrowserWindow& window)
 
 WorkspacesModule::~WorkspacesModule()
 {
-    if (m_persist_timer && m_persist_timer->isActive())
-        persist_now();
+    flush_pending_persist();
     uninstall();
 }
 
@@ -205,8 +194,7 @@ void WorkspacesModule::on_enabled_changed(bool enabled)
         install();
         return;
     }
-    if (m_persist_timer && m_persist_timer->isActive())
-        persist_now();
+    flush_pending_persist();
     uninstall();
     // With the module off, every tab shows again.
     m_window.superbird().update_tab_visibility();
@@ -256,6 +244,40 @@ Ladybird::Tab* WorkspacesModule::tab_for_key(Workspaces::TabKey key)
     return nullptr;
 }
 
+void WorkspacesModule::activate_tab_for_key(Workspaces::TabKey key)
+{
+    if (auto* tab = tab_for_key(key))
+        m_window.activate_tab(m_window.tab_index(tab));
+}
+
+// The window shows its current tab's workspace.
+void WorkspacesModule::follow_current_tab_workspace()
+{
+    auto* current = m_window.current_tab();
+    if (!current)
+        return;
+    if (auto workspace = m_model.workspace_of(key_for(*current)); workspace.has_value() && *workspace != m_model.active_workspace()) {
+        auto order = strip_order();
+        m_model.activate(*workspace, order);
+    }
+}
+
+// A tab that's gone (or was replaced) takes its address field badge and menu along.
+void WorkspacesModule::forget_tab_ui(Ladybird::Tab* tab)
+{
+    if (auto action = m_pill_actions.take(tab); action.has_value())
+        delete action->data();
+    m_tab_menus.remove(tab);
+}
+
+std::vector<std::string> WorkspacesModule::workspace_names() const
+{
+    std::vector<std::string> names;
+    for (auto const& workspace : m_model.workspaces())
+        names.push_back(workspace.name);
+    return names;
+}
+
 // Only a window restored from the session has stored workspaces. Session ids are SQLite row ids, which get reused once
 // the session tables empty, so a fresh window's id may match rows a long-gone window left behind; a fresh window ignores
 // them, and its first save replaces them.
@@ -285,14 +307,7 @@ void WorkspacesModule::load_restored_state()
     }
     restored.set_pinned_tabs_are_global(true);
     m_model = move(restored);
-
-    // The window shows its current tab's workspace.
-    if (auto* current = m_window.current_tab()) {
-        if (auto workspace = m_model.workspace_of(key_for(*current)); workspace.has_value() && *workspace != m_model.active_workspace()) {
-            auto order = strip_order();
-            m_model.activate(*workspace, order);
-        }
-    }
+    follow_current_tab_workspace();
 }
 
 void WorkspacesModule::on_tab_added(Ladybird::Tab& tab)
@@ -333,9 +348,7 @@ void WorkspacesModule::on_tab_removed(Ladybird::Tab& tab)
         m_current_tab_closing = true;
     if (auto key = m_keys.take(&tab); key.has_value())
         m_model.remove_tab(*key);
-    if (auto action = m_pill_actions.take(&tab); action.has_value())
-        delete action->data();
-    m_tab_menus.remove(&tab);
+    forget_tab_ui(&tab);
     schedule_persist();
     update_switcher();
 
@@ -350,12 +363,10 @@ void WorkspacesModule::on_tab_removed(Ladybird::Tab& tab)
         auto order = strip_order();
         auto tabs = m_model.tabs_in(m_model.active_workspace(), order);
         m_switching = true;
-        if (!tabs.empty()) {
-            if (auto* tab = tab_for_key(tabs.front()))
-                m_window.activate_tab(m_window.tab_index(tab));
-        } else {
+        if (!tabs.empty())
+            activate_tab_for_key(tabs.front());
+        else
             m_window.open_new_tab();
-        }
         m_switching = false;
         changed();
     });
@@ -367,9 +378,7 @@ void WorkspacesModule::on_tab_replaced(Ladybird::Tab const& old_tab, Ladybird::T
         return;
     auto* old_pointer = const_cast<Ladybird::Tab*>(&old_tab);
     auto key = m_keys.take(old_pointer);
-    if (auto action = m_pill_actions.take(old_pointer); action.has_value())
-        delete action->data();
-    m_tab_menus.remove(old_pointer);
+    forget_tab_ui(old_pointer);
     if (key.has_value()) {
         // The replacement keeps the tab's place, workspace and key.
         m_keys.set(&new_tab, *key);
@@ -449,15 +458,7 @@ void WorkspacesModule::on_tabs_reopened(i64 previous_window_id, ReadonlySpan<Reo
     if (m_window.session_window_id() != previous_window_id)
         store.save_window(previous_window_id, {});
 
-    // The window shows its current tab's workspace.
-    if (auto* current = m_window.current_tab()) {
-        if (auto workspace = m_model.workspace_of(key_for(*current)); workspace.has_value() && *workspace != m_model.active_workspace()) {
-            auto order = strip_order();
-            m_switching = true;
-            m_model.activate(*workspace, order);
-            m_switching = false;
-        }
-    }
+    follow_current_tab_workspace();
     changed();
 }
 
@@ -548,8 +549,7 @@ void WorkspacesModule::move_tab_to(Ladybird::Tab& tab, Workspaces::WorkspaceId w
             return;
         }
         m_switching = true;
-        if (auto* next = tab_for_key(remaining.front()))
-            m_window.activate_tab(m_window.tab_index(next));
+        activate_tab_for_key(remaining.front());
         m_switching = false;
     }
     changed();
@@ -592,9 +592,7 @@ void WorkspacesModule::place_picker()
 void WorkspacesModule::create_workspace_interactively(Function<void(Workspaces::WorkspaceId)> on_created)
 {
     auto& picker = this->picker();
-    std::vector<std::string> names;
-    for (auto const& workspace : m_model.workspaces())
-        names.push_back(workspace.name);
+    auto names = workspace_names();
     picker.on_accept = [this, on_created = move(on_created)](WorkspacePicker::Result result) {
         auto workspace = m_model.create_workspace(result.name, result.icon, result.tint);
         if (on_created)
@@ -658,10 +656,8 @@ void WorkspacesModule::delete_workspace_now(Workspaces::WorkspaceId workspace)
         auto tabs = m_model.tabs_in(m_model.active_workspace(), order);
         m_switching = true;
         m_window.superbird().update_tab_visibility(WindowHost::HideTabs::No);
-        if (auto* current = m_window.current_tab(); current && !tabs.empty() && is_tab_hidden(*current)) {
-            if (auto* tab = tab_for_key(tabs.front()))
-                m_window.activate_tab(m_window.tab_index(tab));
-        }
+        if (auto* current = m_window.current_tab(); current && !tabs.empty() && is_tab_hidden(*current))
+            activate_tab_for_key(tabs.front());
         m_switching = false;
     }
     changed();
@@ -789,16 +785,19 @@ void WorkspacesModule::publish_action_titles()
 {
     if (!is_enabled() || Ladybird::Application::the().active_window_if_any() != &m_window)
         return;
-    std::vector<std::string> names;
-    for (auto const& workspace : m_model.workspaces())
-        names.push_back(workspace.name);
-    set_workspace_switch_titles(ModuleRegistry::the(), handler(), names);
+    set_workspace_switch_titles(ModuleRegistry::the(), handler(), workspace_names());
 }
 
 void WorkspacesModule::schedule_persist()
 {
     if (m_persist_timer && is_enabled())
         m_persist_timer->start();
+}
+
+void WorkspacesModule::flush_pending_persist()
+{
+    if (m_persist_timer && m_persist_timer->isActive())
+        persist_now();
 }
 
 void WorkspacesModule::persist_now()

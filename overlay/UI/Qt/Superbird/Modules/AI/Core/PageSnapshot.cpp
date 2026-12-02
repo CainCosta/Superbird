@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageSnapshot.h>
 
@@ -240,22 +241,12 @@ std::string PageTree::text(size_t limit) const
     return out;
 }
 
-static std::string lowercase(std::string_view text)
-{
-    std::string out(text);
-    for (auto& c : out) {
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char>(c - 'A' + 'a');
-    }
-    return out;
-}
-
 std::vector<PageTree::Match> PageTree::find_text(std::string_view needle, size_t limit) const
 {
     std::vector<Match> matches;
     if (needle.empty())
         return matches;
-    auto wanted = lowercase(needle);
+    auto wanted = ascii_lowercase(needle);
     for (auto const& node : m_nodes) {
         if (matches.size() >= limit)
             break;
@@ -265,7 +256,7 @@ std::vector<PageTree::Match> PageTree::find_text(std::string_view needle, size_t
         if (node.role != "text leaf" && !node.is_password)
             candidates.push_back(node.value);
         for (auto candidate : candidates) {
-            if (lowercase(candidate).find(wanted) == std::string::npos)
+            if (ascii_lowercase(candidate).find(wanted) == std::string::npos)
                 continue;
             // The nearest element above with a ref.
             std::string ref;

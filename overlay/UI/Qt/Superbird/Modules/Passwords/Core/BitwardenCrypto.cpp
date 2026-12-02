@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/BitwardenCrypto.h>
 
 #include <openssl/core_names.h>
@@ -112,6 +113,22 @@ bool random_bytes(std::span<uint8_t> out)
     if (out.empty())
         return true;
     return RAND_bytes(out.data(), static_cast<int>(out.size())) == 1;
+}
+
+std::string random_uuid_string()
+{
+    uint8_t bytes[16] {};
+    random_bytes(bytes);
+    static constexpr char HEX[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(36);
+    for (int i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10)
+            out.push_back('-');
+        out.push_back(HEX[(bytes[i] >> 4) & 0x0F]);
+        out.push_back(HEX[bytes[i] & 0x0F]);
+    }
+    return out;
 }
 
 std::string base64_encode(std::span<uint8_t const> data)
@@ -728,18 +745,7 @@ SecureBytes BitwardenSymmetricKey::to_bytes() const
 
 std::string BitwardenCrypto::normalize_email(std::string_view email)
 {
-    size_t start = 0;
-    while (start < email.size() && std::isspace(static_cast<unsigned char>(email[start])))
-        ++start;
-    size_t end = email.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(email[end - 1])))
-        --end;
-
-    std::string out;
-    out.reserve(end - start);
-    for (size_t i = start; i < end; ++i)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(email[i]))));
-    return out;
+    return ascii_lower(trim_whitespace(email));
 }
 
 std::string BitwardenCrypto::auth_email_header(std::string_view email)

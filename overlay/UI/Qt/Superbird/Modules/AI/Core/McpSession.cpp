@@ -25,28 +25,7 @@ ToolResult ToolResult::image(std::string base64, std::string mime_type)
     return { { { ToolContent::Kind::Image, std::move(base64), std::move(mime_type) } }, false };
 }
 
-static Json reply(Json const& id, Json result)
-{
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("id", id);
-    message.set("result", std::move(result));
-    return message;
-}
-
-static Json failure(Json const& id, int code, std::string text)
-{
-    auto error = Json::object();
-    error.set("code", Json::integer(code));
-    error.set("message", Json::string(std::move(text)));
-    auto message = Json::object();
-    message.set("jsonrpc", Json::string("2.0"));
-    message.set("id", id);
-    message.set("error", std::move(error));
-    return message;
-}
-
-static Json result_json(ToolResult const& result)
+Json tool_content_json(ToolResult const& result)
 {
     auto content = Json::array();
     for (auto const& item : result.content) {
@@ -61,8 +40,13 @@ static Json result_json(ToolResult const& result)
         }
         content.append(std::move(entry));
     }
+    return content;
+}
+
+static Json result_json(ToolResult const& result)
+{
     auto json = Json::object();
-    json.set("content", std::move(content));
+    json.set("content", tool_content_json(result));
     json.set("isError", Json::boolean(result.is_error));
     return json;
 }
@@ -76,7 +60,7 @@ void McpSession::handle_message(std::string_view message, std::function<void(std
 {
     auto parsed = Json::parse(message);
     if (!parsed || !parsed->is_object()) {
-        send(failure(Json::null(), -32700, "Parse error").serialize());
+        send(jsonrpc_error(Json::null(), -32700, "Parse error").serialize());
         return;
     }
     auto const* id = parsed->find("id");
@@ -118,15 +102,15 @@ void McpSession::handle_request(Json const& id, std::string const& method, Json 
         result.set("capabilities", std::move(capabilities));
         result.set("serverInfo", std::move(info));
         result.set("instructions", Json::string("Tools to read and use the tabs of the Superbird browser. Call read_page to see a page and get refs for click and type. Password fields, private windows and the browser's own pages are never available. To make a per-site theme or user script for the person, read the skill make-a-theme or make-a-script first (call site_guide, or use the prompt of the same name); scripts need the person's approval in Superbird, themes do not."));
-        send(reply(id, std::move(result)).serialize());
+        send(jsonrpc_result(id, std::move(result)).serialize());
         return;
     }
     if (method == "ping") {
-        send(reply(id, Json::object()).serialize());
+        send(jsonrpc_result(id, Json::object()).serialize());
         return;
     }
     if (method == "tools/list") {
-        send(reply(id, tool_list_json()).serialize());
+        send(jsonrpc_result(id, tool_list_json()).serialize());
         return;
     }
     if (method == "prompts/list") {
@@ -146,14 +130,14 @@ void McpSession::handle_request(Json const& id, std::string const& method, Json 
         }
         auto result = Json::object();
         result.set("prompts", std::move(list));
-        send(reply(id, std::move(result)).serialize());
+        send(jsonrpc_result(id, std::move(result)).serialize());
         return;
     }
     if (method == "prompts/get") {
         auto name = params.string_at("name");
         auto const* skill = name ? find_skill(*name) : nullptr;
         if (!skill) {
-            send(failure(id, -32602, "Unknown prompt").serialize());
+            send(jsonrpc_error(id, -32602, "Unknown prompt").serialize());
             return;
         }
         std::string text(skill->markdown);
@@ -173,32 +157,32 @@ void McpSession::handle_request(Json const& id, std::string const& method, Json 
         auto result = Json::object();
         result.set("description", Json::string(std::string(skill->description)));
         result.set("messages", std::move(messages));
-        send(reply(id, std::move(result)).serialize());
+        send(jsonrpc_result(id, std::move(result)).serialize());
         return;
     }
     if (method == "tools/call") {
         auto name = params.string_at("name");
         if (!name) {
-            send(failure(id, -32602, "Missing tool name").serialize());
+            send(jsonrpc_error(id, -32602, "Missing tool name").serialize());
             return;
         }
         auto const* spec = find_tool(*name);
         if (!spec) {
-            send(failure(id, -32602, "Unknown tool " + *name).serialize());
+            send(jsonrpc_error(id, -32602, "Unknown tool " + *name).serialize());
             return;
         }
         auto const* arguments_member = params.find("arguments");
         auto arguments = arguments_member ? *arguments_member : Json::object();
         if (auto problem = validate_arguments(*spec, arguments)) {
-            send(reply(id, result_json(ToolResult::error(*problem))).serialize());
+            send(jsonrpc_result(id, result_json(ToolResult::error(*problem))).serialize());
             return;
         }
         m_backend.call_tool(*name, arguments, [id, send = std::move(send)](ToolResult result) {
-            send(reply(id, result_json(result)).serialize());
+            send(jsonrpc_result(id, result_json(result)).serialize());
         });
         return;
     }
-    send(failure(id, -32601, "Method not found").serialize());
+    send(jsonrpc_error(id, -32601, "Method not found").serialize());
 }
 
 }

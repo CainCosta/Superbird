@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 
 namespace Superbird::Ai {
@@ -121,16 +122,6 @@ std::optional<KeyPress> parse_key_press(std::string_view text)
     return std::nullopt;
 }
 
-static std::string lowercase_ascii(std::string_view text)
-{
-    std::string out(text);
-    for (auto& c : out) {
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char>(c - 'A' + 'a');
-    }
-    return out;
-}
-
 static bool is_css_whitespace(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
@@ -164,7 +155,7 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
             }
             if (i >= css.size())
                 return std::string("A theme an AI makes cannot end inside a string.");
-            auto content = lowercase_ascii(css.substr(start, i - start));
+            auto content = ascii_lowercase(css.substr(start, i - start));
             auto first = content.find_first_not_of(" \t\n\r\f");
             auto is_data = first != std::string::npos && std::string_view(content).substr(first).starts_with("data:") && content.find('\\') == std::string::npos;
             code += is_data ? "\"d\"" : "\"x\"";
@@ -206,7 +197,7 @@ std::optional<std::string> why_ai_theme_css_is_refused(std::string_view css)
         }
         code += c;
     }
-    code = lowercase_ascii(code);
+    code = ascii_lowercase(code);
     // NB: Spaces may sit between a function's name and its parenthesis in some parsers' eyes, so they are removed.
     std::string squeezed;
     for (char c : code) {
@@ -304,7 +295,7 @@ static bool is_plain_public_ipv4(std::string_view host)
 
 bool is_public_web_address(std::string_view address)
 {
-    auto text = lowercase_ascii(address);
+    auto text = ascii_lowercase(address);
     if (!text.starts_with("https://"))
         return false;
     // NB: A backslash, a space or a control character is read differently by different URL parsers.

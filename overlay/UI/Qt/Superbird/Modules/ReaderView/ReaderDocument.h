@@ -64,6 +64,12 @@ struct ReaderPreferences {
     void decrease_font_size();
     void increase_font_size();
     void cycle_line_height();
+    // Serif, Sans, Mono, and round again.
+    void cycle_font();
+    // System, Light, Sepia, Dark, and round again.
+    void cycle_theme();
+    // Narrow, Medium, Wide, and round again.
+    void cycle_width();
 
     bool operator==(ReaderPreferences const&) const = default;
 };

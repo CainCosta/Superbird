@@ -11,6 +11,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h>
@@ -34,15 +35,9 @@ namespace Superbird {
 using namespace SiteCustomizations;
 namespace Sc = Web::Superbird::SiteCustomization;
 
-
 static String to_string(std::string const& text)
 {
     return String::from_utf8_with_replacement_character(StringView { text.data(), text.size() });
-}
-
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
 }
 
 static Optional<String> string_field(JsonValue const& data, StringView key)
@@ -80,9 +75,12 @@ static StringView kind_name(Kind kind)
     return kind == Kind::Theme ? "theme"sv : "script"sv;
 }
 
-static std::string pattern_text(Sc::UrlPattern const& pattern)
+static JsonArray sites_json(Sc::Parsed const& parsed)
 {
-    return pattern.kind == Sc::PatternKind::All ? std::string("All sites") : pattern.value;
+    JsonArray sites;
+    for (auto const& pattern : Sc::site_patterns(parsed))
+        sites.must_append(to_string(pattern.kind == Sc::PatternKind::All ? std::string("All sites") : pattern.value));
+    return sites;
 }
 
 static Vector<SiteCustomizationsPage*>& open_pages()
@@ -188,18 +186,7 @@ static JsonObject describe_item(Item const& item)
     object.set("madeBy"sv, to_string(item.made_by));
     object.set("updatedAt"sv, item.updated_at_ms);
     object.set("error"sv, to_string(parsed.error));
-    JsonArray sites;
-    auto add = [&](std::vector<Sc::UrlPattern> const& patterns) {
-        for (auto const& pattern : patterns)
-            sites.must_append(to_string(pattern_text(pattern)));
-    };
-    if (item.kind == Kind::Theme) {
-        for (auto const& section : parsed.sections)
-            add(section.patterns);
-    } else {
-        add(parsed.includes);
-    }
-    object.set("sites"sv, move(sites));
+    object.set("sites"sv, sites_json(parsed));
     return object;
 }
 
@@ -227,14 +214,7 @@ void SiteCustomizationsPage::send_state(Optional<String> note)
             object.set("author"sv, to_string(parsed.author));
             object.set("noFrames"sv, parsed.no_frames);
             object.set("error"sv, kind.has_value() ? to_string(parsed.error) : "This file is neither a UserCSS theme nor a user script."_string);
-            JsonArray sites;
-            for (auto const& section : parsed.sections) {
-                for (auto const& pattern : section.patterns)
-                    sites.must_append(to_string(pattern_text(pattern)));
-            }
-            for (auto const& pattern : parsed.includes)
-                sites.must_append(to_string(pattern_text(pattern)));
-            object.set("sites"sv, move(sites));
+            object.set("sites"sv, sites_json(parsed));
             JsonArray libraries;
             for (auto const& library : parsed.requires_)
                 libraries.must_append(to_string(library));
@@ -483,10 +463,7 @@ void SiteCustomizationsPage::try_on_tab(JsonValue const& data)
             say(to_string(error), true);
             return;
         }
-        std::vector<std::string> sources;
-        for (auto const& library : libraries)
-            sources.push_back(library.second);
-        start(parsed, Sc::compose_script(parsed, sources));
+        start(parsed, Sc::compose_script(parsed, library_sources(libraries)));
     });
 }
 

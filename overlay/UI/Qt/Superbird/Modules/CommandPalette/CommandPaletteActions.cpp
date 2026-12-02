@@ -4,24 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/CommandActions.h>
 #include <UI/Qt/Superbird/Modules/CommandPalette/CommandPaletteActions.h>
 
 namespace Superbird {
 
 void register_browser_actions(ModuleRegistry& registry, BrowserCommandHandler& handler)
 {
-    for (auto const& definition : BROWSER_ACTIONS) {
-        auto command = definition.command;
-        registry.register_action(ActionDescriptor {
-            .id = definition.id,
-            .module_id = COMMAND_PALETTE_MODULE_ID,
-            .title = definition.title,
-            .category = BROWSER_ACTION_CATEGORY,
-            .is_available = [&handler, command] { return handler.can_run(command); },
-            .trigger = [&handler, command] { handler.run(command); },
-        });
-    }
+    register_command_actions(registry, COMMAND_PALETTE_MODULE_ID, BROWSER_ACTION_CATEGORY, BROWSER_ACTIONS, handler);
 }
 
 static std::string to_std_string(StringView view)

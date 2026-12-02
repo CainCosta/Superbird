@@ -118,6 +118,8 @@ private:
     QRect audio_button_rect_for_row(QRect const& row_rect, bool has_close_button) const;
 
     HitResult hit_test(QPoint const& viewport_pos) const;
+    Tab* tab_for_hit(HitResult const&) const;
+    int row_index_at_y(int viewport_y, int pinned_height) const;
     void update_scrollbars();
     void update_size_hint();
     int filter_bar_height() const;
@@ -147,7 +149,6 @@ private:
 
     HitResult m_hover {};
     Optional<TreeNodeId> m_pressed_node_id;
-    QPointer<Tab> m_pressed_pinned_tab;
     QPoint m_press_pos;
     bool m_dragging { false };
     bool m_drag_include_subtree { true };

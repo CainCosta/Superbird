@@ -35,6 +35,34 @@ static constexpr Array<ModuleShortcut, 7> SHORTCUTS { {
     { .command_id = "tree_tabs.toggle_mode"sv, .title = "Toggle tree-style tabs"sv },
 } };
 
+// A branch can go to a window of its own only if some tab stays behind.
+static bool branch_fits_in_new_window(Ladybird::TreeTabController const& controller, Ladybird::Tab const& tab, int window_tab_count)
+{
+    return static_cast<int>(controller.descendant_count(tab) + 1) < window_tab_count;
+}
+
+// A round swatch of a branch color, for the Branch Color menu (no icon for no color).
+static QIcon branch_color_swatch(Ladybird::BranchColor color)
+{
+    QIcon swatch;
+    auto qcolor = Ladybird::branch_color_to_qcolor(color);
+    if (!qcolor.isValid())
+        return swatch;
+    for (int scale = 1; scale <= 2; ++scale) {
+        QPixmap pixmap(14 * scale, 14 * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(qcolor);
+        painter.drawEllipse(QRectF(2, 2, 10, 10));
+        painter.end();
+        swatch.addPixmap(pixmap);
+    }
+    return swatch;
+}
+
 ModuleInfo TreeTabsModule::module_info()
 {
     return {
@@ -62,8 +90,7 @@ TreeTabsModule::TreeTabsModule(Ladybird::BrowserWindow& window)
     // NB: The window's WindowHost is still being made while its modules are, so it's asked only once it exists.
     QTimer::singleShot(0, m_controller.ptr(), [this] {
         m_controller->set_tab_hidden_predicate([this](Ladybird::Tab& tab) { return m_window.superbird().is_tab_hidden(tab); });
-        if (m_controller->is_enabled())
-            m_controller->refresh_view();
+        refresh_view_if_enabled();
     });
 }
 
@@ -76,9 +103,7 @@ void TreeTabsModule::sync_sidebar_visibility()
 
 void TreeTabsModule::on_enabled_changed(bool)
 {
-    sync_sidebar_visibility();
-    m_controller->on_settings_changed();
-    update_window_tab_layout_menu();
+    on_settings_changed();
 }
 
 void TreeTabsModule::on_settings_changed()
@@ -152,41 +177,23 @@ void TreeTabsModule::on_tabs_reopened(i64, ReadonlySpan<ReopenedTab> tabs)
 
 void TreeTabsModule::attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu)
 {
-    auto* new_child_tab_action = new QAction("New &Child Tab", &tab);
-    QObject::connect(new_child_tab_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->new_child_tab(*tab_ptr);
-    });
+    // Each branch action runs on the tab the menu belongs to, while it's still around.
+    auto make_action = [&](QString const& text, auto run) {
+        auto* action = new QAction(text, &tab);
+        QObject::connect(action, &QAction::triggered, &tab, [this, run, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
+            if (tab_ptr)
+                run(*m_controller, *tab_ptr);
+        });
+        return action;
+    };
 
-    auto* toggle_branch_action = new QAction(&tab);
-    QObject::connect(toggle_branch_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->toggle_branch_collapsed(*tab_ptr);
-    });
-
-    auto* unload_branch_action = new QAction("&Unload Branch", &tab);
-    QObject::connect(unload_branch_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->unload_branch(*tab_ptr);
-    });
-
-    auto* bookmark_branch_action = new QAction("&Bookmark Branch…", &tab);
-    QObject::connect(bookmark_branch_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->bookmark_branch(*tab_ptr);
-    });
-
-    auto* move_branch_to_new_window_action = new QAction("Move Branch to New Window", &tab);
-    QObject::connect(move_branch_to_new_window_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->move_branch_to_new_window(*tab_ptr);
-    });
-
-    auto* close_branch_action = new QAction("Close B&ranch", &tab);
-    QObject::connect(close_branch_action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab)]() {
-        if (tab_ptr)
-            m_controller->close_branch(*tab_ptr);
-    });
+    auto* new_child_tab_action = make_action("New &Child Tab", [](auto& controller, auto& target) { controller.new_child_tab(target); });
+    // NB: Its text says which way it toggles, which update_tab_context_menu() sets.
+    auto* toggle_branch_action = make_action({}, [](auto& controller, auto& target) { controller.toggle_branch_collapsed(target); });
+    auto* unload_branch_action = make_action("&Unload Branch", [](auto& controller, auto& target) { controller.unload_branch(target); });
+    auto* bookmark_branch_action = make_action("&Bookmark Branch…", [](auto& controller, auto& target) { controller.bookmark_branch(target); });
+    auto* move_branch_to_new_window_action = make_action("Move Branch to New Window", [](auto& controller, auto& target) { controller.move_branch_to_new_window(target); });
+    auto* close_branch_action = make_action("Close B&ranch", [](auto& controller, auto& target) { controller.close_branch(target); });
 
     // Branch color tags: a submenu of swatches, checked on the tab's own tag.
     auto* color_menu = new QMenu("Branch Co&lor", &menu);
@@ -206,22 +213,7 @@ void TreeTabsModule::attach_tab_context_menu(Ladybird::Tab& tab, QMenu& menu)
         { Ladybird::BranchColor::Pink, "Pink"sv },
     };
     for (auto const& [color, name] : color_names) {
-        QIcon swatch;
-        if (auto qcolor = Ladybird::branch_color_to_qcolor(color); qcolor.isValid()) {
-            for (int scale = 1; scale <= 2; ++scale) {
-                QPixmap pixmap(14 * scale, 14 * scale);
-                pixmap.setDevicePixelRatio(scale);
-                pixmap.fill(Qt::transparent);
-                QPainter painter(&pixmap);
-                painter.setRenderHint(QPainter::Antialiasing);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(qcolor);
-                painter.drawEllipse(QRectF(2, 2, 10, 10));
-                painter.end();
-                swatch.addPixmap(pixmap);
-            }
-        }
-        auto* action = color_menu->addAction(swatch, qstring_from_ak_string(name));
+        auto* action = color_menu->addAction(branch_color_swatch(color), qstring_from_ak_string(name));
         action->setCheckable(true);
         action->setData(static_cast<int>(color));
         QObject::connect(action, &QAction::triggered, &tab, [this, tab_ptr = QPointer<Ladybird::Tab>(&tab), color] {
@@ -293,7 +285,7 @@ void TreeTabsModule::update_tab_context_menu(Ladybird::Tab& tab)
         actions.bookmark_branch->setVisible(has_branch);
     if (actions.move_branch_to_new_window) {
         actions.move_branch_to_new_window->setVisible(has_branch);
-        actions.move_branch_to_new_window->setEnabled(has_branch && static_cast<int>(m_controller->descendant_count(tab) + 1) < m_window.tab_count());
+        actions.move_branch_to_new_window->setEnabled(has_branch && branch_fits_in_new_window(*m_controller, tab, m_window.tab_count()));
     }
     if (actions.close_branch)
         actions.close_branch->setVisible(has_branch);
@@ -329,11 +321,15 @@ void TreeTabsModule::update_window_tab_layout_menu()
 
 void TreeTabsModule::on_tab_visibility_changed()
 {
-    if (m_controller->is_enabled())
-        m_controller->refresh_view();
+    refresh_view_if_enabled();
 }
 
 void TreeTabsModule::on_tab_markers_changed()
+{
+    refresh_view_if_enabled();
+}
+
+void TreeTabsModule::refresh_view_if_enabled()
 {
     if (m_controller->is_enabled())
         m_controller->refresh_view();
@@ -391,7 +387,7 @@ public:
         case TreeTabsCommand::UnloadBranch:
             return controller->has_unloadable_tabs_in_branch(*tab);
         case TreeTabsCommand::MoveBranchToNewWindow:
-            return controller->has_children(*tab) && static_cast<int>(controller->descendant_count(*tab) + 1) < window->tab_count();
+            return controller->has_children(*tab) && branch_fits_in_new_window(*controller, *tab, window->tab_count());
         case TreeTabsCommand::FocusFilter:
             return true;
         }

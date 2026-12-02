@@ -126,9 +126,17 @@ TreeTabItemAccessible::~TreeTabItemAccessible()
     delete m_object;
 }
 
+// Where the view shows the tab, or nothing when it doesn't (any more), which makes the item invalid.
+static Optional<TreeTabView::ShownTab> shown_tab(QPointer<TreeTabView> const& view, QPointer<Tab> const& tab)
+{
+    if (!view || !tab)
+        return {};
+    return view->shown_tab_for(tab);
+}
+
 bool TreeTabItemAccessible::isValid() const
 {
-    return m_view && m_tab && m_view->shown_tab_for(m_tab).has_value();
+    return shown_tab(m_view, m_tab).has_value();
 }
 
 QWindow* TreeTabItemAccessible::window() const
@@ -150,18 +158,18 @@ QAccessibleInterface* TreeTabItemAccessible::parent() const
 
 QString TreeTabItemAccessible::text(QAccessible::Text type) const
 {
-    if (!isValid())
+    auto shown = shown_tab(m_view, m_tab);
+    if (!shown.has_value())
         return {};
-    auto shown = m_view->shown_tab_for(m_tab).release_value();
 
     if (type == QAccessible::Name)
         return m_tab->title().isEmpty() ? QStringLiteral("New Tab") : m_tab->title();
 
     if (type == QAccessible::Description) {
         QStringList details;
-        if (shown.is_pinned)
+        if (shown->is_pinned)
             details.append(QStringLiteral("Pinned"));
-        if (auto const* row = m_view->row_for(shown)) {
+        if (auto const* row = m_view->row_for(*shown)) {
             if (row->depth > 0)
                 details.append(QStringLiteral("Level %1").arg(row->depth + 1));
             if (row->has_children && row->collapsed)
@@ -179,21 +187,22 @@ QString TreeTabItemAccessible::text(QAccessible::Text type) const
 
 QRect TreeTabItemAccessible::rect() const
 {
-    if (!isValid())
+    auto shown = shown_tab(m_view, m_tab);
+    if (!shown.has_value())
         return {};
-    auto rect = m_view->shown_tab_rect(m_view->shown_tab_for(m_tab).release_value());
+    auto rect = m_view->shown_tab_rect(*shown);
     return { m_view->viewport()->mapToGlobal(rect.topLeft()), rect.size() };
 }
 
 QAccessible::State TreeTabItemAccessible::state() const
 {
     QAccessible::State state;
-    if (!isValid()) {
+    auto shown = shown_tab(m_view, m_tab);
+    if (!shown.has_value()) {
         state.invalid = true;
         return state;
     }
 
-    auto shown = m_view->shown_tab_for(m_tab).release_value();
     auto is_current = m_tab == m_view->controller().window().current_tab();
     state.selectable = true;
     state.selected = is_current;
@@ -202,14 +211,14 @@ QAccessible::State TreeTabItemAccessible::state() const
     state.focusable = true;
     state.focused = is_current && m_view->hasFocus();
 
-    if (auto const* row = m_view->row_for(shown); row && row->has_children) {
+    if (auto const* row = m_view->row_for(*shown); row && row->has_children) {
         state.expandable = true;
         state.expanded = !row->collapsed;
         state.collapsed = row->collapsed;
     }
 
-    auto visible_area = shown.is_pinned ? m_view->viewport()->rect() : m_view->visible_tree_area();
-    if (!visible_area.intersects(m_view->shown_tab_rect(shown)))
+    auto visible_area = shown->is_pinned ? m_view->viewport()->rect() : m_view->visible_tree_area();
+    if (!visible_area.intersects(m_view->shown_tab_rect(*shown)))
         state.offscreen = true;
     return state;
 }
@@ -223,14 +232,14 @@ QStringList TreeTabItemAccessible::actionNames() const
 
 void TreeTabItemAccessible::doAction(QString const& action_name)
 {
-    if (!isValid())
+    auto shown = shown_tab(m_view, m_tab);
+    if (!shown.has_value())
         return;
-    auto shown = m_view->shown_tab_for(m_tab).release_value();
 
     if (action_name == pressAction()) {
         m_view->controller().activate_tab(*m_tab);
     } else if (action_name == toggleAction()) {
-        if (auto const* row = m_view->row_for(shown); row && row->has_children)
+        if (auto const* row = m_view->row_for(*shown); row && row->has_children)
             m_view->controller().toggle_branch_collapsed(*m_tab);
     } else if (action_name == showMenuAction()) {
         // NB: The menu runs an event loop of its own, which mustn't start from inside the call that asked for it.

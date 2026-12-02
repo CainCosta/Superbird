@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/CommandPalette/FuzzyMatcher.h>
 
 #include <algorithm>
@@ -23,11 +24,6 @@ constexpr int PENALTY_GAP_EXTEND = 1;
 // Gaps longer than this cost no more, so a match far along a long URL is still worth something.
 constexpr int MAXIMUM_GAP_EXTENSIONS = 12;
 constexpr int UNMATCHED = INT_MIN / 4;
-
-constexpr char ascii_lowercase(char c)
-{
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-}
 
 constexpr bool is_ascii_upper(char c) { return c >= 'A' && c <= 'Z'; }
 constexpr bool is_ascii_lower(char c) { return c >= 'a' && c <= 'z'; }

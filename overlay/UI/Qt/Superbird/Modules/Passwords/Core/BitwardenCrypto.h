@@ -59,6 +59,9 @@ std::string base64url_encode(std::span<uint8_t const> data);
 // Cryptographically secure random bytes.
 bool random_bytes(std::span<uint8_t> out);
 
+// 16 random bytes in the 8-4-4-4-12 lowercase hex form of a UUID (no version or variant bits set).
+std::string random_uuid_string();
+
 // RFC 9106 Argon2id (uses OpenSSL 3.2+ EVP_KDF "ARGON2ID" when available, with a
 // clean-room RFC 9106 fallback when linked against OpenSSL 3.0.x in standalone unit tests).
 std::optional<SecureBytes> derive_argon2id(

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/SharedCredentials.h>
 
 #include <algorithm>
@@ -41,10 +42,7 @@ Index const& index()
 
 std::string normalize(std::string_view host)
 {
-    std::string out;
-    out.reserve(host.size());
-    for (char c : host)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    auto out = ascii_lower(host);
     while (!out.empty() && out.back() == '.')
         out.pop_back();
     return out;

@@ -84,6 +84,7 @@ private:
     };
 
     void sync_sidebar_visibility();
+    void refresh_view_if_enabled();
 
     Ladybird::BrowserWindow& m_window;
     NonnullOwnPtr<Ladybird::TreeTabController> m_controller;

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/SharedCredentials.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/UriMatcher.h>
 
@@ -21,24 +22,6 @@ UriMatcher::RegistrableDomainResolver& custom_resolver()
 {
     static UriMatcher::RegistrableDomainResolver resolver;
     return resolver;
-}
-
-std::string ascii_lower(std::string_view input)
-{
-    std::string out;
-    out.reserve(input.size());
-    for (char c : input)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    return out;
-}
-
-std::string_view trim(std::string_view s)
-{
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return s;
 }
 
 // Common multi-label public suffixes used as fallback when no libpsl resolver is registered (e.g., standalone unit tests).
@@ -70,7 +53,7 @@ std::string rule_host(std::string_view uri)
 {
     if (auto parsed = UriMatcher::parse_url(uri))
         return parsed->host;
-    return ascii_lower(trim(uri));
+    return ascii_lower(trim_whitespace(uri));
 }
 
 int base_rank_for_type(UriMatchType type)
@@ -90,6 +73,24 @@ int base_rank_for_type(UriMatchType type)
         return 0;
     }
     return 0;
+}
+
+// A login with its sort key, and its name lowercased once rather than in every comparison.
+struct Scored {
+    CredentialSummary summary;
+    int score { 0 };
+    std::string lower_name;
+
+    static Scored of(CredentialSummary const& summary, int score) { return { summary, score, ascii_lower(summary.name) }; }
+};
+
+std::vector<CredentialSummary> summaries_of(std::vector<Scored>&& scored)
+{
+    std::vector<CredentialSummary> out;
+    out.reserve(scored.size());
+    for (auto& s : scored)
+        out.push_back(std::move(s.summary));
+    return out;
 }
 
 } // namespace
@@ -143,7 +144,7 @@ bool UriMatcher::is_ip_address(std::string_view host)
 
 std::optional<ParsedUrl> UriMatcher::parse_url(std::string_view raw_url)
 {
-    auto s = trim(raw_url);
+    auto s = trim_whitespace(raw_url);
     if (s.empty())
         return std::nullopt;
 
@@ -265,20 +266,15 @@ std::string UriMatcher::registrable_domain(std::string_view host)
         return lower;
 
     std::string last_two = std::string(labels[labels.size() - 2]) + "." + std::string(labels[labels.size() - 1]);
-    if (is_known_multipart_public_suffix(last_two)) {
-        if (labels.size() >= 3)
-            return std::string(labels[labels.size() - 3]) + "." + last_two;
-        return last_two;
-    }
+    if (is_known_multipart_public_suffix(last_two))
+        return std::string(labels[labels.size() - 3]) + "." + last_two;
     return last_two;
 }
 
 bool UriMatcher::is_autofillable_url(std::string_view raw_url)
 {
     auto parsed = parse_url(raw_url);
-    if (!parsed)
-        return false;
-    return parsed->scheme == "http" || parsed->scheme == "https";
+    return parsed && is_web_scheme(parsed->scheme);
 }
 
 UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& rule)
@@ -312,9 +308,8 @@ UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& 
 
     case UriMatchType::StartsWith: {
         auto rule_parsed = parse_url(rule.uri);
-        std::string prefix = rule_parsed ? rule_parsed->normalized : std::string(trim(rule.uri));
-        // Strip trailing slash only if rule didn't specify a path beyond root.
-        auto raw_trimmed = trim(rule.uri);
+        std::string prefix = rule_parsed ? rule_parsed->normalized : std::string(trim_whitespace(rule.uri));
+        auto raw_trimmed = trim_whitespace(rule.uri);
         if (page->normalized.starts_with(prefix) || page_url.starts_with(raw_trimmed))
             return { true, base_rank_for_type(UriMatchType::StartsWith), UriMatchType::StartsWith };
         return {};
@@ -324,7 +319,7 @@ UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& 
         auto rule_parsed = parse_url(rule.uri);
         if (rule_parsed && page->normalized == rule_parsed->normalized)
             return { true, base_rank_for_type(UriMatchType::Exact), UriMatchType::Exact };
-        if (trim(page_url) == trim(rule.uri))
+        if (trim_whitespace(page_url) == trim_whitespace(rule.uri))
             return { true, base_rank_for_type(UriMatchType::Exact), UriMatchType::Exact };
         return {};
     }
@@ -345,8 +340,7 @@ UriMatchResult UriMatcher::match_rule(std::string_view page_url, UriRule const& 
         if (!rule_parsed)
             return {};
         // Only allow http/https cross-matching when both are web schemes, otherwise require same scheme.
-        bool both_web = (page->scheme == "http" || page->scheme == "https")
-            && (rule_parsed->scheme == "http" || rule_parsed->scheme == "https");
+        bool both_web = is_web_scheme(page->scheme) && is_web_scheme(rule_parsed->scheme);
         if (!both_web && page->scheme != rule_parsed->scheme)
             return {};
 
@@ -406,47 +400,40 @@ std::vector<CredentialSummary> UriMatcher::filter_and_rank(
     std::string_view page_url,
     std::vector<CredentialSummary> const& credentials)
 {
-    struct Scored {
-        CredentialSummary summary;
-        int rank;
-    };
-
     std::vector<Scored> matches;
     for (auto const& cred : credentials) {
         auto res = match_credential(page_url, cred);
         if (!res.matched)
             continue;
         int score = res.rank * 10 + (cred.favorite ? 5 : 0);
-        matches.push_back({ cred, score });
+        matches.push_back(Scored::of(cred, score));
         matches.back().summary.shared_from_site = res.shared_site ? res.shared_from_site : std::string {};
     }
 
     std::stable_sort(matches.begin(), matches.end(), [](Scored const& a, Scored const& b) {
-        if (a.rank != b.rank)
-            return a.rank > b.rank;
-        return ascii_lower(a.summary.name) < ascii_lower(b.summary.name);
+        if (a.score != b.score)
+            return a.score > b.score;
+        return a.lower_name < b.lower_name;
     });
-
-    std::vector<CredentialSummary> out;
-    out.reserve(matches.size());
-    for (auto& m : matches)
-        out.push_back(std::move(m.summary));
-    return out;
+    return summaries_of(std::move(matches));
 }
 
 std::vector<CredentialSummary> UriMatcher::search(
     std::string_view query,
     std::vector<CredentialSummary> const& credentials)
 {
-    auto q = ascii_lower(trim(query));
+    auto q = ascii_lower(trim_whitespace(query));
     if (q.empty()) {
-        auto out = credentials;
-        std::stable_sort(out.begin(), out.end(), [](CredentialSummary const& a, CredentialSummary const& b) {
-            if (a.favorite != b.favorite)
-                return a.favorite > b.favorite;
-            return ascii_lower(a.name) < ascii_lower(b.name);
+        std::vector<Scored> all;
+        all.reserve(credentials.size());
+        for (auto const& cred : credentials)
+            all.push_back(Scored::of(cred, 0));
+        std::stable_sort(all.begin(), all.end(), [](Scored const& a, Scored const& b) {
+            if (a.summary.favorite != b.summary.favorite)
+                return a.summary.favorite > b.summary.favorite;
+            return a.lower_name < b.lower_name;
         });
-        return out;
+        return summaries_of(std::move(all));
     }
 
     // The username is never searched: "outlook" is about the Outlook login, not every login whose username is an
@@ -459,10 +446,6 @@ std::vector<CredentialSummary> UriMatcher::search(
     };
     auto families = SharedCredentials::entries_named_by(q);
 
-    struct Scored {
-        CredentialSummary summary;
-        int tier;
-    };
     std::vector<Scored> matches;
     for (auto const& cred : credentials) {
         int tier = 0;
@@ -495,22 +478,17 @@ std::vector<CredentialSummary> UriMatcher::search(
             }
         }
         if (tier > 0)
-            matches.push_back({ cred, tier });
+            matches.push_back({ cred, tier, std::move(name) });
     }
 
     std::stable_sort(matches.begin(), matches.end(), [](Scored const& a, Scored const& b) {
-        if (a.tier != b.tier)
-            return a.tier > b.tier;
+        if (a.score != b.score)
+            return a.score > b.score;
         if (a.summary.favorite != b.summary.favorite)
             return a.summary.favorite > b.summary.favorite;
-        return ascii_lower(a.summary.name) < ascii_lower(b.summary.name);
+        return a.lower_name < b.lower_name;
     });
-
-    std::vector<CredentialSummary> out;
-    out.reserve(matches.size());
-    for (auto& m : matches)
-        out.push_back(std::move(m.summary));
-    return out;
+    return summaries_of(std::move(matches));
 }
 
 }

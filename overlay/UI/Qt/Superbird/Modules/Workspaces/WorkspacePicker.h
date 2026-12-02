@@ -69,6 +69,7 @@ private:
     void refresh_editor_icons();
     void refresh_preview();
     void accept_editor();
+    void close_and_accept(Result);
     Workspaces::Workspace edited_workspace() const;
 
     QWidget* m_presets_page { nullptr };
