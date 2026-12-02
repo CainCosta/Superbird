@@ -110,9 +110,12 @@ void AcpClient::request_config(AcpConfigValue const& value)
 void AcpClient::update_config_values(std::vector<AcpConfigValue> values)
 {
     // NB: Only once the session is made; before, they go with session/new.
+    // NB: A new model can move the agent to another effort, so the values after a changed one are sent again too.
     if (!m_session_id.empty() && (m_state == State::Ready || m_state == State::Working)) {
+        bool changed = false;
         for (auto const& value : values) {
-            if (std::find(m_config.begin(), m_config.end(), value) == m_config.end())
+            changed = changed || std::find(m_config.begin(), m_config.end(), value) == m_config.end();
+            if (changed)
                 request_config(value);
         }
     }

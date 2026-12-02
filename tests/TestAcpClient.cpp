@@ -334,6 +334,15 @@ void test_model_and_effort_go_to_the_session()
     EXPECT(h.events.problems.size() == 1);
     EXPECT(h.client.state() == AcpClient::State::Ready);
 
+    // A new model sends the effort again after it, as the model can change the agent's effort.
+    sent = h.sent.size();
+    h.client.update_config_values({ { "model", "claude-opus-5-5" }, { "effort", "high" } });
+    EXPECT(h.sent.size() == sent + 2);
+    EXPECT(h.sent[sent].find("params")->string_at("configId") == "model");
+    EXPECT(h.sent[sent].find("params")->string_at("value") == "claude-opus-5-5");
+    EXPECT(h.last().find("params")->string_at("configId") == "effort");
+    EXPECT(h.last().find("params")->string_at("value") == "high");
+
     // No values, no configOptions: the agent keeps its own.
     Harness plain;
     plain.client.start("/p", browser_server());

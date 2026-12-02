@@ -81,11 +81,13 @@ static constexpr Array<ModuleChoice, 3> CODEX_MODEL_CHOICES { {
     { "gpt-6.2-astra"sv, "GPT-6.2 Astra"sv },
     { AGENT_DEFAULT_CHOICE, "Codex's default"sv },
 } };
-static constexpr Array<ModuleChoice, 5> CODEX_EFFORT_CHOICES { {
+static constexpr Array<ModuleChoice, 7> CODEX_EFFORT_CHOICES { {
     { "low"sv, "Low"sv },
     { "medium"sv, "Medium"sv },
     { "high"sv, "High"sv },
     { "xhigh"sv, "Extra high"sv },
+    { "max"sv, "Max"sv },
+    { "ultra"sv, "Ultra"sv },
     { AGENT_DEFAULT_CHOICE, "The model's default"sv },
 } };
 
