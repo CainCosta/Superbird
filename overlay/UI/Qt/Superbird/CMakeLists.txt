@@ -339,6 +339,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp
         Superbird/Modules/AI/Core/AiPolicy.h
+        Superbird/Modules/AI/Core/ChatMarkdown.cpp
+        Superbird/Modules/AI/Core/ChatMarkdown.h
         Superbird/Modules/AI/Core/DevLog.cpp
         Superbird/Modules/AI/Core/DevLog.h
         Superbird/Modules/AI/Core/Json.cpp
