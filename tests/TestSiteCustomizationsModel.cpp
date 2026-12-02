@@ -141,6 +141,13 @@ int main()
         CHECK(model.active_for("file:///tmp/a.html", Audience::Normal, false).empty());
         CHECK(model.active_for("https://shop.test/x", Audience::Private, true).empty());
         CHECK(model.active_for("https://www.example.com/a", Audience::Private, true).size() == 1);
+
+        // The toolbar's popup lists what was written for a site whether it is on or off, so it can be switched back on.
+        model.set_enabled(1, false);
+        CHECK(model.active_for("https://www.example.com/a", Audience::Normal, false).empty());
+        auto written = model.written_for("https://www.example.com/a");
+        CHECK(written.size() == 1 && written[0]->id == 1 && !written[0]->enabled);
+        CHECK(model.written_for("https://other.test/").empty());
     }
 
     // A library fetched when a script was installed goes into what the script runs.

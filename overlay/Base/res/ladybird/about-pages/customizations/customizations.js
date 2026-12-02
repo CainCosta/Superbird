@@ -228,6 +228,7 @@ document.addEventListener("WebUIMessage", event => {
         state.note = data.note ? { message: data.note, isError: false } : null;
         if (state.editing?.id !== null && state.editing && !state.items.some(item => item.id === state.editing.id)) state.editing = null;
         if (data.draft) newFile(data.draft.kind, siteOf(data.draft.site));
+        else if (data.openItem !== undefined && state.items.some(item => item.id === data.openItem)) openItem(data.openItem);
         else render();
     } else if (name === "item") {
         if (state.editing && state.editing.id === data.id) {

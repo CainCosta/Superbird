@@ -368,6 +368,8 @@ if (SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
         Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h
     )

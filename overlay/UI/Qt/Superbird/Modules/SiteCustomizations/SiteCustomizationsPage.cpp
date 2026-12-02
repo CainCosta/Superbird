@@ -227,7 +227,10 @@ void SiteCustomizationsPage::send_state(Optional<String> note)
         state.set("pending"sv, move(object));
     }
 
-    if (auto draft = SiteCustomizationsModule::take_draft(); draft.has_value()) {
+    if (auto draft = SiteCustomizationsModule::take_draft(); draft.has_value() && draft->item.has_value()) {
+        // An item the person chose to edit from the toolbar's popup opens in the editor.
+        state.set("openItem"sv, *draft->item);
+    } else if (draft.has_value()) {
         JsonObject object;
         object.set("kind"sv, draft->is_script ? "script"sv : "theme"sv);
         object.set("site"sv, to_string(draft->site));
