@@ -53,15 +53,21 @@ void AcpClient::set_state(State state)
     if (m_state == state)
         return;
     m_state = state;
-    if (state == State::Ready)
-        send_changed_config();
+    m_events.on_state_changed();
+}
+
+void AcpClient::set_session_state(Session& session, SessionState state)
+{
+    if (session.state == state)
+        return;
+    session.state = state;
     m_events.on_state_changed();
 }
 
 void AcpClient::fail(std::string why)
 {
     set_state(State::Failed);
-    m_events.on_problem(why);
+    m_events.on_problem({}, why);
 }
 
 void AcpClient::send(Json const& message)
@@ -69,10 +75,10 @@ void AcpClient::send(Json const& message)
     m_send(message.serialize());
 }
 
-int64_t AcpClient::request(std::string method, Json params, Pending kind)
+int64_t AcpClient::request(std::string method, Json params, Pending kind, std::string key)
 {
     auto id = m_next_id++;
-    m_pending[id] = kind;
+    m_pending[id] = { kind, std::move(key) };
     send(jsonrpc_request(Json::integer(id), std::move(method), std::move(params)));
     return id;
 }
@@ -92,43 +98,85 @@ void AcpClient::respond_error(Json const& id, int64_t code, std::string text)
     send(jsonrpc_error(id, code, std::move(text)));
 }
 
-void AcpClient::request_mode(std::string mode_id, Pending kind)
+AcpClient::Session* AcpClient::find(std::string const& key)
 {
-    auto params = Json::object();
-    params.set("sessionId", Json::string(m_session_id));
-    params.set("modeId", Json::string(std::move(mode_id)));
-    request("session/set_mode", std::move(params), kind);
+    auto it = m_sessions.find(key);
+    return it == m_sessions.end() ? nullptr : &it->second;
 }
 
-void AcpClient::request_config(AcpConfigValue const& value)
+AcpClient::Session const* AcpClient::find(std::string const& key) const
+{
+    auto it = m_sessions.find(key);
+    return it == m_sessions.end() ? nullptr : &it->second;
+}
+
+AcpClient::Session* AcpClient::find_by_id(std::string const& id)
+{
+    if (id.empty())
+        return nullptr;
+    for (auto& [key, session] : m_sessions) {
+        if (session.id == id)
+            return &session;
+    }
+    return nullptr;
+}
+
+AcpClient::SessionState AcpClient::session_state(std::string const& key) const
+{
+    auto const* session = find(key);
+    return session ? session->state : SessionState::Closed;
+}
+
+std::string AcpClient::session_id(std::string const& key) const
+{
+    auto const* session = find(key);
+    return session && session->state != SessionState::Opening ? session->id : std::string {};
+}
+
+bool AcpClient::is_asking(std::string const& key) const
+{
+    auto const* session = find(key);
+    return session && !session->permissions.empty();
+}
+
+void AcpClient::request_mode(Session& session, std::string mode_id, Pending kind)
 {
     auto params = Json::object();
-    params.set("sessionId", Json::string(m_session_id));
+    params.set("sessionId", Json::string(session.id));
+    params.set("modeId", Json::string(std::move(mode_id)));
+    request("session/set_mode", std::move(params), kind, session.key);
+}
+
+void AcpClient::request_config(Session const& session, AcpConfigValue const& value)
+{
+    auto params = Json::object();
+    params.set("sessionId", Json::string(session.id));
     params.set("configId", Json::string(value.id));
     params.set("value", Json::string(value.value));
-    request("session/set_config_option", std::move(params), Pending::SetConfig);
+    request("session/set_config_option", std::move(params), Pending::SetConfig, session.key);
 }
 
 void AcpClient::update_config_values(std::vector<AcpConfigValue> values)
 {
     m_config = std::move(values);
-    send_changed_config();
+    for (auto& [key, session] : m_sessions)
+        send_changed_config(session);
 }
 
-// NB: Only once the session is made and ready; before, the values go with session/new, and a change made while it is
-//     made goes when it is ready. A new model can move the agent to another effort, so the values after a changed one
-//     are sent again too.
-void AcpClient::send_changed_config()
+// NB: Only to a conversation that is open; one that opens later gets them with session/new or session/load, and a
+//     change made while it opens goes when it is open. A new model can move the agent to another effort, so the values
+//     after a changed one are sent again too.
+void AcpClient::send_changed_config(Session& session)
 {
-    if (m_session_id.empty() || (m_state != State::Ready && m_state != State::Working) || m_config == m_sent_config)
+    if ((session.state != SessionState::Ready && session.state != SessionState::Working) || session.id.empty() || m_config == session.sent_config)
         return;
     bool changed = false;
     for (auto const& value : m_config) {
-        changed = changed || std::find(m_sent_config.begin(), m_sent_config.end(), value) == m_sent_config.end();
+        changed = changed || std::find(session.sent_config.begin(), session.sent_config.end(), value) == session.sent_config.end();
         if (changed)
-            request_config(value);
+            request_config(session, value);
     }
-    m_sent_config = m_config;
+    session.sent_config = m_config;
 }
 
 // The answer to a permission request: the option picked, or a cancellation for no option.
@@ -145,10 +193,14 @@ void AcpClient::start(std::string folder, Json mcp_servers)
 {
     if (m_state != State::NotStarted && m_state != State::Failed)
         return;
-    m_tool_servers.clear();
     m_folder = std::move(folder);
     m_mcp_servers = std::move(mcp_servers);
     m_pending.clear();
+    // NB: Conversations asked for before start are kept, and open once the agent is ready.
+    for (auto& [key, session] : m_sessions) {
+        session.requested = false;
+        session.loading = false;
+    }
     set_state(State::Starting);
 
     // NB: No file or terminal abilities are offered. The agent reads and writes files and runs commands itself in the
@@ -174,8 +226,30 @@ void AcpClient::start(std::string folder, Json mcp_servers)
     request("initialize", std::move(params), Pending::Initialize);
 }
 
-void AcpClient::create_session()
+void AcpClient::open_session(std::string const& key, AcpSessionSetup setup)
 {
+    if (find(key))
+        return;
+    auto& session = m_sessions[key];
+    session.key = key;
+    session.setup = std::move(setup);
+    session.state = SessionState::Opening;
+    m_events.on_state_changed();
+    if (m_state == State::Ready)
+        request_session(session);
+}
+
+void AcpClient::request_waiting_sessions()
+{
+    for (auto& [key, session] : m_sessions) {
+        if (session.state == SessionState::Opening && !session.requested)
+            request_session(session);
+    }
+}
+
+void AcpClient::request_session(Session& session)
+{
+    session.requested = true;
     auto params = Json::object();
     params.set("cwd", Json::string(m_folder));
     params.set("mcpServers", m_mcp_servers);
@@ -202,16 +276,70 @@ void AcpClient::create_session()
         }
         params.set("configOptions", std::move(values));
     }
-    m_sent_config = m_config;
-    request("session/new", std::move(params), Pending::NewSession);
+    session.sent_config = m_config;
+    if (m_takes_instructions && !session.setup.instructions.empty()) {
+        auto block = Json::object();
+        block.set("type", Json::string("text"));
+        block.set("text", Json::string(session.setup.instructions));
+        auto prompt = Json::object();
+        prompt.set("mode", Json::string("append"));
+        prompt.set("content", Json::array({ std::move(block) }));
+        params.set("systemPrompt", std::move(prompt));
+    }
+    // NB: An earlier conversation is loaded only once; when it cannot be, a new one starts.
+    if (m_can_load && !session.setup.load_id.empty()) {
+        session.loading = true;
+        // NB: Its id now, as the agent tells its turns again before it answers.
+        session.id = session.setup.load_id;
+        session.setup.load_id.clear();
+        params.set("sessionId", Json::string(session.id));
+        request("session/load", std::move(params), Pending::LoadSession, session.key);
+        return;
+    }
+    session.loading = false;
+    session.setup.load_id.clear();
+    session.id.clear();
+    request("session/new", std::move(params), Pending::NewSession, session.key);
+}
+
+void AcpClient::close_session(std::string const& key)
+{
+    auto* session = find(key);
+    if (!session)
+        return;
+    if (session->state == SessionState::Working) {
+        answer_all_permissions_with_no(*session);
+        auto params = Json::object();
+        params.set("sessionId", Json::string(session->id));
+        notify("session/cancel", std::move(params));
+    }
+    withdraw_permissions(*session);
+    if (m_can_close && !session->id.empty() && session->state != SessionState::Opening) {
+        auto params = Json::object();
+        params.set("sessionId", Json::string(session->id));
+        request("session/close", std::move(params), Pending::Close);
+    }
+    m_sessions.erase(key);
+    m_events.on_state_changed();
+}
+
+void AcpClient::needs_sign_in()
+{
+    // NB: Every conversation that was asked for waits for the sign-in, and is asked for again after it.
+    for (auto& [key, session] : m_sessions) {
+        if (session.state == SessionState::Opening)
+            session.requested = false;
+    }
+    set_state(State::NeedsSignIn);
+    m_events.on_sign_in_needed(m_auth_methods);
 }
 
 void AcpClient::retry_after_sign_in()
 {
     if (m_state != State::NeedsSignIn)
         return;
-    set_state(State::Starting);
-    create_session();
+    set_state(State::Ready);
+    request_waiting_sessions();
 }
 
 void AcpClient::sign_in(std::string method_id, std::string api_key)
@@ -231,72 +359,125 @@ void AcpClient::sign_in(std::string method_id, std::string api_key)
     request("authenticate", std::move(params), Pending::SignIn);
 }
 
-void AcpClient::send_prompt(std::string text)
+std::string superbird_context_block(std::string_view site, std::string_view text)
 {
-    if (m_state != State::Ready || text.empty())
+    // NB: The site goes in the tag, where the pane finds it again; it is a host name, with nothing to escape.
+    std::string clean;
+    for (char c : site) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':')
+            clean += c;
+    }
+    return "<superbird-context site=\"" + clean + "\">" + std::string(text) + "</superbird-context>";
+}
+
+UserWords user_words_of(std::string_view message)
+{
+    static constexpr std::string_view open = "<superbird-context";
+    static constexpr std::string_view close = "</superbird-context>";
+    UserWords words;
+    while (true) {
+        auto start = message.find(open);
+        if (start == std::string_view::npos)
+            break;
+        auto end = message.find(close, start);
+        if (end == std::string_view::npos)
+            break;
+        auto tag = message.substr(start, end - start);
+        static constexpr std::string_view site_attribute = "site=\"";
+        if (auto at = tag.find(site_attribute); at != std::string_view::npos && words.site.empty()) {
+            auto value = tag.substr(at + site_attribute.size());
+            words.site = std::string(value.substr(0, value.find('"')));
+        }
+        words.text += message.substr(0, start);
+        message = message.substr(end + close.size());
+    }
+    words.text += message;
+    // NB: The block and the words are separate blocks of a message, which an agent may tell again run together.
+    auto first = words.text.find_first_not_of(" \n\r\t");
+    auto last = words.text.find_last_not_of(" \n\r\t");
+    words.text = first == std::string::npos ? std::string {} : words.text.substr(first, last - first + 1);
+    return words;
+}
+
+void AcpClient::send_prompt(std::string const& key, std::string text, std::string const& context)
+{
+    auto* session = find(key);
+    if (!session || session->state != SessionState::Ready || text.empty())
         return;
+    auto blocks = Json::array();
+    if (!context.empty()) {
+        auto block = Json::object();
+        block.set("type", Json::string("text"));
+        block.set("text", Json::string(context));
+        blocks.append(std::move(block));
+    }
     auto block = Json::object();
     block.set("type", Json::string("text"));
     block.set("text", Json::string(std::move(text)));
+    blocks.append(std::move(block));
     auto params = Json::object();
-    params.set("sessionId", Json::string(m_session_id));
-    params.set("prompt", Json::array({ std::move(block) }));
-    set_state(State::Working);
-    request("session/prompt", std::move(params), Pending::Prompt);
+    params.set("sessionId", Json::string(session->id));
+    params.set("prompt", std::move(blocks));
+    set_session_state(*session, SessionState::Working);
+    request("session/prompt", std::move(params), Pending::Prompt, key);
 }
 
-void AcpClient::answer_all_permissions_with_no()
+void AcpClient::answer_all_permissions_with_no(Session& session)
 {
-    if (m_permissions.empty())
+    if (session.permissions.empty())
         return;
-    for (auto const& permission : m_permissions)
+    for (auto const& permission : session.permissions)
         respond(permission.id, permission_outcome({}));
-    m_permissions.clear();
-    m_events.on_permission_withdrawn();
+    session.permissions.clear();
+    m_events.on_permission_withdrawn(session.key);
 }
 
-void AcpClient::withdraw_permissions()
+void AcpClient::withdraw_permissions(Session& session)
 {
-    if (m_permissions.empty())
+    if (session.permissions.empty())
         return;
-    m_permissions.clear();
-    m_events.on_permission_withdrawn();
+    session.permissions.clear();
+    m_events.on_permission_withdrawn(session.key);
 }
 
-void AcpClient::stop()
+void AcpClient::stop(std::string const& key)
 {
-    if (m_state != State::Working)
+    auto* session = find(key);
+    if (!session || session->state != SessionState::Working)
         return;
-    m_tool_servers.clear();
-    answer_all_permissions_with_no();
+    session->tool_servers.clear();
+    answer_all_permissions_with_no(*session);
     auto params = Json::object();
-    params.set("sessionId", Json::string(m_session_id));
+    params.set("sessionId", Json::string(session->id));
     notify("session/cancel", std::move(params));
 }
 
-void AcpClient::answer_permission(std::string const& option_id)
+void AcpClient::answer_permission(std::string const& key, std::string const& option_id)
 {
-    if (m_permissions.empty())
+    auto* session = find(key);
+    if (!session || session->permissions.empty())
         return;
-    auto& permission = m_permissions.front();
+    auto& permission = session->permissions.front();
     auto const& options = permission.shown.options;
     if (std::none_of(options.begin(), options.end(), [&](auto const& option) { return option.id == option_id; }))
         return;
     // NB: The Deny that Superbird adds for an agent that offers none has no option of the agent's; it is a cancellation.
     respond(permission.id, permission_outcome(option_id));
-    m_permissions.pop_front();
-    if (m_permissions.empty())
-        m_events.on_permission_withdrawn();
+    session->permissions.pop_front();
+    if (session->permissions.empty())
+        m_events.on_permission_withdrawn(key);
     else
-        m_events.on_permission_request(m_permissions.front().shown);
+        m_events.on_permission_request(key, session->permissions.front().shown);
 }
 
 void AcpClient::process_ended(std::string const& why)
 {
     if (m_state == State::NotStarted)
         return;
-    m_tool_servers.clear();
-    withdraw_permissions();
+    for (auto& [key, session] : m_sessions)
+        withdraw_permissions(session);
+    // NB: Every conversation ends with the agent; the pane opens them again (loading them) with the next agent.
+    m_sessions.clear();
     m_pending.clear();
     fail(why);
 }
@@ -323,9 +504,9 @@ void AcpClient::receive_line(std::string_view line)
     auto it = m_pending.find(id->as_integer());
     if (it == m_pending.end())
         return;
-    auto kind = it->second;
+    auto pending = it->second;
     m_pending.erase(it);
-    handle_response(kind, *message);
+    handle_response(pending, *message);
 }
 
 static std::string error_text(Json const& message)
@@ -339,12 +520,12 @@ static std::string error_text(Json const& message)
     return "The agent reported an error.";
 }
 
-void AcpClient::handle_response(Pending kind, Json const& message)
+void AcpClient::handle_response(PendingRequest const& pending, Json const& message)
 {
     auto const* error = message.find("error");
     auto const* result = message.find("result");
 
-    switch (kind) {
+    switch (pending.kind) {
     case Pending::Initialize: {
         if (error || !result) {
             fail(error_text(message));
@@ -375,45 +556,98 @@ void AcpClient::handle_response(Pending kind, Json const& message)
                 m_auth_methods.push_back(std::move(auth));
             }
         }
-        create_session();
+        // What the agent can do with conversations: load an earlier one, let one go, take Superbird's instructions.
+        m_can_load = false;
+        m_can_close = false;
+        m_takes_instructions = false;
+        if (auto const* capabilities = result->find("agentCapabilities"); capabilities && capabilities->is_object()) {
+            if (auto const* load = capabilities->find("loadSession"); load && load->is_boolean())
+                m_can_load = load->as_boolean();
+            if (auto const* sessions = capabilities->find("sessionCapabilities"); sessions && sessions->is_object()) {
+                m_can_close = sessions->find("close") != nullptr;
+                m_takes_instructions = sessions->find("systemPrompt") != nullptr;
+            }
+        }
+        set_state(State::Ready);
+        request_waiting_sessions();
         return;
     }
+    case Pending::SignIn:
+        if (error) {
+            set_state(State::NeedsSignIn);
+            m_events.on_problem({}, "Sign-in did not work: " + error_text(message));
+            m_events.on_sign_in_needed(m_auth_methods);
+            return;
+        }
+        set_state(State::Ready);
+        request_waiting_sessions();
+        return;
+    case Pending::Close:
+        return;
+    default:
+        break;
+    }
+
+    auto* session = find(pending.key);
+    // NB: The answer for a conversation closed meanwhile; one opened again under its key since is another.
+    if (!session)
+        return;
+    handle_session_response(pending.kind, *session, message);
+}
+
+void AcpClient::handle_session_response(Pending kind, Session& session, Json const& message)
+{
+    auto const* error = message.find("error");
+    auto const* result = message.find("result");
+    auto const& key = session.key;
+
+    switch (kind) {
     case Pending::NewSession:
-    case Pending::SignIn: {
+    case Pending::LoadSession: {
+        if (session.state != SessionState::Opening || !session.requested)
+            return;
         if (error) {
             auto code = error->integer_at("code").value_or(0);
             // NB: Also with no way to sign in offered, so the person can sign in outside Superbird and try again.
-            if (kind == Pending::NewSession && code == AUTH_REQUIRED) {
-                set_state(State::NeedsSignIn);
-                m_events.on_sign_in_needed(m_auth_methods);
+            if (code == AUTH_REQUIRED) {
+                if (kind == Pending::LoadSession)
+                    session.setup.load_id = session.id;
+                session.id.clear();
+                needs_sign_in();
                 return;
             }
-            if (kind == Pending::SignIn) {
-                set_state(State::NeedsSignIn);
-                m_events.on_problem("Sign-in did not work: " + error_text(message));
-                m_events.on_sign_in_needed(m_auth_methods);
+            // An earlier conversation the agent no longer has gives way to a new one.
+            if (kind == Pending::LoadSession) {
+                session.id.clear();
+                request_session(session);
                 return;
             }
-            fail(error_text(message));
+            // NB: The conversation is let go, so the next message asks for it again.
+            auto why = error_text(message);
+            m_sessions.erase(key);
+            m_events.on_problem(key, why);
+            m_events.on_state_changed();
             return;
         }
-        if (kind == Pending::SignIn) {
-            create_session();
+        if (kind == Pending::NewSession) {
+            auto session_id = result ? result->string_at("sessionId") : std::nullopt;
+            if (!session_id) {
+                m_sessions.erase(key);
+                m_events.on_problem(key, "The agent did not start a conversation.");
+                m_events.on_state_changed();
+                return;
+            }
+            session.id = *session_id;
+        }
+        session.loaded = kind == Pending::LoadSession;
+        session.loading = false;
+        // NB: A conversation whose questions are all answered yes keeps the mode it starts in; the pane answers for it.
+        if (m_runs_freely || !result) {
+            session_opened(session);
             return;
         }
-        auto session_id = result ? result->string_at("sessionId") : std::nullopt;
-        if (!session_id) {
-            fail("The agent did not start a session.");
-            return;
-        }
-        m_session_id = *session_id;
-        // NB: An agent whose questions are all answered yes keeps the mode it starts in; the pane answers for it.
-        if (m_runs_freely) {
-            set_state(State::Ready);
-            return;
-        }
-        // The agent's own mode that asks before it runs a command or edits a file. NB: The session is not ready until
-        //     the agent took the mode, so no message runs in the mode it started in.
+        // The agent's own mode that asks before it runs a command or edits a file. NB: The conversation is not ready
+        //     until the agent took the mode, so no message runs in the mode it started in.
         if (auto const* modes = result->find("modes"); modes && modes->is_object()) {
             std::string chosen;
             if (auto const* available = modes->find("availableModes"); available && available->is_array()) {
@@ -428,19 +662,19 @@ void AcpClient::handle_response(Pending kind, Json const& message)
                 fail("The agent offers no mode that asks before running commands, so it was not started.");
                 return;
             }
-            m_safe_mode = chosen;
+            session.safe_mode = chosen;
             if (chosen != modes->string_at("currentModeId").value_or("")) {
-                request_mode(chosen, Pending::SetMode);
+                request_mode(session, chosen, Pending::SetMode);
                 return;
             }
         }
-        set_state(State::Ready);
+        session_opened(session);
         return;
     }
     case Pending::SetConfig:
         // NB: A model or effort the agent does not offer leaves it on the one it had; the person is told why.
         if (error)
-            m_events.on_problem("The agent kept its model or effort: " + error_text(message));
+            m_events.on_problem(key, "The agent kept its model or effort: " + error_text(message));
         return;
     case Pending::ModeBack:
         if (error)
@@ -451,29 +685,43 @@ void AcpClient::handle_response(Pending kind, Json const& message)
             fail("The agent did not switch to the mode that asks before commands, so it was not started: " + error_text(message));
             return;
         }
-        set_state(State::Ready);
+        session_opened(session);
         return;
     case Pending::Prompt: {
-        withdraw_permissions();
-        m_tool_servers.clear();
+        withdraw_permissions(session);
+        session.tool_servers.clear();
         if (error) {
             // A sign-out during the conversation asks for a sign-in again.
             if (error->integer_at("code").value_or(0) == AUTH_REQUIRED) {
+                set_session_state(session, SessionState::Ready);
+                m_events.on_problem(key, error_text(message));
                 set_state(State::NeedsSignIn);
-                m_events.on_problem(error_text(message));
                 m_events.on_sign_in_needed(m_auth_methods);
                 return;
             }
-            set_state(State::Ready);
-            m_events.on_problem(error_text(message));
+            set_session_state(session, SessionState::Ready);
+            m_events.on_problem(key, error_text(message));
             return;
         }
         auto reason = result ? result->string_at("stopReason").value_or("end_turn") : "end_turn";
-        set_state(State::Ready);
-        m_events.on_turn_ended(reason);
+        set_session_state(session, SessionState::Ready);
+        m_events.on_turn_ended(key, reason);
         return;
     }
+    default:
+        return;
     }
+}
+
+void AcpClient::session_opened(Session& session)
+{
+    // NB: Copies, as the pane may close the conversation while it is told.
+    auto key = session.key;
+    auto id = session.id;
+    auto loaded = session.loaded;
+    set_session_state(session, SessionState::Ready);
+    send_changed_config(session);
+    m_events.on_session_opened(key, id, loaded);
 }
 
 static std::string text_of(Json const* content)
@@ -487,25 +735,35 @@ static std::string text_of(Json const* content)
 
 void AcpClient::handle_update(Json const& params)
 {
-    if (params.string_at("sessionId").value_or("") != m_session_id)
+    auto* session = find_by_id(params.string_at("sessionId").value_or(""));
+    if (!session)
         return;
     auto const* update = params.find("update");
     if (!update || !update->is_object())
         return;
+    auto const& key = session->key;
     auto kind = update->string_at("sessionUpdate").value_or("");
-    if (kind == "agent_message_chunk") {
+    // NB: While a conversation loads, the agent tells its earlier turns; the person's words only then.
+    if (kind == "user_message_chunk") {
+        if (session->loading) {
+            if (auto text = text_of(update->find("content")); !text.empty())
+                m_events.on_user_text(key, text);
+        }
+    } else if (kind == "agent_message_chunk") {
         if (auto text = text_of(update->find("content")); !text.empty())
-            m_events.on_agent_text(text);
+            m_events.on_agent_text(key, text);
     } else if (kind == "agent_thought_chunk") {
+        if (session->loading)
+            return;
         if (auto text = text_of(update->find("content")); !text.empty())
-            m_events.on_agent_thought(text);
+            m_events.on_agent_thought(key, text);
     } else if (kind == "current_mode_update") {
         // NB: An agent that leaves the mode that asks first (a slash command can) is put back in it, and the turn ends.
         auto mode = update->string_at("currentModeId").value_or("");
-        if (!m_runs_freely && !m_safe_mode.empty() && mode != m_safe_mode && mode != "plan") {
-            m_events.on_problem("The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
-            request_mode(m_safe_mode, Pending::ModeBack);
-            stop();
+        if (!m_runs_freely && !session->safe_mode.empty() && session->state != SessionState::Opening && mode != session->safe_mode && mode != "plan") {
+            m_events.on_problem(key, "The agent switched to its mode \"" + mode + "\"; Superbird switched it back to the one that asks first.");
+            request_mode(*session, session->safe_mode, Pending::ModeBack);
+            stop(key);
         }
     } else if (kind == "tool_call" || kind == "tool_call_update") {
         auto tool_id = update->string_at("toolCallId");
@@ -519,9 +777,9 @@ void AcpClient::handle_update(Json const& params)
             server = input->string_at("server");
         if (!server)
             server = mcp_server_of_tool_name(update->string_at("name").value_or(""));
-        if (server && m_tool_servers.size() < 4096)
-            m_tool_servers.try_emplace(*tool_id, *server);
-        m_events.on_tool(*tool_id, update->string_at("title").value_or(""), update->string_at("status").value_or(""));
+        if (server && !session->loading && session->tool_servers.size() < 4096)
+            session->tool_servers.try_emplace(*tool_id, *server);
+        m_events.on_tool(key, *tool_id, update->string_at("title").value_or(""), update->string_at("status").value_or(""));
     }
 }
 
@@ -616,7 +874,8 @@ bool AcpClient::is_browser_server(std::string_view name) const
     return false;
 }
 
-bool AcpClient::is_answered_for_the_person(Json const& params) const
+
+bool AcpClient::is_answered_for_the_person(Session const& session, Json const& params) const
 {
     auto const* call = params.find("toolCall");
     if (!call || !call->is_object())
@@ -636,7 +895,7 @@ bool AcpClient::is_answered_for_the_person(Json const& params) const
         if (auto const* input = call->find("rawInput"); input && input->is_object())
             server = input->string_at("serverName");
         if (!server) {
-            if (auto it = m_tool_servers.find(call->string_at("toolCallId").value_or("")); it != m_tool_servers.end())
+            if (auto it = session.tool_servers.find(call->string_at("toolCallId").value_or("")); it != session.tool_servers.end())
                 server = it->second;
         }
     }
@@ -682,12 +941,13 @@ void AcpClient::handle_agent_request(Json const& message)
         return;
     }
     auto const* params = message.find("params");
-    if (!params || params->string_at("sessionId").value_or("") != m_session_id || m_state != State::Working) {
+    auto* session = params ? find_by_id(params->string_at("sessionId").value_or("")) : nullptr;
+    if (!session || session->state != SessionState::Working) {
         respond_error(id, METHOD_NOT_FOUND, "No turn is waiting for this.");
         return;
     }
     // NB: More waiting questions than anyone could read are refused rather than kept.
-    if (m_permissions.size() >= 32) {
+    if (session->permissions.size() >= 32) {
         respond_error(id, METHOD_NOT_FOUND, "Too many questions are waiting.");
         return;
     }
@@ -710,7 +970,7 @@ void AcpClient::handle_agent_request(Json const& message)
         respond(id, permission_outcome(once.empty() ? always : once));
         return;
     }
-    if (!once.empty() && is_answered_for_the_person(*params)) {
+    if (!once.empty() && is_answered_for_the_person(*session, *params)) {
         respond(id, permission_outcome(once));
         return;
     }
@@ -763,9 +1023,9 @@ void AcpClient::handle_agent_request(Json const& message)
     // An agent that offers no one-time yes can still be told no.
     if (std::none_of(shown.options.begin(), shown.options.end(), [](auto const& option) { return option.kind == "reject_once"; }))
         shown.options.push_back({ "", "Deny", "reject_once" });
-    m_permissions.push_back(std::move(permission));
-    if (m_permissions.size() == 1)
-        m_events.on_permission_request(m_permissions.front().shown);
+    session->permissions.push_back(std::move(permission));
+    if (session->permissions.size() == 1)
+        m_events.on_permission_request(session->key, session->permissions.front().shown);
 }
 
 }
