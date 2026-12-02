@@ -226,8 +226,10 @@ void SiteCustomizationsModule::set_draft(Optional<Draft> draft)
     s_draft = AK::move(draft);
 }
 
-Optional<SiteCustomizationsModule::Draft> SiteCustomizationsModule::take_draft()
+Optional<SiteCustomizationsModule::Draft> SiteCustomizationsModule::take_draft(bool is_private)
 {
+    if (!s_draft.has_value() || s_draft->is_private != is_private)
+        return {};
     auto draft = AK::move(s_draft);
     s_draft = {};
     return draft;
@@ -264,7 +266,7 @@ void start_draft(bool is_script)
     auto* tab = module ? module->current_web_tab() : nullptr;
     if (!tab)
         return;
-    module->open_page(SiteCustomizationsModule::Draft { .is_script = is_script, .site = to_std(tab->url().to_byte_string()) });
+    module->open_page(SiteCustomizationsModule::Draft { .is_script = is_script, .site = to_std(tab->url().to_byte_string()), .item = {}, .is_private = false });
 }
 
 }
@@ -622,7 +624,7 @@ void SiteCustomizationsModule::open_popover()
                 tab->view().reload();
         };
         m_popover->on_edit = [this](int64_t id) {
-            open_page(Draft { .is_script = false, .site = {}, .item = id });
+            open_page(Draft { .is_script = false, .site = {}, .item = id, .is_private = false });
         };
         m_popover->on_new = [](bool is_script) { start_draft(is_script); };
         m_popover->on_manage = [this] { open_page({}); };
@@ -693,6 +695,8 @@ void SiteCustomizationsModule::install_current_page()
 void SiteCustomizationsModule::open_page(Optional<Draft> draft)
 {
     auto has_draft = draft.has_value();
+    if (draft.has_value())
+        draft->is_private = m_window.is_private() == WebView::IsPrivate::Yes;
     set_draft(AK::move(draft));
     // An open Themes and Scripts tab of this window is shown and told what changed, rather than a second one opened.
     // NB: Not for a new file, which gets a page of its own, so the file being edited in the open one is not lost.

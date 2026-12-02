@@ -68,10 +68,14 @@ public:
         bool is_script { false };
         std::string site;
         // An item to open in the editor instead of a new file, when set.
-        Optional<int64_t> item;
+        Optional<int64_t> item {};
+        // Set by open_page: only a page of the same kind of window takes the draft, so a private window's address never
+        // reaches a normal window's page.
+        bool is_private { false };
     };
     static void set_draft(Optional<Draft>);
-    static Optional<Draft> take_draft();
+    // The draft for a page that just opened in a window of that kind, if there is one.
+    static Optional<Draft> take_draft(bool is_private);
 
     // A file being tried: it applies to every normal window until it is cleared, and is never saved. When it is an edit
     // of a kept item, `replacing` names the item, which stands aside while the edit is tried.
