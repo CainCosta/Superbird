@@ -19,18 +19,13 @@
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h>
-#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #include <UI/Qt/Tab.h>
-#include <UI/Qt/Theme.h>
-#include <UI/Qt/WindowToolbar.h>
 
 #include <QAction>
 #include <QBoxLayout>
-#include <QPainter>
-#include <QPainterPath>
 #include <QTimer>
-#include <QToolButton>
 
 namespace Superbird {
 
@@ -38,7 +33,6 @@ using namespace SiteCustomizations;
 namespace Sc = Web::Superbird::SiteCustomization;
 
 static constexpr StringView OPEN_ACTION_ID = "site_customizations.open"sv;
-static constexpr StringView POPUP_ACTION_ID = "site_customizations.popup"sv;
 static constexpr StringView NEW_THEME_ACTION_ID = "site_customizations.new_theme"sv;
 static constexpr StringView NEW_SCRIPT_ACTION_ID = "site_customizations.new_script"sv;
 static constexpr StringView INSTALL_ACTION_ID = "site_customizations.install_page"sv;
@@ -74,43 +68,6 @@ static Optional<Kind> kind_of_address(QString const& address)
     if (path.endsWith(".user.js", Qt::CaseInsensitive))
         return Kind::Script;
     return {};
-}
-
-// A paintbrush, drawn on a 16-point grid and leaning to the right: its handle, the band that holds the bristles, and the
-// bristles, filled with the accent while a theme or script runs on the page.
-static QIcon create_brush_icon(QColor color, Optional<QColor> fill, int size)
-{
-    QIcon icon;
-    for (int scale = 1; scale <= 3; ++scale) {
-        QPixmap pixmap(size * scale, size * scale);
-        pixmap.setDevicePixelRatio(scale);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.scale(size / 16.0, size / 16.0);
-        painter.translate(8.0, 8.0);
-        painter.rotate(40.0);
-        painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(QRectF(-1.2, -8.2, 2.4, 7.0), 1.2, 1.2);
-        painter.drawRect(QRectF(-2.0, -1.2, 4.0, 2.4));
-
-        QPainterPath bristles;
-        bristles.moveTo(-2.0, 1.2);
-        bristles.lineTo(2.0, 1.2);
-        bristles.cubicTo(2.4, 3.8, 1.4, 6.0, 0.0, 7.6);
-        bristles.cubicTo(-1.4, 6.0, -2.4, 3.8, -2.0, 1.2);
-        bristles.closeSubpath();
-        if (fill.has_value()) {
-            painter.setPen(QPen(*fill, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.setBrush(*fill);
-        }
-        painter.drawPath(bristles);
-        painter.end();
-        icon.addPixmap(pixmap);
-    }
-    return icon;
 }
 
 ModuleInfo SiteCustomizationsModule::module_info()
@@ -293,17 +250,6 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
         },
     });
     registry.register_action(ActionDescriptor {
-        .id = POPUP_ACTION_ID,
-        .module_id = MODULE_ID,
-        .title = "Show Themes and Scripts for This Site"sv,
-        .category = ACTION_CATEGORY,
-        .is_available = [] { return ModuleRegistry::the().is_enabled(MODULE_ID) && active_module(); },
-        .trigger = [] {
-            if (auto* module = active_module())
-                module->open_popover();
-        },
-    });
-    registry.register_action(ActionDescriptor {
         .id = NEW_THEME_ACTION_ID,
         .module_id = MODULE_ID,
         .title = "New Theme for This Site"sv,
@@ -339,43 +285,28 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
 SiteCustomizationsModule::SiteCustomizationsModule(Ladybird::BrowserWindow& window)
     : m_window(window)
 {
-    // The button on the toolbar, like an extension's, opens the popup for the current page.
-    // NB: The button is made with the window and stays for its life, only hiding while the module is off, so that turning
-    //     it off and on again keeps its place among the other module buttons.
-    m_toolbar_action = new QAction("Themes and Scripts", &m_window);
-    m_toolbar_action->setCheckable(true);
-    QObject::connect(m_toolbar_action, &QAction::triggered, &m_window, [this] {
-        if (m_popover && m_popover->isVisible()) {
-            m_popover->close();
-            return;
-        }
-        // NB: The button only stays checked while the popup is open, which showing it sees to.
-        m_toolbar_action->setChecked(false);
-        open_popover();
-    });
-    m_toolbar_action->setVisible(is_enabled());
-    m_toolbar_button = &m_window.toolbar().add_module_button(*m_toolbar_action);
-
-    // A change from anywhere, here, about:customizations or an AI app, shows on the button and in the open popup.
-    m_store_observer_id = Store::the().add_observer([this] {
-        update_toolbar_button();
-        refresh_popover();
-    });
+    // A change from anywhere, here, about:customizations or an AI app, shows in the AI pane's list.
+    m_store_observer_id = Store::the().add_observer([this] { refresh_sidebar_sections(); });
 
     if (is_enabled())
         install();
-    update_toolbar_button();
 }
 
 SiteCustomizationsModule::~SiteCustomizationsModule()
 {
     Store::the().remove_observer(m_store_observer_id);
     uninstall();
-    // NB: The popup, the button and its action go right away: a deferred delete from a settings change would wait for an
-    //     event loop level that never comes. The button goes first, so that it never shows an action that is gone.
-    delete m_popover.data();
-    delete m_toolbar_button.data();
-    delete m_toolbar_action.data();
+    QObject::disconnect(m_favicon_connection);
+    // NB: A section left in a pane that outlives this module no longer calls it.
+    for (auto& section : m_sections) {
+        if (!section)
+            continue;
+        section->on_set_enabled = nullptr;
+        section->on_edit = nullptr;
+        section->on_new_with_ai = nullptr;
+        section->on_manage = nullptr;
+        section->hide();
+    }
 }
 
 bool SiteCustomizationsModule::is_enabled() const
@@ -406,26 +337,21 @@ void SiteCustomizationsModule::on_enabled_changed(bool enabled)
         install();
     } else {
         uninstall();
-        if (m_popover)
-            m_popover->close();
     }
     publish();
-    update_toolbar_button();
+    refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::on_settings_changed()
 {
     publish();
-    update_toolbar_button();
-    refresh_popover();
+    refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::on_chrome_style_changed()
 {
-    update_toolbar_button();
-    if (m_popover)
-        m_popover->update_chrome_style(m_window.palette());
-    refresh_popover();
+    // NB: The site's stand-in icon takes the panel's colors.
+    refresh_sidebar_sections();
 }
 
 SiteCustomizationsModule::TabState* SiteCustomizationsModule::state_for(Ladybird::Tab* tab)
@@ -467,10 +393,8 @@ void SiteCustomizationsModule::attach_view(TabState& state)
                 return;
             if (auto* state = state_for(tab.data()))
                 dismiss_bar(*state);
-            if (tab.data() == m_window.current_tab()) {
-                update_toolbar_button();
-                refresh_popover();
-            }
+            if (tab.data() == m_window.current_tab())
+                refresh_sidebar_sections();
         },
         .on_load_finish = [this, tab = QPointer(tab)](URL::URL const&) {
             if (!tab)
@@ -481,7 +405,7 @@ void SiteCustomizationsModule::attach_view(TabState& state)
     });
 
     if (tab == m_window.current_tab())
-        update_toolbar_button();
+        refresh_sidebar_sections();
 }
 
 void SiteCustomizationsModule::detach(Ladybird::Tab& tab)
@@ -517,8 +441,7 @@ void SiteCustomizationsModule::on_active_tab_changed(Ladybird::Tab* tab)
     // NB: Only a normal window's tab, as a script being tried never runs in a private one.
     if (tab && tab->is_loaded() && is_web_page(tab->url()) && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
-    update_toolbar_button();
-    refresh_popover();
+    refresh_sidebar_sections();
 }
 
 Ladybird::Tab* SiteCustomizationsModule::current_web_tab() const
@@ -536,113 +459,65 @@ void SiteCustomizationsModule::page_finished_loading(TabState& state)
         return;
     if (is_web_page(tab->url()) && tab == m_window.current_tab() && m_window.is_private() == WebView::IsPrivate::No)
         s_last_web_tab = tab;
-    if (tab == m_window.current_tab()) {
-        update_toolbar_button();
-        refresh_popover();
-    }
+    if (tab == m_window.current_tab())
+        refresh_sidebar_sections();
     auto address = qstring_from_ak_string(tab->url().to_byte_string());
     if (is_web_page(tab->url()) && kind_of_address(address).has_value())
         offer_install(state, address);
 }
 
-void SiteCustomizationsModule::update_toolbar_button()
+QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Function<void(QString const& host)> on_new_with_ai)
 {
-    if (!m_toolbar_action)
-        return;
-    auto enabled = is_enabled();
-    m_toolbar_action->setVisible(enabled);
-    if (m_toolbar_button)
-        m_toolbar_button->setVisible(enabled);
-
-    auto running = std::vector<Item const*> {};
-    if (auto* tab = current_web_tab(); tab && enabled) {
-        auto text = tab->url().to_byte_string();
-        auto audience = m_window.is_private() == WebView::IsPrivate::Yes ? Audience::Private : Audience::Normal;
-        running = Store::the().model().active_for(std::string_view { text.characters(), text.length() }, audience, WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION));
-    }
-
-    auto const& chrome = Ladybird::Theme::chrome(m_window);
-    auto fill = running.empty() ? Optional<QColor> {} : Optional<QColor> { Ladybird::Theme::accent() };
-    m_toolbar_action->setIcon(create_brush_icon(chrome.icon, fill, Ladybird::TOOLBAR_ICON_SIZE));
-
-    auto themes = 0, scripts = 0;
-    for (auto const* item : running)
-        (item->kind == Kind::Theme ? themes : scripts)++;
-    QStringList parts;
-    if (themes)
-        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
-    if (scripts)
-        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
-    auto tip = parts.isEmpty() ? QStringLiteral("Themes and Scripts") : QString("Themes and Scripts (%1 running)").arg(parts.join(" and "));
-    m_toolbar_action->setText(tip);
-    if (auto shortcut = WindowHost::shortcut_text(POPUP_ACTION_ID); !shortcut.isEmpty())
-        tip += QString(" (%1)").arg(shortcut);
-    m_toolbar_action->setToolTip(tip);
+    // NB: Made in its parent, so that showing it never makes a window of its own.
+    auto* section = new SiteCustomizationsSidebarSection(&parent);
+    section->on_set_enabled = [this](int64_t id, bool enabled) {
+        auto const* item = Store::the().model().find(id);
+        auto is_script = item && item->kind == Kind::Script;
+        Store::the().set_enabled(id, enabled);
+        // NB: A theme comes and goes at once, but a script already ran in the page, so the page is loaded again for the
+        //     change to show, as content blocking does when it is switched for a site.
+        if (auto* tab = current_web_tab(); tab && is_script && m_window.is_private() == WebView::IsPrivate::No)
+            tab->view().reload();
+    };
+    section->on_edit = [this](int64_t id) {
+        open_page(Draft { .is_script = false, .site = {}, .item = id, .is_private = false });
+    };
+    section->on_new_with_ai = AK::move(on_new_with_ai);
+    section->on_manage = [this] { open_page({}); };
+    m_sections.append(section);
+    refresh_sidebar_sections();
+    return section;
 }
 
-void SiteCustomizationsModule::refresh_popover()
+void SiteCustomizationsModule::refresh_sidebar_sections()
 {
-    if (!m_popover || !m_popover->isVisible())
-        return;
-    if (!is_enabled()) {
-        m_popover->close();
-        return;
-    }
-    fill_popover();
-}
+    m_sections.remove_all_matching([](auto const& section) { return !section; });
 
-void SiteCustomizationsModule::fill_popover()
-{
     auto* tab = m_window.current_tab();
-    auto* web_tab = current_web_tab();
-    m_popover->set_site(SiteCustomizationsSite {
+    if (tab != m_favicon_tab.data()) {
+        QObject::disconnect(m_favicon_connection);
+        m_favicon_tab = tab;
+        // NB: A page's icon comes in after it loads.
+        if (tab)
+            m_favicon_connection = QObject::connect(tab, &Ladybird::Tab::favicon_changed, &m_window, [this] { refresh_sidebar_sections(); });
+    }
+    if (m_sections.is_empty())
+        return;
+
+    auto* web_tab = is_enabled() ? current_web_tab() : nullptr;
+    SiteCustomizationsSite site {
         .url = web_tab ? to_std(web_tab->url().to_byte_string()) : std::string {},
         .host = web_tab ? qstring_from_ak_string(web_tab->url().serialized_host()) : QString {},
-        .favicon = tab ? tab->favicon() : QIcon {},
+        .favicon = web_tab ? web_tab->favicon() : QIcon {},
         .is_private = m_window.is_private() == WebView::IsPrivate::Yes,
         .themes_in_private_windows = WindowHost::module_option_is_on(MODULE_ID, PRIVATE_THEMES_OPTION),
-    });
-}
-
-void SiteCustomizationsModule::open_popover()
-{
-    if (!is_enabled())
-        return;
-    if (!m_popover) {
-        m_popover = new SiteCustomizationsPopover(&m_window);
-        m_popover->on_visibility_change = [this](bool visible) {
-            if (m_toolbar_action)
-                m_toolbar_action->setChecked(visible);
-        };
-        m_popover->on_set_enabled = [this](int64_t id, bool enabled) {
-            auto const* item = Store::the().model().find(id);
-            auto is_script = item && item->kind == Kind::Script;
-            Store::the().set_enabled(id, enabled);
-            // NB: A theme comes and goes at once, but a script already ran in the page, so the page is loaded again for
-            //     the change to show, as content blocking does when it is switched for a site.
-            if (auto* tab = current_web_tab(); tab && is_script && m_window.is_private() == WebView::IsPrivate::No)
-                tab->view().reload();
-        };
-        m_popover->on_edit = [this](int64_t id) {
-            open_page(Draft { .is_script = false, .site = {}, .item = id, .is_private = false });
-        };
-        m_popover->on_new = [](bool is_script) { start_draft(is_script); };
-        m_popover->on_manage = [this] { open_page({}); };
-    }
-    m_popover->update_chrome_style(m_window.palette());
-    fill_popover();
-    // The popup hangs from the button, or from the address field while the button is out of sight.
-    auto place = [this] {
-        if (m_toolbar_button && m_toolbar_button->isVisible())
-            m_window.toolbar().move_popover_to_button(*m_popover, *m_toolbar_button);
-        else if (auto* tab = m_window.current_tab())
-            Ladybird::move_popover_below(*m_popover, tab->location_edit(), Ladybird::PopoverAlignment::Trailing);
     };
-    place();
-    m_popover->show();
-    // NB: The card is only measured for its rows once it is shown, so it is placed again at the size it took.
-    place();
-    m_popover->raise();
+    for (auto& section : m_sections) {
+        // NB: Hidden while the module is off or the tab is not a web page, so the conversation takes the whole pane.
+        section->setVisible(web_tab != nullptr);
+        if (web_tab)
+            section->set_site(site);
+    }
 }
 
 void SiteCustomizationsModule::dismiss_bar(TabState& state)

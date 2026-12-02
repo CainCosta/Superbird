@@ -317,6 +317,8 @@ if (SUPERBIRD_MODULE_AI)
     target_sources(ladybird_impl PRIVATE
         Superbird/Modules/AI/AcpPane.cpp
         Superbird/Modules/AI/AcpPane.h
+        Superbird/Modules/AI/AcpPaneWidgets.cpp
+        Superbird/Modules/AI/AcpPaneWidgets.h
         Superbird/Modules/AI/AiModule.cpp
         Superbird/Modules/AI/AiModule.h
         Superbird/Modules/AI/AiSiteTools.cpp
@@ -366,14 +368,14 @@ if (SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
     target_sources(ladybird_impl PRIVATE
         Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsList.cpp
+        Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h
-        Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.cpp
-        Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.h
         Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.cpp
         Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h
     )

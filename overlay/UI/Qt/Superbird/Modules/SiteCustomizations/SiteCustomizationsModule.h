@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include <AK/Function.h>
 #include <AK/HashMap.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/Optional.h>
+#include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <UI/Qt/Superbird/Core/Module.h>
 
@@ -21,8 +23,7 @@
 #include <string>
 #include <vector>
 
-class QAction;
-class QToolButton;
+class QWidget;
 
 namespace Ladybird {
 class BrowserWindow;
@@ -33,11 +34,10 @@ class Tab;
 namespace Superbird {
 
 class ModuleRegistry;
-class SiteCustomizationsPopover;
+class SiteCustomizationsSidebarSection;
 
 // Themes and Scripts: the styles and user scripts a person keeps for a site, which run in every normal window, and
-// which they manage in about:customizations. A button on the toolbar, like an extension's, opens a popup listing the ones
-// for the current site, and lights up when one runs there.
+// which they manage in about:customizations. The top of the AI pane lists the ones for the current site.
 class SiteCustomizationsModule final : public SuperbirdModule {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -106,7 +106,10 @@ public:
 
     // Opens about:customizations, with a new file for the current site, or an item in the editor, if asked.
     void open_page(Optional<Draft>);
-    void open_popover();
+    // The top of the AI pane: the current tab's site and its themes and scripts, kept up to date by this module. It hides
+    // itself while the module is off or the tab is not a web page. `on_new_with_ai` gets the site's host. The widget is
+    // made a child of `parent`.
+    QWidget* create_sidebar_section(QWidget& parent, Function<void(QString const& host)> on_new_with_ai);
     void install_current_page();
     Ladybird::Tab* current_web_tab() const;
 
@@ -128,17 +131,16 @@ private:
     void detach(Ladybird::Tab&);
     TabState* state_for(Ladybird::Tab*);
     void page_finished_loading(TabState&);
-    void update_toolbar_button();
-    void refresh_popover();
-    void fill_popover();
+    void refresh_sidebar_sections();
     void offer_install(TabState&, QString const& address);
     void dismiss_bar(TabState&);
 
     Ladybird::BrowserWindow& m_window;
     HashMap<Ladybird::Tab*, NonnullOwnPtr<TabState>> m_tabs;
-    QPointer<QAction> m_toolbar_action;
-    QPointer<QToolButton> m_toolbar_button;
-    QPointer<SiteCustomizationsPopover> m_popover;
+    Vector<QPointer<SiteCustomizationsSidebarSection>> m_sections;
+    // The current tab, whose favicon changes show in the sections.
+    QPointer<Ladybird::Tab> m_favicon_tab;
+    QMetaObject::Connection m_favicon_connection;
     size_t m_store_observer_id { 0 };
 };
 

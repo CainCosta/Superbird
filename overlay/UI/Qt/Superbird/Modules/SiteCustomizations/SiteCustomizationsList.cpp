@@ -4,17 +4,21 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/Popover.h>
 #include <UI/Qt/Superbird/Core/QtStdString.h>
-#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPopover.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #include <UI/Qt/Theme.h>
 
+#include <QApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -24,24 +28,21 @@ namespace Superbird {
 using namespace SiteCustomizations;
 namespace Sc = Web::Superbird::SiteCustomization;
 
-// NB: The popup is drawn with the site settings popover's style sheet and object names, so it looks like the browser's
-//     own popovers and follows the interface theme the same way.
-static constexpr int POPOVER_WIDTH = 344;
 static constexpr int ROW_HEIGHT = 44;
 static constexpr int NAME_WIDTH = 200;
 
-static void add_separator(QWidget& parent, QVBoxLayout& layout, int top_margin, int bottom_margin)
-{
-    layout.addSpacing(top_margin);
-    auto* separator = new QFrame(&parent);
-    separator->setObjectName("LadybirdPopoverSeparator");
-    separator->setFixedHeight(1);
-    auto* row = new QHBoxLayout;
-    row->setContentsMargins(10, 0, 10, 0);
-    row->addWidget(separator);
-    layout.addLayout(row);
-    layout.addSpacing(bottom_margin);
-}
+// A scroll area as tall as the rows it holds, so its host decides where it starts to scroll.
+class RowsScrollArea final : public QScrollArea {
+public:
+    using QScrollArea::QScrollArea;
+
+    QSize sizeHint() const override
+    {
+        auto rows = widget() ? widget()->sizeHint() : QSize {};
+        return { QScrollArea::sizeHint().width(), rows.height() + 2 * frameWidth() };
+    }
+    QSize minimumSizeHint() const override { return { 0, 44 }; }
+};
 
 static QPushButton* create_link(QWidget& parent, QString const& text)
 {
@@ -90,8 +91,16 @@ void SiteCustomizationsList::add_detail(QString const& text, int top_margin)
     m_layout->addWidget(label);
 }
 
+static constexpr char const* ITEM_ID_PROPERTY = "superbird_item_id";
+
 void SiteCustomizationsList::refresh()
 {
+    // NB: The switch that has the focus is made again with the rest, and the new one takes the focus, rather than the
+    //     window passing it to its first control.
+    QVariant focused_item;
+    if (auto* focused = QApplication::focusWidget(); focused && isAncestorOf(focused))
+        focused_item = focused->property(ITEM_ID_PROPERTY);
+
     while (auto* item = m_layout->takeAt(0)) {
         if (auto* widget = item->widget()) {
             // NB: Hidden now, as it is only deleted later and would otherwise still be drawn under the new rows. Not
@@ -102,7 +111,7 @@ void SiteCustomizationsList::refresh()
         delete item;
     }
 
-    auto finish = [this] {
+    auto finish = [this, focused_item] {
         // NB: Rows added to a widget that is already showing are only shown on a later pass of the event loop, and a
         //     layout leaves out rows that are not shown yet, so they are shown right away before a host measures them.
         for (int index = 0; index < m_layout->count(); ++index) {
@@ -111,6 +120,14 @@ void SiteCustomizationsList::refresh()
         }
         m_layout->activate();
         updateGeometry();
+        if (focused_item.isValid()) {
+            for (auto* toggle : findChildren<QCheckBox*>()) {
+                if (toggle->isVisible() && toggle->property(ITEM_ID_PROPERTY) == focused_item) {
+                    toggle->setFocus(Qt::OtherFocusReason);
+                    break;
+                }
+            }
+        }
         if (on_rows_changed)
             on_rows_changed();
     };
@@ -193,6 +210,7 @@ void SiteCustomizationsList::refresh()
         auto* toggle = new Ladybird::PopoverSwitch(row);
         toggle->setAccessibleName(QString("Turn %1 on or off").arg(name));
         toggle->setChecked(item->enabled);
+        toggle->setProperty(ITEM_ID_PROPERTY, QVariant::fromValue<qlonglong>(id));
         QObject::connect(toggle, &QCheckBox::toggled, this, [this, id](bool enabled) {
             if (on_set_enabled)
                 on_set_enabled(id, enabled);
@@ -204,122 +222,116 @@ void SiteCustomizationsList::refresh()
     finish();
 }
 
-SiteCustomizationsPopover::SiteCustomizationsPopover(QWidget* parent)
-    : Ladybird::Popover(parent)
+SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* parent)
+    : QWidget(parent)
 {
-    setAccessibleName("Themes and Scripts");
-    card().setObjectName("LadybirdSiteSettingsPopover");
-    card().setFixedWidth(POPOVER_WIDTH);
+    setObjectName("SuperbirdAiSiteSection");
+    setAccessibleName("Themes and Scripts for this site");
+    // NB: As tall as its rows and no taller; the pane caps it at a third of its height, and the rows scroll past that.
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
-    auto* layout = new QVBoxLayout(&card());
-    layout->setContentsMargins(6, 14, 6, 8);
-    layout->setSpacing(0);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
 
-    // The site, and what runs on it.
+    auto* content = new QVBoxLayout;
+    content->setContentsMargins(12, 10, 12, 6);
+    content->setSpacing(2);
+
     auto* heading = new QHBoxLayout;
-    heading->setContentsMargins(10, 0, 10, 0);
-    heading->setSpacing(10);
-    m_favicon = new QLabel(&card());
-    m_favicon->setFixedSize(28, 28);
+    heading->setContentsMargins(4, 0, 0, 4);
+    heading->setSpacing(8);
+    m_favicon = new QLabel(this);
+    m_favicon->setFixedSize(16, 16);
     m_favicon->setAlignment(Qt::AlignCenter);
-    m_favicon->setObjectName("LadybirdSiteSettingsFavicon");
     heading->addWidget(m_favicon);
-    auto* heading_text = new QVBoxLayout;
-    heading_text->setSpacing(2);
-    m_host_label = new QLabel(&card());
-    m_host_label->setObjectName("LadybirdSiteSettingsHost");
+    m_host_label = new QLabel(this);
+    m_host_label->setObjectName("SuperbirdAiSiteHost");
     m_host_label->setTextFormat(Qt::PlainText);
-    heading_text->addWidget(m_host_label);
-    m_summary_label = create_detail(card());
-    m_summary_label->setWordWrap(true);
-    heading_text->addWidget(m_summary_label);
-    heading->addLayout(heading_text, 1);
-    layout->addLayout(heading);
+    m_host_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    heading->addWidget(m_host_label, 1);
+    auto* new_with_ai = new QPushButton("New with AI", this);
+    new_with_ai->setObjectName("SuperbirdAiSmallButton");
+    new_with_ai->setCursor(Qt::PointingHandCursor);
+    new_with_ai->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    new_with_ai->setToolTip("Ask the AI for a theme for this site");
+    QObject::connect(new_with_ai, &QPushButton::clicked, this, [this] {
+        if (on_new_with_ai)
+            on_new_with_ai(m_list->site().host);
+    });
+    heading->addWidget(new_with_ai);
+    auto* manage = create_link(*this, "Manage");
+    manage->setAccessibleName("Manage all themes and scripts");
+    manage->setToolTip("Open Themes and Scripts");
+    QObject::connect(manage, &QPushButton::clicked, this, [this] {
+        if (on_manage)
+            on_manage();
+    });
+    heading->addWidget(manage);
+    content->addLayout(heading);
 
-    add_separator(card(), *layout, 12, 4);
-
-    m_list = new SiteCustomizationsList(&card());
+    m_list = new SiteCustomizationsList;
     m_list->on_set_enabled = [this](int64_t id, bool enabled) {
         if (on_set_enabled)
             on_set_enabled(id, enabled);
     };
     m_list->on_edit = [this](int64_t id) {
-        close();
         if (on_edit)
             on_edit(id);
     };
     m_list->on_rows_changed = [this] {
-        update_heading();
-        fit_to_page();
+        update_header();
+        // NB: The rows are made again for every change, a switch flipped here included; the list stays where the person
+        //     had scrolled it rather than following the focus to wherever it lands.
+        QTimer::singleShot(0, m_scroll, [this, position = m_scroll_position] { m_scroll->verticalScrollBar()->setValue(position); });
+        // NB: The scroll area measures itself by its rows, so it and this section are measured again.
+        m_scroll->updateGeometry();
+        updateGeometry();
     };
-    layout->addWidget(m_list);
+    m_scroll = new RowsScrollArea(this);
+    m_scroll->setObjectName("SuperbirdAiSiteScroll");
+    // NB: A click between the rows leaves the focus where it was.
+    m_scroll->setFocusPolicy(Qt::NoFocus);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setWidget(m_list);
+    content->addWidget(m_scroll);
+    outer->addLayout(content);
 
-    add_separator(card(), *layout, 6, 2);
-
-    auto* links = new QHBoxLayout;
-    links->setContentsMargins(4, 0, 4, 0);
-    links->setSpacing(0);
-    m_new_theme_link = create_link(card(), "New theme");
-    m_new_theme_link->setAccessibleName("New theme for this site");
-    QObject::connect(m_new_theme_link, &QPushButton::clicked, this, [this] {
-        close();
-        if (on_new)
-            on_new(false);
-    });
-    links->addWidget(m_new_theme_link);
-    m_new_script_link = create_link(card(), "New script");
-    m_new_script_link->setAccessibleName("New script for this site");
-    QObject::connect(m_new_script_link, &QPushButton::clicked, this, [this] {
-        close();
-        if (on_new)
-            on_new(true);
-    });
-    links->addWidget(m_new_script_link);
-    links->addStretch(1);
-    auto* manage_link = create_link(card(), "Manage all");
-    manage_link->setAccessibleName("Manage all themes and scripts");
-    QObject::connect(manage_link, &QPushButton::clicked, this, [this] {
-        close();
-        if (on_manage)
-            on_manage();
-    });
-    links->addWidget(manage_link);
-    layout->addLayout(links);
+    auto* divider = new QFrame(this);
+    divider->setObjectName("SuperbirdAiDivider");
+    divider->setFixedHeight(1);
+    outer->addWidget(divider);
 }
 
-void SiteCustomizationsPopover::set_site(SiteCustomizationsSite page)
+void SiteCustomizationsSidebarSection::set_site(SiteCustomizationsSite site)
 {
-    m_list->set_site(AK::move(page));
+    // NB: Another site starts at the top of its list.
+    m_scroll_position = site.url == m_list->site().url ? m_scroll->verticalScrollBar()->value() : 0;
+    m_list->set_site(AK::move(site));
 }
 
-void SiteCustomizationsPopover::refresh()
+QSize SiteCustomizationsSidebarSection::minimumSizeHint() const
 {
+    // NB: Not only its preferred height, as the conversation under it would take that too: the section keeps its rows
+    //     in sight, up to its cap, and the conversation has the rest.
+    return { QWidget::minimumSizeHint().width(), std::min(sizeHint().height(), maximumHeight()) };
+}
+
+void SiteCustomizationsSidebarSection::refresh()
+{
+    m_scroll_position = m_scroll->verticalScrollBar()->value();
     m_list->refresh();
 }
 
-void SiteCustomizationsPopover::update_heading()
+void SiteCustomizationsSidebarSection::update_header()
 {
-    auto const& page = m_list->site();
-    auto is_web_page = !page.url.empty();
-    m_host_label->setText(is_web_page && !page.host.isEmpty() ? page.host : QStringLiteral("Themes and Scripts"));
-    auto const& favicon = page.favicon.isNull() ? Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Globe, Ladybird::Theme::panel().muted) : page.favicon;
+    auto const& site = m_list->site();
+    m_host_label->setText(site.host.isEmpty() ? QStringLiteral("Themes and Scripts") : site.host);
+    m_host_label->setToolTip(m_list->summary());
+    auto const& favicon = site.favicon.isNull() ? Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Globe, Ladybird::Theme::panel().muted) : site.favicon;
     m_favicon->setPixmap(favicon.pixmap(QSize(16, 16), devicePixelRatioF()));
-    m_summary_label->setText(m_list->summary());
-    m_new_theme_link->setVisible(is_web_page);
-    m_new_script_link->setVisible(is_web_page);
-}
-
-void SiteCustomizationsPopover::fit_to_page()
-{
-    card().layout()->activate();
-    layout()->activate();
-    adjustSize();
-}
-
-void SiteCustomizationsPopover::update_chrome_style(QPalette const& palette)
-{
-    setPalette(palette);
-    setStyleSheet(Ladybird::ChromeStyle::site_settings_popover_style_sheet(palette));
 }
 
 }
