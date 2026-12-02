@@ -151,10 +151,12 @@ public:
         folder_row->addWidget(m_folder_label, 1);
         auto* open_folder = new QPushButton("Open");
         open_folder->setToolTip("Show the AI folder");
-        QObject::connect(open_folder, &QPushButton::clicked, this, [] {
+        QObject::connect(open_folder, &QPushButton::clicked, this, [this] {
             std::string problem;
             if (auto folder = AiModule::prepare_ai_folder(problem))
                 QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(folder->path)));
+            else
+                note(QString::fromStdString(problem));
         });
         folder_row->addWidget(open_folder);
         auto* choose_folder_button = new QPushButton("Change…");
@@ -244,7 +246,14 @@ public:
     void settings_changed()
     {
         if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
+            // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
+            auto waiting = m_queued;
             end_process();
+            if (!waiting.isEmpty()) {
+                if (auto typed = m_input->toPlainText().trimmed(); !typed.isEmpty())
+                    waiting << typed;
+                m_input->setPlainText(waiting.join("\n\n"));
+            }
             note(QString("Settings changed. %1 starts again with your next message.").arg(agent_name()));
         }
         refresh();
@@ -271,8 +280,13 @@ private:
         say("You", text);
         m_in_agent_text = false;
         if (!m_client || m_client->state() == AcpClient::State::Failed || m_client->state() == AcpClient::State::NotStarted) {
-            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it.
+            // NB: Starting ends any earlier process and forgets what waited for it, so the message waits after it. One
+            //     that cannot start gives the text back, so nothing the person wrote is lost.
             start_process();
+            if (!m_client) {
+                m_input->setPlainText(text);
+                return;
+            }
             m_queued = { text };
             return;
         }

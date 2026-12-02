@@ -206,9 +206,14 @@ std::optional<AiModule::PreparedFolder> AiModule::prepare_ai_folder(std::string&
         problem = "Superbird could not make the AI folder " + folder + ". Pick another in Settings, Superbird, AI.";
         return {};
     }
-    // NB: Never the home folder itself, whose files every agent the person runs anywhere below it would read.
-    if (QDir(path).canonicalPath() == QDir(QDir::homePath()).canonicalPath())
-        return PreparedFolder { folder, false };
+    // NB: Never the root, the home folder or a folder that holds it, by where the folder really is (a link can lead
+    //     there): agents use the AI folder's files without asking.
+    auto real = QDir(path).canonicalPath();
+    auto home = QDir(QDir::homePath()).canonicalPath();
+    if (real.isEmpty() || real == "/" || real.compare(home, Qt::CaseInsensitive) == 0 || home.startsWith(real + "/", Qt::CaseInsensitive)) {
+        problem = "The AI folder " + folder + " is, or holds, your home folder. Pick another in Settings, Superbird, AI.";
+        return {};
+    }
     struct Instructions {
         QString path;
         std::string_view name;

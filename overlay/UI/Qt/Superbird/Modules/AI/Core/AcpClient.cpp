@@ -499,6 +499,17 @@ bool path_is_inside_folder(std::string_view path, std::string_view folder)
     auto target = fs::path(std::string(path));
     if (target.is_relative())
         target = base / target;
+    // NB: weakly_canonical follows a link only to something that exists; a link to nothing yet is not followed, and
+    //     writing through it would make its target, wherever that is, so any such link on the way is taken as out.
+    {
+        fs::path walked;
+        for (auto const& part : target.lexically_normal()) {
+            walked /= part;
+            auto status = fs::symlink_status(walked, error);
+            if (!error && fs::is_symlink(status) && !fs::exists(walked, error))
+                return false;
+        }
+    }
     target = fs::weakly_canonical(target, error);
     if (error)
         return false;
@@ -534,7 +545,7 @@ bool path_is_agent_setup(std::string_view path, std::string_view folder)
         // NB: Without regard to case, as the Mac's disks find CLAUDE.md under claude.md too.
         auto lower = name;
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
-        if (first && (lower == "agents.md" || lower == "claude.md"))
+        if (first && (lower == "agents.md" || lower == "agents.override.md" || lower == "claude.md" || lower == "claude.local.md"))
             return true;
         if (name.starts_with(".") && name != "." )
             return true;
@@ -584,7 +595,8 @@ bool AcpClient::is_answered_for_the_person(Json const& params) const
     // Reading or changing files, every one of them inside the folder: the files it names, and the files its changes
     // write, which for a move is where the file goes.
     auto kind = call->string_at("kind").value_or("");
-    if (kind != "read" && kind != "edit" && kind != "delete" && kind != "move")
+    // NB: Not a move, whose destination an agent may give only in its input.
+    if (kind != "read" && kind != "edit" && kind != "delete")
         return false;
     std::vector<std::string> paths;
     if (auto const* locations = call->find("locations"); locations && locations->is_array()) {

@@ -735,6 +735,7 @@ static void test_ai_script_sites()
     EXPECT(refused(AiScriptSite::Match, "*://*.co.uk/*"));
     EXPECT(refused(AiScriptSite::Match, "*://*.github.io/*"));
     EXPECT(refused(AiScriptSite::Match, "*://*.0.1/*"));
+    EXPECT(!refused(AiScriptSite::Match, "*://*.example.com./*"));
     EXPECT(refused(AiScriptSite::Match, "*://*.168.0.1/*"));
     EXPECT(!refused(AiScriptSite::Match, "http://192.168.0.1/*"));
     EXPECT(refused(AiScriptSite::Match, "https://example.*/*"));

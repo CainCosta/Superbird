@@ -585,6 +585,10 @@ void test_browser_and_ai_folder_never_ask()
     EXPECT(asks(h, 18, R"({"toolCallId":"e11","kind":"edit","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
     EXPECT(asks(h, 19, R"({"toolCallId":"e12","kind":"edit","locations":[{"path":"AGENTS.md"}]})"));
     EXPECT(asks(h, 25, R"({"toolCallId":"e17","kind":"edit","locations":[{"path":"claude.md"}]})"));
+    EXPECT(asks(h, 26, R"({"toolCallId":"e18","kind":"edit","locations":[{"path":"AGENTS.override.md"}]})"));
+    EXPECT(asks(h, 27, R"({"toolCallId":"e19","kind":"edit","locations":[{"path":"CLAUDE.local.md"}]})"));
+    // A move may name its destination only in its input, so it asks.
+    EXPECT(asks(h, 28, R"({"toolCallId":"e20","kind":"move","locations":[{"path":"/Users/someone/AI/a"}],"rawInput":{"to":"/Users/someone/b"}})"));
     EXPECT(asks(h, 20, R"({"toolCallId":"e13","kind":"edit","locations":[{"path":"/Users/someone/AI/.claude/settings.json"}]})"));
     EXPECT(asks(h, 21, R"({"toolCallId":"e14","kind":"delete","locations":[{"path":"/Users/someone/AI/notes/.git/config"}]})"));
     EXPECT(!asks(h, 22, R"({"toolCallId":"e15","kind":"read","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
@@ -609,12 +613,17 @@ void test_a_link_cannot_lead_out_of_the_ai_folder()
     fs::create_directories(root / "outside", error);
     fs::create_symlink(root / "outside", root / "AI" / "link", error);
     EXPECT(!error);
+    fs::create_symlink(root / "outside" / "not-yet", root / "AI" / "dangling", error);
+    EXPECT(!error);
     auto folder = (root / "AI").string();
     EXPECT(path_is_inside_folder((root / "AI" / "notes" / "new.md").string(), folder));
     EXPECT(path_is_inside_folder("notes/new.md", folder));
     EXPECT(path_is_inside_folder(folder, folder));
     EXPECT(!path_is_inside_folder((root / "AI" / "link" / "x").string(), folder));
     EXPECT(!path_is_inside_folder("link/x", folder));
+    // A link to something that does not exist yet is not followed by canonical paths, so it counts as out.
+    EXPECT(!path_is_inside_folder("dangling", folder));
+    EXPECT(!path_is_inside_folder((root / "AI" / "dangling").string(), folder));
     EXPECT(!path_is_inside_folder("../outside/x", folder));
     EXPECT(!path_is_inside_folder((root / "outside" / "x").string(), folder));
     EXPECT(!path_is_inside_folder("", folder));
