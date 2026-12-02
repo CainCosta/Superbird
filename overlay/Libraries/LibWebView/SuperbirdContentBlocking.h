@@ -17,6 +17,7 @@
 #include <LibURL/URL.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/Settings.h>
+#include <LibWebView/SuperbirdContentBlockingFormat.h>
 
 namespace WebView::SuperbirdContentBlocking {
 
@@ -27,10 +28,11 @@ inline constexpr StringView option_enable_logger = "enable_logger"sv;
 inline constexpr StringView option_no_cosmetic_sites = "no_cosmetic_sites"sv;
 inline constexpr StringView resources_update_identifier = "__superbird_ubo_resources"sv;
 
-inline constexpr i64 minimum_expiry_seconds = 60 * 60;
-inline constexpr i64 maximum_expiry_seconds = 14 * 24 * 60 * 60;
-inline constexpr i64 default_expiry_seconds = 24 * 60 * 60;
-inline constexpr i64 quick_fixes_default_expiry_seconds = 4 * 60 * 60;
+// NB: The list expiry limits live with the list format parser, which needs no LibWebView.
+inline constexpr i64 minimum_expiry_seconds = ::Superbird::ContentBlockingFormat::minimum_expiry_seconds;
+inline constexpr i64 maximum_expiry_seconds = ::Superbird::ContentBlockingFormat::maximum_expiry_seconds;
+inline constexpr i64 default_expiry_seconds = ::Superbird::ContentBlockingFormat::default_expiry_seconds;
+inline constexpr i64 quick_fixes_default_expiry_seconds = ::Superbird::ContentBlockingFormat::quick_fixes_default_expiry_seconds;
 inline constexpr i64 resources_expiry_seconds = 24 * 60 * 60;
 inline constexpr i64 update_check_interval_seconds = 30 * 60;
 
