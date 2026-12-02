@@ -148,6 +148,18 @@ void SiteChats::forget(std::string_view agent, std::string_view site)
         sites->second.erase(std::string(site));
 }
 
+bool SiteChats::forget_if(std::string_view agent, std::string_view site, std::string_view session_id)
+{
+    auto sites = m_chats.find(agent);
+    if (sites == m_chats.end())
+        return false;
+    auto chat = sites->second.find(std::string(site));
+    if (chat == sites->second.end() || chat->second.session_id != session_id)
+        return false;
+    sites->second.erase(chat);
+    return true;
+}
+
 bool SiteChats::save() const
 {
     auto agents = Json::object();
