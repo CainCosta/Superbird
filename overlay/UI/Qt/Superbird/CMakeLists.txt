@@ -319,6 +319,7 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/AcpPane.h
         Superbird/Modules/AI/AiModule.cpp
         Superbird/Modules/AI/AiModule.h
+        Superbird/Modules/AI/AiDevTools.cpp
         Superbird/Modules/AI/AiSiteTools.cpp
         Superbird/Modules/AI/AiService.cpp
         Superbird/Modules/AI/AiService.h
@@ -334,12 +335,16 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp
         Superbird/Modules/AI/Core/AiPolicy.h
+        Superbird/Modules/AI/Core/DevLog.cpp
+        Superbird/Modules/AI/Core/DevLog.h
         Superbird/Modules/AI/Core/Json.cpp
         Superbird/Modules/AI/Core/Json.h
         Superbird/Modules/AI/Core/McpSession.cpp
         Superbird/Modules/AI/Core/McpSession.h
         Superbird/Modules/AI/Core/PageInspect.cpp
         Superbird/Modules/AI/Core/PageInspect.h
+        Superbird/Modules/AI/Core/PageAudit.cpp
+        Superbird/Modules/AI/Core/PageAudit.h
         Superbird/Modules/AI/Core/PageSnapshot.cpp
         Superbird/Modules/AI/Core/Skills.cpp
         Superbird/Modules/AI/Core/Skills.h

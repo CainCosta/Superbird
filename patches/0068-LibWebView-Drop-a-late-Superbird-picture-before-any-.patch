@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 04:00:56 -0600
+Subject: [PATCH] LibWebView: Drop a late Superbird picture before any other
+ answer
+
+A page answers pictures in the order they were asked, so a late answer to
+one Superbird gave up on comes before the answer to a picture asked after
+it, and is now dropped first instead of being handed to that one.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 445b06fc..3e33cfc9 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -5820,12 +5820,13 @@ void ViewImplementation::finish_superbird_screenshot(Optional<Gfx::ShareableBitm
+ 
+ void ViewImplementation::did_receive_screenshot(Badge<WebContentPage>, Gfx::ShareableBitmap const& screenshot)
+ {
+-    if (m_superbird_screenshot_callback) {
+-        finish_superbird_screenshot(screenshot);
++    // NB: Answers come in the order asked, so a late answer to a picture given up on comes before any other's.
++    if (m_superbird_abandoned_screenshots > 0) {
++        --m_superbird_abandoned_screenshots;
+         return;
+     }
+-    if (!m_pending_screenshot && m_superbird_abandoned_screenshots > 0) {
+-        --m_superbird_abandoned_screenshots;
++    if (m_superbird_screenshot_callback) {
++        finish_superbird_screenshot(screenshot);
+         return;
+     }
+     // A renderer answers a screenshot request; any other screenshot it sends is misbehavior.

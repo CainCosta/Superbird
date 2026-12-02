@@ -57,7 +57,6 @@ using namespace SiteCustomizations;
 
 // How long a try stays on the page when nobody ends it.
 static constexpr int TRIAL_LIMIT_MS = 10 * 60'000;
-static constexpr int PROBE_TIMEOUT_MS = 8000;
 
 static char const* kind_word(Sc::Kind kind)
 {
@@ -110,6 +109,8 @@ static std::optional<std::string> why_ai_theme_sites_are_refused(Sc::UrlPattern 
         return why_ai_theme_site_is_refused(AiThemeSite::Url, pattern.value);
     case Sc::PatternKind::UrlPrefix:
         return why_ai_theme_site_is_refused(AiThemeSite::UrlPrefix, pattern.value);
+    case Sc::PatternKind::RegexpAnchored:
+        return why_ai_theme_site_is_refused(AiThemeSite::Regexp, pattern.value);
     default:
         return why_ai_theme_site_is_refused(AiThemeSite::Other, pattern.value);
     }
@@ -181,42 +182,6 @@ static std::optional<std::string> site_module_problem()
 }
 
 // MARK: Reading a page's elements
-
-// The page runs in another process than this one, so the elements are read from the page's own HTML, which the browser
-// serializes for Reader View. No script of an AI, or of Superbird's, runs in the page for this.
-void AiService::with_page_inspector(Json const& arguments, std::string const& app_name, std::function<void(PageInspector&, Done)> use, Done done)
-{
-    auto target = resolve_tab(arguments, done);
-    if (!target.has_value())
-        return;
-    mark_driven(*target->tab, app_name);
-    target->tab->ensure_loaded();
-    auto answered = std::make_shared<bool>(false);
-    auto finish_once = [answered, done](ToolResult result) {
-        if (*answered)
-            return;
-        *answered = true;
-        done(std::move(result));
-    };
-    QPointer<Ladybird::Tab> tab = target->tab;
-    auto asked_address = to_std(target->tab->url().serialize());
-    auto promise = target->tab->view().request_reader_document();
-    promise->when_resolved([this, tab, asked_address, use, finish_once](String& html) {
-        // NB: The page may have gone somewhere else, or out of reach, while it was read.
-        if (!tab || !is_tab_usable(*tab) || to_std(tab->url().serialize()) != asked_address) {
-            finish_once(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
-            return;
-        }
-        PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
-        use(inspector, finish_once);
-    });
-    promise->when_rejected([finish_once](Error const&) {
-        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
-    });
-    QTimer::singleShot(PROBE_TIMEOUT_MS, this, [finish_once] {
-        finish_once(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
-    });
-}
 
 static ToolResult to_result(PageInspector::Answer answer)
 {

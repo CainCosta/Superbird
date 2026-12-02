@@ -1,0 +1,254 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 03:33:25 -0600
+Subject: [PATCH] Hub: Let Superbird's AI tools ask a view for what DevTools
+ reads
+
+One request and one answer between the UI and the Hub, as JSON, for what
+the AI tools need of a tab's view: run JavaScript, list cookies and
+storage, take a picture of the whole document, keep context menus closed
+for a moment, and watch the page's console and network, whose events come
+back as JSON too. The Hub side lives in Superbird's overlay
+(Hub/SuperbirdDevTools).
+
+A picture of the whole document is handed to the caller instead of saved
+as a file. A page that is not showing does not paint, so it shows for the
+picture and hides again, and a page that never answers gives up after a
+while so the next picture can be taken.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index db1e612a..fb7e8d26 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -5777,8 +5777,42 @@ NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_dom_node_scre
+     return promise;
+ }
+ 
++bool ViewImplementation::superbird_take_document_screenshot(Function<void(Optional<Gfx::ShareableBitmap>)> callback)
++{
++    if (m_pending_screenshot || m_superbird_screenshot_callback)
++        return false;
++    m_superbird_screenshot_callback = move(callback);
++    // A page that is not showing does not paint, so it shows for the picture and hides again once it is taken.
++    m_superbird_screenshot_made_visible = traversable().system_visibility_state() != Web::HTML::VisibilityState::Visible;
++    if (m_superbird_screenshot_made_visible)
++        set_system_visibility_state(Web::HTML::VisibilityState::Visible);
++    page().async_take_document_screenshot();
++    // NB: A page that never paints does not keep the next picture from being taken.
++    m_superbird_screenshot_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(8000), [this] { finish_superbird_screenshot({}); });
++    m_superbird_screenshot_timer->start();
++    return true;
++}
++
++void ViewImplementation::finish_superbird_screenshot(Optional<Gfx::ShareableBitmap> screenshot)
++{
++    auto callback = move(m_superbird_screenshot_callback);
++    m_superbird_screenshot_callback = nullptr;
++    if (m_superbird_screenshot_timer) {
++        m_superbird_screenshot_timer->stop();
++        m_superbird_screenshot_timer = nullptr;
++    }
++    if (exchange(m_superbird_screenshot_made_visible, false) && traversable().system_visibility_state() == Web::HTML::VisibilityState::Visible && !m_current_tab_of_window)
++        set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
++    if (callback)
++        callback(move(screenshot));
++}
++
+ void ViewImplementation::did_receive_screenshot(Badge<WebContentPage>, Gfx::ShareableBitmap const& screenshot)
+ {
++    if (m_superbird_screenshot_callback) {
++        finish_superbird_screenshot(screenshot);
++        return;
++    }
+     // A renderer answers a screenshot request; any other screenshot it sends is misbehavior.
+     if (!m_pending_screenshot) {
+         page().client().did_misbehave("did_take_screenshot"sv, "no screenshot was requested"sv);
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 5a2353dd..94336c46 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -780,6 +780,9 @@ public:
+     // DevTools comes and goes; the page sends what its console printed before too.
+     void superbird_watch_page();
+     bool superbird_is_watching_page() const { return m_superbird_watching; }
++    // Takes a picture of the whole document and hands it over, instead of saving a file as take_screenshot() does. False,
++    // without calling back, while another screenshot is being taken.
++    bool superbird_take_document_screenshot(Function<void(Optional<Gfx::ShareableBitmap>)>);
+     // Drops the page's context menus until then: an AI's right click is for the page, not the person.
+     void superbird_suppress_context_menus_until(MonotonicTime until) { m_superbird_context_menus_suppressed_until = until; }
+     Function<void(i32 count_waiting)> on_resource_status_change;
+@@ -1445,6 +1448,10 @@ protected:
+ 
+     bool m_devtools_connected { false };
+     bool m_superbird_watching { false };
++    Function<void(Optional<Gfx::ShareableBitmap>)> m_superbird_screenshot_callback;
++    bool m_superbird_screenshot_made_visible { false };
++    RefPtr<Core::Timer> m_superbird_screenshot_timer;
++    void finish_superbird_screenshot(Optional<Gfx::ShareableBitmap>);
+     Optional<MonotonicTime> m_superbird_context_menus_suppressed_until;
+     bool m_devtools_takes_console_messages { false };
+     bool m_devtools_takes_console_errors { false };
+diff --git a/Services/Hub/CMakeLists.txt b/Services/Hub/CMakeLists.txt
+index 36233603..daf48f3f 100644
+--- a/Services/Hub/CMakeLists.txt
++++ b/Services/Hub/CMakeLists.txt
+@@ -16,6 +16,7 @@ set(SOURCES
+     Application.cpp
+     ConnectionFromUI.cpp
+     Proxies.cpp
++    SuperbirdDevTools.cpp
+     View.cpp
+ )
+ 
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+index ce08254b..f12b6f2b 100644
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -9,6 +9,7 @@
+ #include <Hub/Application.h>
+ #include <Hub/ConnectionFromUI.h>
+ #include <Hub/Proxies.h>
++#include <Hub/SuperbirdDevTools.h>
+ #include <LibCore/Environment.h>
+ #include <LibCore/EventLoop.h>
+ #include <LibHTTP/HeaderList.h>
+@@ -1131,6 +1132,16 @@ void ConnectionFromUI::view_take_frame_snapshot(u64 view_id, u64 request_id)
+     });
+ }
+ 
++void ConnectionFromUI::view_superbird_devtools(u64 view_id, u64 request_id, String request_json)
++{
++    auto* view = find_view(view_id);
++    if (!view) {
++        async_view_superbird_devtools_reply(view_id, request_id, "{\"error\":\"The tab is gone.\"}"_string);
++        return;
++    }
++    handle_superbird_devtools_request(*view, view_id, request_id, request_json);
++}
++
+ void ConnectionFromUI::view_begin_synchronized_resize(u64 view_id, u64 token)
+ {
+     if (auto* view = find_view(view_id))
+diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
+index 880aba1f..235bcee0 100644
+--- a/Services/Hub/ConnectionFromUI.h
++++ b/Services/Hub/ConnectionFromUI.h
+@@ -191,6 +191,7 @@ private:
+     virtual void view_set_hosts_remote_layer(u64 view_id, bool hosts_remote_layer) override;
+     virtual void view_set_wants_frame_notifications(u64 view_id, bool wants_frame_notifications) override;
+     virtual void view_take_frame_snapshot(u64 view_id, u64 request_id) override;
++    virtual void view_superbird_devtools(u64 view_id, u64 request_id, String request_json) override;
+     virtual void view_begin_synchronized_resize(u64 view_id, u64 token) override;
+     virtual void view_await_synchronized_resize_frame(u64 view_id, u64 token, Gfx::IntSize size) override;
+     virtual void view_commit_synchronized_resize(u64 view_id, u64 token) override;
+diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
+index 1c5af5ea..6492cc40 100644
+--- a/Services/Hub/HubClient.ipc
++++ b/Services/Hub/HubClient.ipc
+@@ -363,6 +363,9 @@ endpoint HubClient
+     view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) =|
+     view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) =|
+     view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot) =|
++    // Superbird: the answer to view_superbird_devtools, and what a page the AI watches does, as JSON.
++    view_superbird_devtools_reply(u64 view_id, u64 request_id, String reply_json) =|
++    view_superbird_devtools_events(u64 view_id, String event_json) =|
+     view_did_hold_synchronized_resize_frame(u64 view_id, u64 token) =|
+     view_did_commit_synchronized_resize(u64 view_id, u64 token) =|
+     view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event) =|
+diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
+index fc5d349c..8b7851bb 100644
+--- a/Services/Hub/HubServer.ipc
++++ b/Services/Hub/HubServer.ipc
+@@ -278,6 +278,8 @@ endpoint HubServer
+     // The UI hears of the first frame shown in a new remote layer, and of every frame while it wants to.
+     view_set_wants_frame_notifications(u64 view_id, bool wants_frame_notifications) =|
+     view_take_frame_snapshot(u64 view_id, u64 request_id) =|
++    // Superbird: what the browser's AI tools ask of a view, as JSON (see Hub/SuperbirdDevTools.h).
++    view_superbird_devtools(u64 view_id, u64 request_id, String request_json) =|
+     view_begin_synchronized_resize(u64 view_id, u64 token) =|
+     view_await_synchronized_resize_frame(u64 view_id, u64 token, Gfx::IntSize size) =|
+     view_commit_synchronized_resize(u64 view_id, u64 token) =|
+diff --git a/UI/Qt/HubConnection.cpp b/UI/Qt/HubConnection.cpp
+index c5882fea..900f2e55 100644
+--- a/UI/Qt/HubConnection.cpp
++++ b/UI/Qt/HubConnection.cpp
+@@ -168,6 +168,18 @@ void HubConnection::view_did_take_frame_snapshot(u64 view_id, u64 request_id, Op
+         view->did_take_frame_snapshot(request_id, move(snapshot));
+ }
+ 
++void HubConnection::view_superbird_devtools_reply(u64 view_id, u64 request_id, String reply_json)
++{
++    if (auto* view = RemoteView::find(view_id))
++        view->did_get_superbird_devtools_reply(request_id, move(reply_json));
++}
++
++void HubConnection::view_superbird_devtools_events(u64 view_id, String event_json)
++{
++    if (auto* view = RemoteView::find(view_id); view && view->on_superbird_devtools_event)
++        view->on_superbird_devtools_event(event_json);
++}
++
+ void HubConnection::view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event)
+ {
+     if (auto* view = RemoteView::find(view_id))
+diff --git a/UI/Qt/HubConnection.h b/UI/Qt/HubConnection.h
+index 98b1a6ff..f123d75b 100644
+--- a/UI/Qt/HubConnection.h
++++ b/UI/Qt/HubConnection.h
+@@ -189,6 +189,8 @@ private:
+     virtual void view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) override;
+     virtual void view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) override;
+     virtual void view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot) override;
++    virtual void view_superbird_devtools_reply(u64 view_id, u64 request_id, String reply_json) override;
++    virtual void view_superbird_devtools_events(u64 view_id, String event_json) override;
+     // NB: A view waits for these while CoreAnimation commits a resize, and ignores those that come too late.
+     virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }
+     virtual void view_did_commit_synchronized_resize(u64, u64) override { }
+diff --git a/UI/Qt/RemoteView.cpp b/UI/Qt/RemoteView.cpp
+index 5ca432b3..9438b00d 100644
+--- a/UI/Qt/RemoteView.cpp
++++ b/UI/Qt/RemoteView.cpp
+@@ -231,6 +231,19 @@ void RemoteView::take_frame_snapshot(Function<void(Optional<Gfx::ShareableBitmap
+     HubConnection::the().async_view_take_frame_snapshot(view_id(), request_id);
+ }
+ 
++void RemoteView::superbird_devtools(String request_json, Function<void(String)> on_reply)
++{
++    auto request_id = m_next_request_id++;
++    m_pending_superbird_devtools.set(request_id, move(on_reply));
++    HubConnection::the().async_view_superbird_devtools(view_id(), request_id, move(request_json));
++}
++
++void RemoteView::did_get_superbird_devtools_reply(u64 request_id, String reply_json)
++{
++    if (auto callback = m_pending_superbird_devtools.take(request_id); callback.has_value())
++        (*callback)(move(reply_json));
++}
++
+ void RemoteView::did_take_frame_snapshot(u64 request_id, Optional<Gfx::ShareableBitmap> snapshot)
+ {
+     if (auto callback = m_pending_frame_snapshots.take(request_id); callback.has_value())
+diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
+index b9a601ee..55a0b2f5 100644
+--- a/UI/Qt/RemoteView.h
++++ b/UI/Qt/RemoteView.h
+@@ -101,6 +101,11 @@ public:
+     void set_wants_frame_notifications(bool wants_frame_notifications) { HubConnection::the().async_view_set_wants_frame_notifications(view_id(), wants_frame_notifications); }
+     // What the view shows, from the Compositor, scaled down to fit within the size given.
+     void take_frame_snapshot(Function<void(Optional<Gfx::ShareableBitmap>)>);
++    // Superbird: asks the view in the Hub for what the AI tools need, as JSON (see Hub/SuperbirdDevTools.h).
++    void superbird_devtools(String request_json, Function<void(String)> on_reply);
++    void did_get_superbird_devtools_reply(u64 request_id, String reply_json);
++    // What a page the AI watches does, as JSON.
++    Function<void(String const&)> on_superbird_devtools_event;
+     void begin_synchronized_resize(u64 token) { HubConnection::the().async_view_begin_synchronized_resize(view_id(), token); }
+     void await_synchronized_resize_frame(u64 token, Gfx::IntSize size) { HubConnection::the().async_view_await_synchronized_resize_frame(view_id(), token, size); }
+     void commit_synchronized_resize(u64 token) { HubConnection::the().async_view_commit_synchronized_resize(view_id(), token); }
+@@ -366,6 +371,7 @@ private:
+     HashMap<u64, Function<void(bool)>> m_pending_close_preflights;
+     HashMap<u64, NonnullRefPtr<Core::Promise<String>>> m_pending_page_dumps;
+     HashMap<u64, Function<void(Optional<Gfx::ShareableBitmap>)>> m_pending_frame_snapshots;
++    HashMap<u64, Function<void(String)>> m_pending_superbird_devtools;
+     u64 m_next_request_id { 1 };
+     u64 m_next_navigation_listener_id { 1 };
+     WebView::PageBackingStores m_backing_stores;

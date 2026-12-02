@@ -497,12 +497,25 @@ static void test_names_tints_and_reopened_name_matching()
     EXPECT(back.has_value() && back->tab_to_activate == 1);
 }
 
+// The AI workspace is found by its name, whatever its case.
+static void test_find_by_name()
+{
+    WorkspaceModel model;
+    EXPECT(!model.find_by_name("AI").has_value());
+    auto ai = model.create_workspace("AI", {}, 0x8B5CF6);
+    EXPECT(model.find_by_name("AI") == ai);
+    EXPECT(model.find_by_name("ai") == ai);
+    EXPECT(!model.find_by_name("A").has_value());
+    EXPECT(model.find_by_name(DEFAULT_WORKSPACE_NAME) == model.workspaces().front().id);
+}
+
 int main()
 {
     test_glyph_icons_round_trip();
     test_presets();
     test_actions_and_switch_titles();
     test_starts_with_default_workspace();
+    test_find_by_name();
     test_crud();
     test_tab_assignment_and_visibility();
     test_switch_restores_last_active_tab_with_fallbacks();

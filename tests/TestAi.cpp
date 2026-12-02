@@ -6,6 +6,8 @@
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/DevLog.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/PageAudit.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/McpSession.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageInspect.h>
@@ -124,7 +126,7 @@ static void test_json()
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 28);
+    EXPECT(specs.size() == 41);
 
     std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
@@ -134,23 +136,38 @@ static void test_tool_catalog()
                                                                              : act)
             .push_back(spec.name);
     }
-    EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "site_guide" }));
+    EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "check_scope", "site_guide" }));
     EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "set_enabled" }));
-    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "wait_for" }));
-    EXPECT((tabs == std::vector<std::string_view> { "open_tab", "select_tab", "close_tab", "navigate" }));
-    EXPECT((act == std::vector<std::string_view> { "click", "type", "press_key", "select_option", "hover", "scroll", "handle_dialog" }));
+    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "wait_for" }));
+    EXPECT((tabs == std::vector<std::string_view> { "open_tab", "show_ai_workspace", "select_tab", "close_tab", "navigate" }));
+    EXPECT((act == std::vector<std::string_view> { "click", "click_at", "drag", "type", "press_key", "select_option", "hover", "scroll", "evaluate", "handle_dialog" }));
 
+    // Caio, 2026-12-02: evaluate is the one tool that runs an AI's JavaScript in a page, and it is not read-only.
     for (auto const& spec : specs) {
         EXPECT(spec.name.find("script") == std::string_view::npos || spec.name == "try_script" || spec.name == "save_script");
-        EXPECT(spec.name.find("eval") == std::string_view::npos);
+        EXPECT(spec.name.find("eval") == std::string_view::npos || spec.name == "evaluate");
         EXPECT(spec.name.find("execute") == std::string_view::npos);
     }
+    for (auto const& tool : tool_list_json().find("tools")->items()) {
+        if (tool.string_at("name") == "evaluate" || tool.string_at("name") == "drag")
+            EXPECT(!tool.find("annotations")->find("readOnlyHint")->as_boolean());
+        if (tool.string_at("name") == "network_log" || tool.string_at("name") == "check_scope")
+            EXPECT(tool.find("annotations")->find("readOnlyHint")->as_boolean());
+        if (tool.string_at("name") == "check_scope")
+            EXPECT(tool.find("inputSchema")->find("properties")->find("urls")->find("items")->string_at("type") == "string");
+    }
+    EXPECT(validate_arguments(*find_tool("check_scope"), *Json::parse(R"({"source":"x","urls":["https://a.example/"]})")) == std::nullopt);
+    EXPECT(validate_arguments(*find_tool("check_scope"), *Json::parse(R"({"source":"x","urls":[1]})")).has_value());
 
     auto list = tool_list_json();
-    EXPECT(list.find("tools")->items().size() == 28);
-    auto const& click = list.find("tools")->items()[10];
-    EXPECT(click.string_at("name") == "click");
-    EXPECT(click.find("inputSchema")->find("required")->items()[0].as_string() == "ref");
+    EXPECT(list.find("tools")->items().size() == tool_specs().size());
+    auto const* click = &list.find("tools")->items()[0];
+    for (auto const& tool : list.find("tools")->items()) {
+        if (tool.string_at("name") == "click")
+            click = &tool;
+    }
+    EXPECT(click->string_at("name") == "click");
+    EXPECT(click->find("inputSchema")->find("required")->items()[0].as_string() == "ref");
 }
 
 static std::vector<std::string> send_message(McpSession& session, std::string_view message)
@@ -206,6 +223,10 @@ static void test_prompts_and_instructions()
     EXPECT(instructions.find("make-a-theme") != std::string::npos);
     EXPECT(instructions.find("make-a-script") != std::string::npos);
     EXPECT(instructions.find("site_guide") != std::string::npos);
+    // Caio, 2026-12-02: an AI tells work on the tab in front from an errand it does in the AI workspace.
+    EXPECT(instructions.find("## Where to work") != std::string::npos);
+    EXPECT(instructions.find("AI workspace") != std::string::npos);
+    EXPECT(instructions.find("Never take the person's current tab") != std::string::npos);
 
     auto list = *Json::parse(send_message_to(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/list\"}")[0]);
     auto const& prompts = list.find("result")->find("prompts")->items();
@@ -366,7 +387,7 @@ static void test_session()
 
     auto list = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")[0]);
     EXPECT(list.string_at("id") == "a");
-    EXPECT(list.find("result")->find("tools")->items().size() == 28);
+    EXPECT(list.find("result")->find("tools")->items().size() == tool_specs().size());
 
     auto call = *Json::parse(send_message(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"click\",\"arguments\":{\"ref\":\"e9\"}}}")[0]);
     EXPECT(backend.calls.size() == 1);
@@ -635,19 +656,198 @@ static void test_snapshot_survives_deep_and_looping_trees()
     (void)loop_tree.find_text("b");
 }
 
-// SUPE-3: keys an AI presses carry Shift at most, so no key press runs one of the browser's shortcuts.
+// Keys an AI presses go to the page only (never to the browser's shortcuts), so they may carry Ctrl, Alt and Meta too.
 static void test_parse_key_press()
 {
     EXPECT(parse_key_press("Enter")->key == "Enter" && !parse_key_press("Enter")->shift);
     EXPECT(parse_key_press("Shift+Tab")->shift && parse_key_press("Shift+Tab")->key == "Tab");
     EXPECT(parse_key_press("a")->key == "a");
     EXPECT(parse_key_press("+")->key == "+");
-    EXPECT(!parse_key_press("Ctrl+w").has_value());
-    EXPECT(!parse_key_press("Meta+q").has_value());
-    EXPECT(!parse_key_press("Alt+Shift+a").has_value());
-    EXPECT(!parse_key_press("Shift+Ctrl+a").has_value());
+    auto ctrl = parse_key_press("Ctrl+w");
+    EXPECT(ctrl && ctrl->ctrl && !ctrl->shift && ctrl->key == "w");
+    auto meta = parse_key_press("cmd+Enter");
+    EXPECT(meta && meta->meta && meta->key == "Enter");
+    auto several = parse_key_press("Shift+Ctrl+Alt+a");
+    EXPECT(several && several->shift && several->ctrl && several->alt && !several->meta);
+    EXPECT(describe_key_press(*several) == "Ctrl+Alt+Shift+a");
+    EXPECT(parse_key_press("Ctrl++")->key == "+");
+    EXPECT(!parse_key_press("Ctrl+Ctrl+a").has_value());
+    EXPECT(!parse_key_press("Hyper+a").has_value());
+    EXPECT(!parse_key_press("Ctrl+").has_value());
     EXPECT(!parse_key_press("").has_value());
     EXPECT(!parse_key_press("Nonsense").has_value());
+}
+
+// A theme an AI makes may use regexp() only pinned to one host.
+static void test_ai_theme_regexp()
+{
+    auto ok = [](std::string_view pattern) { return !why_ai_theme_site_is_refused(AiThemeSite::Regexp, pattern).has_value(); };
+    EXPECT(ok("^https://example\\.com/products/\\d+$"));
+    EXPECT(ok("^https?://news\\.example\\.co\\.uk/(world|sport)/.*"));
+    EXPECT(!ok("^https://example.com/"));
+    EXPECT(!ok("https://example\\.com/"));
+    EXPECT(!ok("^https://.*\\.com/"));
+    EXPECT(!ok("^https://example\\.com/a|.*"));
+    EXPECT(!ok("^https://com/"));
+    EXPECT(!ok("^https://example\\.com"));
+    EXPECT(!ok("^https://example\\.com/(a)\\1"));
+    EXPECT(!ok("^https://example\\.com/(?!x)"));
+    EXPECT(!ok("^https://example\\.com/" + std::string(300, 'a')));
+    // Review: a | inside [...] is a character, but one after it is a second pattern; and the slash ending the host
+    // must not be optional.
+    EXPECT(!ok("^https://example\\.com/[(]|.*"));
+    EXPECT(ok("^https://example\\.com/[|(]x"));
+    EXPECT(!ok("^https://example\\.com/?.*"));
+    EXPECT(!ok("^https://example\\.com/*"));
+    EXPECT(!ok("^https://example\\.com/[abc"));
+    EXPECT(!ok("^https://example\\.com/a)|(.*"));
+}
+
+// What an AI reads of a tab's console and network stays capped, and secrets stay hidden.
+static void test_dev_logs()
+{
+    ConsoleLog console;
+    for (int i = 0; i < 510; ++i)
+        console.add({ i % 2 ? "error" : "log", "message " + std::to_string(i), "app.js:" + std::to_string(i), 0 });
+    EXPECT(console.size() == ConsoleLog::CAPACITY);
+    auto all = console.format(false);
+    EXPECT(all.find("10 older messages were dropped") != std::string::npos);
+    EXPECT(all.find("message 9\n") == std::string::npos && all.find("message 509") != std::string::npos);
+    auto errors = console.format(true);
+    EXPECT(errors.find("[log]") == std::string::npos && errors.find("[error] message 509  (app.js:509)") != std::string::npos);
+    console.add({ "log", std::string(10000, 'x'), "", 0 });
+    EXPECT(console.format(false).find("more bytes]") != std::string::npos);
+    console.clear();
+    EXPECT(console.format(false).find("No console messages") != std::string::npos);
+
+    EXPECT(is_secret_header("Authorization") && is_secret_header("set-cookie") && is_secret_header("X-CSRF-Token") && !is_secret_header("Content-Type"));
+    EXPECT(is_text_content_type("application/json; charset=utf-8") && is_text_content_type("text/html") && !is_text_content_type("image/png"));
+
+    NetworkLog network;
+    network.start(1, "POST", "https://api.example.com/login", "fetch", { { "Content-Type", "application/json" }, { "Authorization", "Bearer abc" } }, R"({"user":"a"})", 0);
+    network.response(1, 200, { { "Content-Type", "application/json" }, { "Set-Cookie", "session=s3cret" } });
+    network.body(1, R"({"ok":true})");
+    network.finish(1, 11, 42.0, "");
+    network.start(2, "GET", "https://cdn.example.com/a.png", "img", {}, {}, 0);
+    network.response(2, 404, { { "Content-Type", "image/png" } });
+    network.body(2, "\x89PNG");
+    network.finish(2, std::nullopt, std::nullopt, "");
+    auto brief = network.format("", false);
+    EXPECT(brief.find("#1 POST https://api.example.com/login | 200 | fetch | application/json | 11 bytes | 42 ms") != std::string::npos);
+    EXPECT(brief.find("#2 GET https://cdn.example.com/a.png | 404") != std::string::npos);
+    EXPECT(brief.find("Bearer") == std::string::npos);
+    auto full = network.format("api.", true);
+    EXPECT(full.find("a.png") == std::string::npos);
+    EXPECT(full.find("Authorization: [hidden]") != std::string::npos && full.find("Bearer abc") == std::string::npos);
+    EXPECT(full.find("Set-Cookie: [hidden]") != std::string::npos && full.find("s3cret") == std::string::npos);
+    // Review: a request's body is never kept (a sign-in form puts the password there), and secret-looking values in a
+    // response body are hidden.
+    EXPECT(full.find(R"({"ok":true})") != std::string::npos && full.find(R"({"user":"a"})") == std::string::npos);
+    EXPECT(full.find("request body: never shown") != std::string::npos);
+    EXPECT(redact_secret_values(R"({"user":"a","password":"hunter2","token": "abc\"d", "count": 3, "session_id":12})") == R"({"user":"a","password":"[hidden]","token":"[hidden]", "count": 3, "session_id":"[hidden]"})");
+    EXPECT(redact_secret_values("user=a&pass=hunter2&next=/home") == "user=a&pass=[hidden]&next=/home");
+    EXPECT(redact_secret_values("plain text, no = secrets") == "plain text, no = secrets");
+    EXPECT(redact_secret_values(R"({"msg":"a \"","token":"t0k"})") == R"({"msg":"a \"","token":"[hidden]"})");
+    EXPECT(redact_secret_values("{\"token\":\n  \"t0k\"}") == "{\"token\":\"[hidden]\"}");
+    EXPECT(redact_secret_values("https://example.com/cb?code=abc&state=x") == "https://example.com/cb?code=[hidden]&state=x");
+    EXPECT(network.find(2)->response_body.empty());
+    network.start(3, "GET", "https://example.com/big", "fetch", {}, {}, 0);
+    network.response(3, 200, { { "content-type", "text/plain" } });
+    network.body(3, std::string(NetworkLog::MAX_BODY_BYTES + 100, 'y'));
+    EXPECT(network.find(3)->response_body_cut && network.find(3)->response_body.size() < NetworkLog::MAX_BODY_BYTES + 64);
+    EXPECT(network.format("nothing-matches", false).find("No requests match") != std::string::npos);
+
+    auto cookies = format_cookies({ { "sid", "secret-value", ".example.com", "/", true, true, "Lax", std::nullopt }, { "theme", "dark", "example.com", "/", false, false, "", 1700000000 } });
+    EXPECT(cookies.find("secret-value") == std::string::npos && cookies.find("sid = [HttpOnly, hidden]") != std::string::npos);
+    EXPECT(cookies.find("theme = dark") != std::string::npos && cookies.find("session") != std::string::npos);
+    EXPECT(cap_text("héllo", 2) == "h… [5 more bytes]");
+}
+
+// get_html and survey_site read the page's HTML with nothing a field holds and no inline script, and say where an
+// iframe's own page starts.
+static void test_page_inspector_html_fingerprint_and_count()
+{
+    PageInspector inspector(LOGIN_PAGE);
+    auto html = inspector.html("form", 100'000);
+    EXPECT(html.error.empty());
+    EXPECT(html.text.find("<form action=\"/login\">") == 0);
+    EXPECT(html.text.find("alice@example.com") == std::string::npos && html.text.find("hunter2") == std::string::npos);
+    EXPECT(html.text.find("placeholder=\"Email\"") != std::string::npos);
+    auto whole = inspector.html("", 100'000).text;
+    EXPECT(whole.find("script text") == std::string::npos && whole.find("inline script left out") != std::string::npos);
+    EXPECT(inspector.html("", 40).text.find("cut off") != std::string::npos);
+    EXPECT(!inspector.html("nav.none", 100).error.empty());
+
+    PageInspector framed(R"(<html data-theme="dark"><body class="post single"><header id="top"></header><nav role="navigation"></nav><main id="content"><iframe src="https://ads.example.com/x"></iframe><p>a</p><p>b</p></main></body></html>)");
+    auto fingerprint = framed.layout_fingerprint();
+    EXPECT(fingerprint.find("html: data-theme=\"dark\"") != std::string::npos);
+    EXPECT(fingerprint.find("body: class=\"post single\"") != std::string::npos);
+    EXPECT(fingerprint.find("landmarks: header#top nav[role=navigation] main#content") != std::string::npos);
+    EXPECT(framed.count("p").text == "2" && framed.count("main > p").text == "2" && framed.count("aside").text == "0");
+    EXPECT(!framed.count("p[").error.empty());
+    EXPECT(framed.outline("main", 2).text.find("[iframe boundary: its page is not included; open https://ads.example.com/x in a tab to read it]") != std::string::npos);
+    EXPECT(framed.html("main", 1000).text.find("<!-- iframe boundary") != std::string::npos);
+}
+
+// The quick accessibility checks, and the shapes of a site's addresses.
+static void test_accessibility_audit_and_url_shapes()
+{
+    std::vector<PageNode> nodes(8);
+    for (int64_t i = 0; i < 8; ++i) {
+        nodes[i].id = i;
+        nodes[i].parent_id = i == 0 ? -1 : 0;
+        nodes[i].width = 100;
+        nodes[i].height = 40;
+        if (i > 0)
+            nodes[0].child_ids.push_back(i);
+    }
+    nodes[0].role = "document";
+    nodes[1].role = "img";
+    nodes[2].role = "button";
+    nodes[3].role = "link";
+    nodes[3].url = "https://example.com/x";
+    nodes[4].role = "textbox";
+    nodes[5].role = "heading";
+    nodes[5].heading_level = 1;
+    nodes[5].name = "Title";
+    nodes[6].role = "heading";
+    nodes[6].heading_level = 3;
+    nodes[6].name = "Sub";
+    nodes[7].role = "button";
+    nodes[7].name = "x";
+    nodes[7].width = 16;
+    nodes[7].height = 16;
+    auto findings = accessibility_audit(PageTree(nodes));
+    std::vector<std::string> rules;
+    for (auto const& finding : findings)
+        rules.push_back(finding.rule);
+    EXPECT((rules == std::vector<std::string> { "missing-alt", "unnamed-button", "unnamed-link", "unlabeled-field", "heading-jump", "small-target" }));
+    EXPECT(findings[0].ref == PageTree::ref_for(1));
+    EXPECT(format_audit(findings).find("unnamed-link " + PageTree::ref_for(3) + ": A link with no name (to https://example.com/x).") != std::string::npos);
+    nodes[1].name = "Logo";
+    nodes[2].name = "Send";
+    nodes[3].name = "More";
+    nodes[4].name = "Email";
+    nodes[6].heading_level = 2;
+    nodes[7].width = nodes[7].height = 24;
+    EXPECT(accessibility_audit(PageTree(nodes)).empty());
+    EXPECT(format_audit({}).find("No problems found") != std::string::npos);
+
+    EXPECT(url_path_shape("https://shop.example.com/products/12345/reviews?page=2") == "/products/:param/reviews");
+    EXPECT(url_path_shape("https://example.com/blog/how-to-bake-bread-at-home") == "/blog/:param");
+    EXPECT(url_path_shape("https://example.com/u/3f9a1c2be7d04411") == "/u/:param");
+    EXPECT(url_path_shape("https://example.com/2026-12-02/news") == "/:param/news");
+    EXPECT(url_path_shape("https://example.com/about") == "/about");
+    EXPECT(url_path_shape("https://example.com") == "/");
+    EXPECT(url_path_shape("https://example.com/docs/") == "/docs/");
+    EXPECT(url_host("https://User@Shop.Example.com:8443/x") == "shop.example.com");
+    EXPECT(url_host("ftp://example.com/") == "");
+
+    auto selectors = css_rule_selectors(R"(@import url(x.css); /* a, b { } */ header nav, .menu > a[href="/x,y"] { color: red }
+@media (max-width: 600px) { .menu { display: none } header nav { x: y } }
+@font-face { font-family: X } @keyframes spin { from { a: b } to { a: c } }
+@-moz-document domain("example.com") { main p:has(img) { margin: 0 } })");
+    EXPECT((selectors == std::vector<std::string> { "header nav", ".menu > a[href=\"/x,y\"]", ".menu", "main p:has(img)" }));
 }
 
 // SUPE-4: a selector that ends in a backslash is refused instead of reading forever, and what a field or meta tag holds
@@ -808,7 +1008,11 @@ int main()
     test_page_inspector_refuses_bad_and_probing_selectors();
     test_ai_theme_css();
     test_ai_theme_sites();
+    test_ai_theme_regexp();
     test_ai_script_sites();
+    test_dev_logs();
+    test_accessibility_audit_and_url_shapes();
+    test_page_inspector_html_fingerprint_and_count();
     test_public_web_addresses();
     test_exact_messages();
     test_identify_app_passes_over_wrappers();

@@ -1,4 +1,4 @@
-From ccb8ba0efba8a788315d85c517a0a2314fbbc59a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Caio <16298860+CainCosta@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 02:24:36 -0600
 Subject: [PATCH] Hub: Pass the themes and scripts a person keeps to the web
@@ -6,14 +6,9 @@ Subject: [PATCH] Hub: Pass the themes and scripts a person keeps to the web
 
 The web content processes belong to the Hub, so the UI sends the lists
 to it, and it tells each process, as the UI's own application would.
----
- Services/Hub/ConnectionFromUI.cpp | 5 +++++
- Services/Hub/ConnectionFromUI.h   | 1 +
- Services/Hub/HubServer.ipc        | 1 +
- 3 files changed, 7 insertions(+)
 
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 2e561993..fd8b0795 100644
+index c20b2f76..ce08254b 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
 @@ -822,6 +822,11 @@ void ConnectionFromUI::set_scripting_enabled(bool enabled)
@@ -29,7 +24,7 @@ index 2e561993..fd8b0795 100644
  {
      Application::the().set_blocks_pop_ups(blocks);
 diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index 04e4f720..1c037f68 100644
+index 3612e5d2..880aba1f 100644
 --- a/Services/Hub/ConnectionFromUI.h
 +++ b/Services/Hub/ConnectionFromUI.h
 @@ -76,6 +76,7 @@ private:
@@ -41,7 +36,7 @@ index 04e4f720..1c037f68 100644
      virtual void set_shows_line_box_borders(bool shows) override;
      virtual void set_shows_caret_hit_test_debug_overlay(bool shows) override;
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 884af850..1522f518 100644
+index b4e22828..fc5d349c 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
 @@ -148,6 +148,7 @@ endpoint HubServer
@@ -52,6 +47,3 @@ index 884af850..1522f518 100644
      set_blocks_pop_ups(bool blocks) =|
      set_shows_line_box_borders(bool shows) =|
      set_shows_caret_hit_test_debug_overlay(bool shows) =|
--- 
-2.53.0
-

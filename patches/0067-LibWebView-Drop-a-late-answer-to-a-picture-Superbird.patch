@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 03:53:18 -0600
+Subject: [PATCH] LibWebView: Drop a late answer to a picture Superbird gave up
+ on
+
+A picture of the whole document that Superbird's AI gave up on after a
+while could still arrive, and was then taken for a page answering a
+request it never had, which ends the page's process. Such answers are now
+counted and dropped. A picture in progress also ends when the page shown
+changes or its process crashes, and the browser's own screenshots wait
+for it.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index fb7e8d26..445b06fc 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -4384,6 +4384,9 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
+     }
+ 
+     // Screenshot and page info requests went to the outgoing page, so only it could answer them.
++    m_superbird_abandoned_screenshots = 0;
++    if (m_superbird_screenshot_callback)
++        finish_superbird_screenshot({});
+     if (auto pending_screenshot = move(m_pending_screenshot))
+         pending_screenshot->reject(Error::from_string_literal("The displayed page changed before taking the screenshot"));
+     if (auto pending_info_request = move(m_pending_info_request))
+@@ -5203,6 +5206,11 @@ void ViewImplementation::handle_web_content_process_crash(WebContentCrashReason
+     if (Core::EventLoop::current().was_exit_requested())
+         return;
+ 
++    // A picture the crashed process was painting never comes.
++    m_superbird_abandoned_screenshots = 0;
++    if (m_superbird_screenshot_callback)
++        finish_superbird_screenshot({});
++
+     // Closing the tab can destroy this view, so it's closed on a later turn of the event loop.
+     if (!respawn_web_content_process_after_crash()) {
+         if (auto pending_screenshot = move(m_pending_screenshot))
+@@ -5721,7 +5729,7 @@ static void report_saved_screenshot(Core::Promise<LexicalPath>& screenshot)
+ 
+ NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_screenshot(ScreenshotType type)
+ {
+-    if (m_pending_screenshot) {
++    if (m_pending_screenshot || m_superbird_screenshot_callback) {
+         // For simplicity, only allow taking one screenshot at a time for now. Revisit if we need
+         // to allow spamming screenshot requests for some reason.
+         return Core::Promise<LexicalPath>::rejected(Error::from_string_literal("A screenshot request is already in progress"));
+@@ -5764,7 +5772,7 @@ NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_dom_node_scre
+ {
+     auto promise = Core::Promise<LexicalPath>::construct();
+ 
+-    if (m_pending_screenshot) {
++    if (m_pending_screenshot || m_superbird_screenshot_callback) {
+         // For simplicity, only allow taking one screenshot at a time for now. Revisit if we need
+         // to allow spamming screenshot requests for some reason.
+         promise->reject(Error::from_string_literal("A screenshot request is already in progress"));
+@@ -5788,7 +5796,10 @@ bool ViewImplementation::superbird_take_document_screenshot(Function<void(Option
+         set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+     page().async_take_document_screenshot();
+     // NB: A page that never paints does not keep the next picture from being taken.
+-    m_superbird_screenshot_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(8000), [this] { finish_superbird_screenshot({}); });
++    m_superbird_screenshot_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(8000), [this] {
++        ++m_superbird_abandoned_screenshots;
++        finish_superbird_screenshot({});
++    });
+     m_superbird_screenshot_timer->start();
+     return true;
+ }
+@@ -5813,6 +5824,10 @@ void ViewImplementation::did_receive_screenshot(Badge<WebContentPage>, Gfx::Shar
+         finish_superbird_screenshot(screenshot);
+         return;
+     }
++    if (!m_pending_screenshot && m_superbird_abandoned_screenshots > 0) {
++        --m_superbird_abandoned_screenshots;
++        return;
++    }
+     // A renderer answers a screenshot request; any other screenshot it sends is misbehavior.
+     if (!m_pending_screenshot) {
+         page().client().did_misbehave("did_take_screenshot"sv, "no screenshot was requested"sv);
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 94336c46..9eecd866 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -1450,6 +1450,8 @@ protected:
+     bool m_superbird_watching { false };
+     Function<void(Optional<Gfx::ShareableBitmap>)> m_superbird_screenshot_callback;
+     bool m_superbird_screenshot_made_visible { false };
++    // Pictures given up on, whose answers may still come: they are dropped, not taken for misbehavior.
++    size_t m_superbird_abandoned_screenshots { 0 };
+     RefPtr<Core::Timer> m_superbird_screenshot_timer;
+     void finish_superbird_screenshot(Optional<Gfx::ShareableBitmap>);
+     Optional<MonotonicTime> m_superbird_context_menus_suppressed_until;
