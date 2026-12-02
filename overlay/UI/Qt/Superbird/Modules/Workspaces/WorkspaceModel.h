@@ -30,6 +30,8 @@ struct Workspace {
     std::string icon;
     // 0xRRGGBB accent tint, if any.
     std::optional<uint32_t> tint;
+    // Whether this is the AI workspace, where agents open the tabs they work in. Kept when it is renamed.
+    bool is_ai { false };
 
     bool operator==(Workspace const&) const = default;
 };
@@ -54,6 +56,9 @@ public:
     std::optional<size_t> index_of(WorkspaceId) const;
     // The first workspace with this name, ignoring ASCII case.
     std::optional<WorkspaceId> find_by_name(std::string_view) const;
+    // The AI workspace, if the window has one, and marking one as it (only one is).
+    std::optional<WorkspaceId> ai_workspace() const;
+    bool set_ai_workspace(WorkspaceId);
     WorkspaceId active_workspace() const { return m_active; }
 
     // Creation and editing. Names are trimmed, capped, and default to "Workspace N" when empty.
@@ -134,6 +139,7 @@ struct WorkspaceRow {
     std::optional<uint32_t> tint;
     int64_t position { 0 };
     bool is_active { false };
+    bool is_ai { false };
 
     bool operator==(WorkspaceRow const&) const = default;
 };

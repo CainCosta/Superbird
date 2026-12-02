@@ -19,6 +19,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/DevLog.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageAudit.h>
+#include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/Tab.h>
 #if defined(SUPERBIRD_MODULE_WORKSPACES)
 #    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesModule.h>
@@ -153,6 +154,23 @@ void AiService::watch_tab(Ladybird::Tab& tab, std::function<void(DevWatch*)> cal
         for (auto& waiter : waiting)
             waiter(watch->ready ? watch : nullptr);
     });
+}
+
+void AiService::forget_dev_watches()
+{
+    auto watches = std::move(m_dev_watches);
+    m_dev_watches.clear();
+    for (auto it = watches.begin(); it != watches.end(); ++it) {
+        auto* view = it.key();
+        auto* watch = it.value();
+        view->on_superbird_devtools_event = nullptr;
+        // NB: The page stops reporting to the Hub, and the Hub forgets what it kept for it.
+        view->superbird_devtools("{\"op\":\"unwatch\"}"_string, [](String) { });
+        auto waiting = std::move(watch->waiting);
+        delete watch;
+        for (auto& waiter : waiting)
+            waiter(nullptr);
+    }
 }
 
 // MARK: Console and network
@@ -1020,6 +1038,352 @@ void AiService::check_scope(Json const& arguments, std::string const& app_name, 
     }
 }
 
+// MARK: Files and downloads
+
+void AiService::run_own_javascript(Ladybird::Tab& tab, std::string code, std::function<void(std::optional<std::string>)> callback)
+{
+    auto request = Json::object();
+    request.set("op", Json::string("evaluate"));
+    request.set("code", Json::string(std::move(code)));
+    devtools_request(tab, std::move(request), [callback](std::optional<Json> answer) {
+        if (!answer || answer->find("error")) {
+            callback(std::nullopt);
+            return;
+        }
+        callback(answer->string_at("text"));
+    });
+}
+
+void AiService::list_downloads(Done done)
+{
+    auto downloads = Ladybird::RemoteDownloads::the().downloads_of_session(WebView::IsPrivate::No);
+    if (downloads.is_empty()) {
+        done(ToolResult::text("No downloads."));
+        return;
+    }
+    std::string text;
+    size_t shown = 0;
+    for (size_t index = downloads.size(); index > 0 && shown < 30; --index, ++shown) {
+        auto const& download = downloads[index - 1];
+        // NB: The address without its query, which can hold a token, and the file's name, not where the person keeps it.
+        auto address = to_std(download.url.serialize());
+        address = address.substr(0, address.find_first_of("?#"));
+        text += address + " -> " + std::string(download.destination.basename().characters_without_null_termination(), download.destination.basename().length()) + " | ";
+        switch (download.status) {
+        case WebView::FileDownloader::DownloadStatus::InProgress:
+            text += "downloading";
+            break;
+        case WebView::FileDownloader::DownloadStatus::Completed:
+            text += "done";
+            break;
+        default:
+            text += download.error.has_value() ? "failed: " + to_std(*download.error) : std::string("stopped");
+            break;
+        }
+        text += " | " + std::to_string(download.downloaded_size) + (download.total_size.has_value() ? " of " + std::to_string(*download.total_size) : std::string()) + " bytes\n";
+    }
+    text += "Downloads go to the person's downloads folder; reading a file there asks the person first.";
+    done(ToolResult::text(std::move(text)));
+}
+
+// MARK: Debugger
+
+void AiService::debugger_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto request = Json::object();
+    if (name == "set_breakpoint") {
+        request.set("op", Json::string(arguments.boolean_at("remove").value_or(false) ? "remove_breakpoint" : "set_breakpoint"));
+        request.set("url", Json::string(arguments.string_at("url").value_or("")));
+        request.set("line", Json::integer(arguments.integer_at("line").value_or(1)));
+        if (auto column = arguments.integer_at("column"))
+            request.set("column", Json::integer(*column));
+    } else if (name == "debugger_state") {
+        request.set("op", Json::string("debugger_status"));
+    } else if (name == "resume" || name == "step") {
+        request.set("op", Json::string("resume"));
+        request.set("mode", Json::string(name == "resume" ? "continue" : arguments.string_at("how").value_or("over")));
+    } else if (name == "get_scope") {
+        request.set("op", Json::string("scope"));
+        request.set("frame", Json::integer(arguments.integer_at("frame").value_or(0)));
+    } else {
+        request.set("op", Json::string("debugger_detach"));
+    }
+    QPointer<Ladybird::Tab> tab = target->tab;
+    auto alive = call_alive();
+    auto send = [this, tab, name, request, done, alive]() mutable {
+        if (!alive())
+            return;
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        devtools_request(*tab, std::move(request), [this, tab, name, done](std::optional<Json> answer) {
+            if (!answer || answer->find("error")) {
+                done(ToolResult::error(answer ? answer->string_at("error").value_or("") : std::string(PAGE_DID_NOT_ANSWER)));
+                return;
+            }
+            if (name == "set_breakpoint") {
+                done(ToolResult::text("Done. When the page reaches it, it pauses: see debugger_state, then step, get_scope or resume. A page left paused is let go after a minute."));
+            } else if (name == "resume" || name == "step") {
+                // NB: A step pauses again a moment later; say where.
+                QTimer::singleShot(400, this, [this, tab, name, done, alive = call_alive()] {
+                    if (!alive())
+                        return;
+                    if (!tab) {
+                        done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                        return;
+                    }
+                    auto status = Json::object();
+                    status.set("op", Json::string("debugger_status"));
+                    devtools_request(*tab, std::move(status), [name, done](std::optional<Json> answer) {
+                        auto paused = answer && answer->boolean_at("paused").value_or(false);
+                        done(ToolResult::text(paused ? "Paused again: " + answer->find("pause")->serialize() : std::string(name == "resume" ? "Running." : "Stepped; the page ran on without pausing.")));
+                    });
+                });
+            } else if (name == "debugger_state") {
+                done(ToolResult::text(answer->boolean_at("paused").value_or(false) ? "Paused: " + answer->find("pause")->serialize() : std::string("Running (not paused).")));
+            } else if (name == "get_scope") {
+                done(ToolResult::text(answer->find("scopes") ? cap_text(answer->find("scopes")->serialize(), 64 * 1024) : std::string("[]")));
+            } else {
+                done(ToolResult::text("The debugger is detached; breakpoints are gone."));
+            }
+        });
+    };
+    // NB: It goes through watch_tab, so turning AI off lets the debugger go.
+    auto watched = [this, tab, send, done]() mutable {
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        watch_tab(*tab, [send, done](DevWatch* watch) mutable {
+            if (!watch) {
+                done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+                return;
+            }
+            send();
+        });
+    };
+    // NB: Setting a breakpoint and reading a frame's variables show what a page holds, so a page with a password field
+    //     is refused, as for evaluate. Stepping, resuming and letting go never are, so a tab can always be released.
+    if (name != "set_breakpoint" && name != "get_scope") {
+        watched();
+        return;
+    }
+    fetch_tree(*target->tab, [tab, watched, done](std::optional<PageTree> page) mutable {
+        if (!tab || !page) {
+            done(ToolResult::error(std::string(tab ? PAGE_DID_NOT_ANSWER : TAB_NOT_AVAILABLE)));
+            return;
+        }
+        for (auto const& node : page->nodes()) {
+            if (node.is_password) {
+                done(ToolResult::error("This page has a password field, so breakpoints and variables are not read on it."));
+                return;
+            }
+        }
+        watched();
+    });
+}
+
+// MARK: Performance and keyboard
+
+void AiService::performance_stats(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto* view = &target->tab->view();
+    // NB: The browser samples every tab's process; the latest sample is kept from the first time an AI asks.
+    if (!m_performance.contains(view)) {
+        m_performance.insert(view, nullptr);
+        auto previous = std::make_shared<decltype(view->on_performance_stats)>(std::move(view->on_performance_stats));
+        view->on_performance_stats = [this, view, previous](WebView::TabPerformanceStats const& stats) {
+            m_performance.insert(view, std::make_shared<WebView::TabPerformanceStats>(stats));
+            if (*previous)
+                (*previous)(stats);
+        };
+        connect(view, &QObject::destroyed, this, [this, view] { m_performance.remove(view); });
+    }
+    QPointer<Ladybird::Tab> tab = target->tab;
+    auto code = std::string(R"JS((() => { const n = performance.getEntriesByType('navigation')[0]; const r = performance.getEntriesByType('resource');
+const round = v => Math.round(v);
+return JSON.stringify({ navigation: n ? { type: n.type, dns_ms: round(n.domainLookupEnd - n.domainLookupStart), connect_ms: round(n.connectEnd - n.connectStart),
+  first_byte_ms: round(n.responseStart - n.requestStart), response_ms: round(n.responseEnd - n.responseStart), dom_interactive_ms: round(n.domInteractive),
+  dom_content_loaded_ms: round(n.domContentLoadedEventEnd), load_ms: round(n.loadEventEnd), transfer_bytes: n.transferSize } : null,
+  paint: Object.fromEntries(performance.getEntriesByType('paint').map(e => [e.name, round(e.startTime)])),
+  resources: r.length, slowest_resources: [...r].sort((a, b) => b.duration - a.duration).slice(0, 5).map(e => ({ url: e.name.slice(0, 200), ms: round(e.duration), type: e.initiatorType })),
+  dom_elements: document.getElementsByTagName('*').length }); })())JS");
+    // NB: A first sample comes within a couple of seconds.
+    auto wait = m_performance.value(view) ? 0 : 2000;
+    QTimer::singleShot(wait, this, [this, tab, code, done, alive = call_alive()] {
+        if (!alive())
+            return;
+        if (!tab) {
+            done(ToolResult::error(std::string(TAB_NOT_AVAILABLE)));
+            return;
+        }
+        auto sample = m_performance.value(&tab->view());
+        run_own_javascript(*tab, code, [sample, done](std::optional<std::string> timing) {
+            std::string text;
+            if (sample) {
+                text += "process (shared with " + std::to_string(sample->other_tabs_sharing_processes) + " other tabs):";
+                if (sample->cpu_percent.has_value())
+                    text += " cpu " + std::to_string(static_cast<int>(*sample->cpu_percent)) + "%";
+                if (sample->memory_bytes.has_value())
+                    text += " | memory " + std::to_string(*sample->memory_bytes / (1024 * 1024)) + " MB";
+                if (sample->frames_per_second.has_value())
+                    text += " | " + std::to_string(static_cast<int>(*sample->frames_per_second)) + " fps";
+                text += " | down " + std::to_string(sample->download_bytes_per_second) + " B/s, up " + std::to_string(sample->upload_bytes_per_second) + " B/s\n";
+            } else {
+                text += "process: no sample yet (the browser samples tabs every few seconds)\n";
+            }
+            text += "page: " + timing.value_or("the page did not answer") + "\n";
+            done(ToolResult::text(std::move(text)));
+        });
+    });
+}
+
+void AiService::keyboard_nav_audit(Json const& arguments, std::string const& app_name, Done done)
+{
+    auto target = resolve_tab(arguments, done);
+    if (!target.has_value())
+        return;
+    mark_driven(*target->tab, app_name);
+    auto steps = static_cast<int>(std::clamp<int64_t>(arguments.integer_at("steps").value_or(40), 1, 100));
+    QPointer<Ladybird::Tab> tab = target->tab;
+    // Superbird's own code: what has the focus, described by its tag, ids and name, never by what it holds.
+    static constexpr char const* DESCRIBE = R"JS((() => { const e = document.activeElement;
+if (!e || e === document.body || e === document.documentElement) return JSON.stringify({ none: true });
+const s = getComputedStyle(e); const r = e.getBoundingClientRect();
+let key = e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''); let p = e; let path = '';
+while (p && p !== document.body && path.length < 300) { const i = p.parentElement ? [...p.parentElement.children].indexOf(p) : 0; path = '/' + p.tagName.toLowerCase() + i + path; p = p.parentElement; }
+const name = (e.getAttribute('aria-label') || e.getAttribute('title') || (e.type === 'password' ? '' : (e.innerText || e.placeholder || e.alt || '')) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+return JSON.stringify({ path, key, name, type: e.type || '', role: e.getAttribute('role') || '', tabindex: e.getAttribute('tabindex'),
+  indicator: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none',
+  visible: r.width > 0 && r.height > 0 && s.visibility !== 'hidden' }); })())JS";
+    static constexpr char const* START = R"JS((() => { if (document.activeElement) document.activeElement.blur();
+const all = [...document.querySelectorAll('a[href],area[href],button,input,select,textarea,iframe,summary,[tabindex],[contenteditable=""],[contenteditable=true]')]
+  .filter(e => !e.disabled && e.getAttribute('tabindex') !== '-1' && e.type !== 'hidden' && e.getClientRects().length > 0);
+return JSON.stringify({ focusable: all.length, positive_tabindex: all.filter(e => e.tabIndex > 0).length }); })())JS";
+
+    struct Audit {
+        QPointer<Ladybird::Tab> tab;
+        int steps { 0 };
+        int taken { 0 };
+        std::string start;
+        std::vector<Json> order;
+        bool finished { false };
+    };
+    auto audit = std::make_shared<Audit>();
+    audit->tab = tab;
+    audit->steps = steps;
+    auto alive = call_alive();
+    auto report = [audit, done] {
+        if (audit->finished)
+            return;
+        audit->finished = true;
+        std::string text = "Start: " + audit->start + "\nFocus order after each Tab:\n";
+        std::map<std::string, int> seen;
+        std::vector<std::string> problems;
+        int unseen_indicator = 0, invisible = 0;
+        std::string first_path;
+        for (size_t index = 0; index < audit->order.size(); ++index) {
+            auto const& step = audit->order[index];
+            if (step.boolean_at("none").value_or(false)) {
+                text += "  " + std::to_string(index + 1) + ". (nothing: focus left the page)\n";
+                continue;
+            }
+            auto path = step.string_at("path").value_or("");
+            if (first_path.empty())
+                first_path = path;
+            text += "  " + std::to_string(index + 1) + ". " + step.string_at("key").value_or("?");
+            if (auto name = step.string_at("name"); name && !name->empty())
+                text += " \"" + *name + "\"";
+            if (auto tabindex = step.string_at("tabindex"); tabindex && !tabindex->empty())
+                text += " tabindex=" + *tabindex;
+            if (!step.boolean_at("indicator").value_or(true)) {
+                text += " [no visible focus outline]";
+                ++unseen_indicator;
+            }
+            if (!step.boolean_at("visible").value_or(true)) {
+                text += " [focused but not visible]";
+                ++invisible;
+            }
+            text += "\n";
+            seen[path]++;
+            // NB: Focus that comes back to the same few elements before reaching the rest is a trap.
+            if (index >= 2 && path == audit->order[index - 1].string_at("path").value_or("") && path == audit->order[index - 2].string_at("path").value_or(""))
+                problems.push_back("Focus is stuck on " + step.string_at("key").value_or("?") + ": Tab does not move it (a keyboard trap).");
+        }
+        if (!first_path.empty() && seen[first_path] > 1) {
+            size_t cycle = 0;
+            for (size_t index = 1; index < audit->order.size(); ++index) {
+                if (audit->order[index].string_at("path").value_or("") == first_path) {
+                    cycle = index;
+                    break;
+                }
+            }
+            text += "The order cycles back to the first element after " + std::to_string(cycle) + " stops.\n";
+        }
+        if (unseen_indicator)
+            problems.push_back(std::to_string(unseen_indicator) + " stops show no focus outline or shadow (WCAG 2.4.7). Check them with screenshot.");
+        if (invisible)
+            problems.push_back(std::to_string(invisible) + " stops focus something that cannot be seen.");
+        text += problems.empty() ? "No traps or missing focus outlines found in these steps.\n" : "Problems:\n";
+        for (auto const& problem : problems)
+            text += "- " + problem + "\n";
+        done(ToolResult::text(std::move(text)));
+    };
+    auto step = std::make_shared<std::function<void()>>();
+    *step = [this, audit, report, alive, weak_step = std::weak_ptr(step)] {
+        auto step = weak_step.lock();
+        if (!step || audit->finished || !alive())
+            return;
+        if (!audit->tab) {
+            report();
+            return;
+        }
+        if (audit->taken >= audit->steps) {
+            report();
+            return;
+        }
+        ++audit->taken;
+        send_key(*audit->tab, { "Tab", false });
+        QTimer::singleShot(80, this, [this, audit, report, step] {
+            if (!audit->tab) {
+                report();
+                return;
+            }
+            run_own_javascript(*audit->tab, DESCRIBE, [this, audit, report, step](std::optional<std::string> text) {
+                auto json = text ? Json::parse(*text) : std::nullopt;
+                if (!json) {
+                    report();
+                    return;
+                }
+                audit->order.push_back(*json);
+                // NB: Twice round the page is enough to see its order and any cycle.
+                if (audit->order.size() > 3 && json->string_at("path") == audit->order.front().string_at("path") && audit->order.size() * 2 > static_cast<size_t>(audit->steps)) {
+                    report();
+                    return;
+                }
+                QTimer::singleShot(0, this, [step] { (*step)(); });
+            });
+        });
+    };
+    run_own_javascript(*tab, START, [audit, step, done](std::optional<std::string> text) {
+        if (!text) {
+            done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
+            return;
+        }
+        audit->start = *text;
+        (*step)();
+    });
+}
+
 // MARK: Dispatch
 
 bool AiService::run_dev_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
@@ -1048,6 +1412,14 @@ bool AiService::run_dev_tool(std::string const& name, Json const& arguments, std
         survey_site(arguments, app_name, std::move(done));
     else if (name == "check_scope")
         check_scope(arguments, app_name, std::move(done));
+    else if (name == "list_downloads")
+        list_downloads(std::move(done));
+    else if (name == "set_breakpoint" || name == "debugger_state" || name == "resume" || name == "step" || name == "get_scope" || name == "detach_debugger")
+        debugger_tool(name, arguments, app_name, std::move(done));
+    else if (name == "performance_stats")
+        performance_stats(arguments, app_name, std::move(done));
+    else if (name == "keyboard_nav_audit")
+        keyboard_nav_audit(arguments, app_name, std::move(done));
     else
         return false;
     return true;

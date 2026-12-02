@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 04:06:40 -0600
+Subject: [PATCH] LibWebView: Let Superbird's AI stop watching a page
+
+When the AI is turned off, a page it watched stops reporting its console
+and network as it does to a DevTools client, unless DevTools is connected
+to it, and Superbird's listeners are dropped.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 3e33cfc9..831f86e0 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -3186,6 +3186,22 @@ void ViewImplementation::did_disconnect_devtools_client()
+     page().async_set_has_devtools_client(false);
+ }
+ 
++void ViewImplementation::superbird_unwatch_page()
++{
++    if (!exchange(m_superbird_watching, false))
++        return;
++    on_superbird_console_message = nullptr;
++    on_superbird_network_request_started = nullptr;
++    on_superbird_network_response_headers_received = nullptr;
++    on_superbird_network_response_body_received = nullptr;
++    on_superbird_network_request_finished = nullptr;
++    if (m_devtools_connected)
++        return;
++    m_devtools_takes_console_messages = false;
++    m_devtools_takes_console_errors = false;
++    page().async_set_has_devtools_client(false);
++}
++
+ void ViewImplementation::superbird_watch_page()
+ {
+     if (m_superbird_watching)
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 9eecd866..709a22d5 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -779,6 +779,8 @@ public:
+     // Has the page report its console and network as it does to a DevTools client, from now on, whether or not
+     // DevTools comes and goes; the page sends what its console printed before too.
+     void superbird_watch_page();
++    // Stops that, when the AI is turned off: the page reports again only to a DevTools client, if there is one.
++    void superbird_unwatch_page();
+     bool superbird_is_watching_page() const { return m_superbird_watching; }
+     // Takes a picture of the whole document and hands it over, instead of saving a file as take_screenshot() does. False,
+     // without calling back, while another screenshot is being taken.

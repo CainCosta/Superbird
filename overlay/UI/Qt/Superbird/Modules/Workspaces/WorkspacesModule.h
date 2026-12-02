@@ -68,8 +68,8 @@ public:
     // Retitles the bus's "Switch to Workspace" actions for this window's workspaces.
     void publish_action_titles();
 
-    // The AI workspace, where agents open the tabs they work in without disturbing the person's own: the workspace
-    // named "AI", made (purple) when there is none. Nothing while Workspaces is off.
+    // The AI workspace, where agents open the tabs they work in without disturbing the person's own: the one marked as
+    // it, made (named AI, purple) when there is none. Nothing while Workspaces is off.
     static constexpr std::string_view AI_WORKSPACE_NAME = "AI";
     static constexpr uint32_t AI_WORKSPACE_TINT = 0x8B5CF6;
     bool is_active() const { return is_enabled(); }

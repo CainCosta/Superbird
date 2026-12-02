@@ -126,7 +126,7 @@ static void test_json()
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 41);
+    EXPECT(specs.size() == 50);
 
     std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
@@ -138,9 +138,9 @@ static void test_tool_catalog()
     }
     EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "check_scope", "site_guide" }));
     EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "set_enabled" }));
-    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "wait_for" }));
+    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "list_downloads", "debugger_state", "get_scope", "performance_stats", "wait_for" }));
     EXPECT((tabs == std::vector<std::string_view> { "open_tab", "show_ai_workspace", "select_tab", "close_tab", "navigate" }));
-    EXPECT((act == std::vector<std::string_view> { "click", "click_at", "drag", "type", "press_key", "select_option", "hover", "scroll", "evaluate", "handle_dialog" }));
+    EXPECT((act == std::vector<std::string_view> { "click", "click_at", "drag", "type", "press_key", "select_option", "hover", "scroll", "keyboard_nav_audit", "set_breakpoint", "step", "resume", "detach_debugger", "evaluate", "handle_dialog" }));
 
     // Caio, 2026-12-02: evaluate is the one tool that runs an AI's JavaScript in a page, and it is not read-only.
     for (auto const& spec : specs) {

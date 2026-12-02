@@ -509,6 +509,27 @@ static void test_find_by_name()
     EXPECT(model.find_by_name(DEFAULT_WORKSPACE_NAME) == model.workspaces().front().id);
 }
 
+// The AI workspace is known by its mark, which survives a rename and the store, so a workspace of the person's own
+// called AI is not taken for it.
+static void test_ai_workspace_mark()
+{
+    WorkspaceModel model;
+    auto mine = model.create_workspace("AI");
+    EXPECT(!model.ai_workspace().has_value());
+    auto ai = model.create_workspace("AI", {}, 0x8B5CF6);
+    EXPECT(model.set_ai_workspace(ai));
+    EXPECT(model.ai_workspace() == ai);
+    EXPECT(model.rename_workspace(ai, "Agents"));
+    EXPECT(model.ai_workspace() == ai);
+    EXPECT(!model.set_ai_workspace(999));
+    EXPECT(model.ai_workspace() == ai);
+
+    auto rows = snapshot_to_rows(7, model.snapshot());
+    auto restored = WorkspaceModel::from_snapshot(rows_to_snapshot(7, rows));
+    EXPECT(restored.ai_workspace() == ai);
+    EXPECT(!restored.workspace(mine)->is_ai);
+}
+
 int main()
 {
     test_glyph_icons_round_trip();
@@ -516,6 +537,7 @@ int main()
     test_actions_and_switch_titles();
     test_starts_with_default_workspace();
     test_find_by_name();
+    test_ai_workspace_mark();
     test_crud();
     test_tab_assignment_and_visibility();
     test_switch_restores_last_active_tab_with_fallbacks();
