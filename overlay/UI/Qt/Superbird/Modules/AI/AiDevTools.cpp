@@ -224,6 +224,14 @@ void AiService::cookies(Json const& arguments, std::string const& app_name, Done
     }
     // NB: And only of the tab's own site, as the page could read them itself: its host, or a host it is part of or
     //     that is part of it.
+    // NB: Read as the browser reads it (a \\ in an address is a /), and sent on as read, so what is checked is what is
+    //     asked for.
+    auto parsed = URL::Parser::basic_parse(StringView { address.data(), address.size() });
+    if (!parsed.has_value() || !parsed->host().has_value()) {
+        done(ToolResult::error(std::string(ADDRESS_NOT_AVAILABLE)));
+        return;
+    }
+    address = to_std(parsed->serialize());
     auto host = url_host(address);
     auto tab_host = url_host(tab_address);
     auto related = [](std::string const& a, std::string const& b) { return a == b || a.ends_with("." + b) || b.ends_with("." + a); };

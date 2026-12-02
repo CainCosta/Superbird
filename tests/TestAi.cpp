@@ -747,6 +747,9 @@ static void test_dev_logs()
     EXPECT(redact_secret_values(R"({"user":"a","password":"hunter2","token": "abc\"d", "count": 3, "session_id":12})") == R"({"user":"a","password":"[hidden]","token":"[hidden]", "count": 3, "session_id":"[hidden]"})");
     EXPECT(redact_secret_values("user=a&pass=hunter2&next=/home") == "user=a&pass=[hidden]&next=/home");
     EXPECT(redact_secret_values("plain text, no = secrets") == "plain text, no = secrets");
+    EXPECT(redact_secret_values(R"({"msg":"a \"","token":"t0k"})") == R"({"msg":"a \"","token":"[hidden]"})");
+    EXPECT(redact_secret_values("{\"token\":\n  \"t0k\"}") == "{\"token\":\"[hidden]\"}");
+    EXPECT(redact_secret_values("https://example.com/cb?code=abc&state=x") == "https://example.com/cb?code=[hidden]&state=x");
     EXPECT(network.find(2)->response_body.empty());
     network.start(3, "GET", "https://example.com/big", "fetch", {}, {}, 0);
     network.response(3, 200, { { "content-type", "text/plain" } });

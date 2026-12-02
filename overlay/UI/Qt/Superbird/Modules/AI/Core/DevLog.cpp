@@ -89,9 +89,14 @@ std::string redact_secret_values(std::string_view body)
     while (at < body.size()) {
         // A JSON member: "key" : value
         if (body[at] == '"') {
-            auto key_end = body.find('"', at + 1);
-            if (key_end == std::string_view::npos)
+            // NB: A quote with a backslash before it is part of the string.
+            auto key_end = at + 1;
+            while (key_end < body.size() && body[key_end] != '"')
+                key_end += body[key_end] == '\\' ? 2 : 1;
+            if (key_end >= body.size()) {
+                out += body.substr(at);
                 break;
+            }
             auto key = body.substr(at + 1, key_end - at - 1);
             out += body.substr(at, key_end - at + 1);
             at = key_end + 1;
@@ -101,7 +106,7 @@ std::string redact_secret_values(std::string_view body)
             if (colon < body.size() && body[colon] == ':' && is_secret_key(key)) {
                 out += body.substr(at, colon - at + 1);
                 auto value = colon + 1;
-                while (value < body.size() && (body[value] == ' ' || body[value] == '\t'))
+                while (value < body.size() && (body[value] == ' ' || body[value] == '\t' || body[value] == '\n' || body[value] == '\r'))
                     ++value;
                 auto value_end = value;
                 if (value < body.size() && body[value] == '"') {
@@ -243,7 +248,8 @@ std::string NetworkLog::format(std::string_view filter, bool include_bodies) con
         if (!wanted.empty() && lowercase(entry.url).find(wanted) == std::string::npos)
             continue;
         ++shown;
-        text += "#" + std::to_string(entry.id) + " " + entry.method + " " + cap_text(entry.url, 2048);
+        // NB: An address can carry a secret too (?access_token=, ?code=).
+        text += "#" + std::to_string(entry.id) + " " + entry.method + " " + cap_text(redact_secret_values(entry.url), 2048);
         text += " | " + (entry.status ? std::to_string(*entry.status) : std::string(entry.finished ? "no response" : "pending"));
         if (!entry.initiator.empty())
             text += " | " + entry.initiator;
