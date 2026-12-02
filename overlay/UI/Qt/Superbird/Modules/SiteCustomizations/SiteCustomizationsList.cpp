@@ -63,7 +63,6 @@ static QLabel* create_detail(QWidget& parent, QString const& text = {})
     return label;
 }
 
-// Whether an item runs in the page's window: a private window never runs scripts, and runs themes only when asked to.
 QString describe_running(int themes, int scripts)
 {
     QStringList parts;
@@ -74,6 +73,7 @@ QString describe_running(int themes, int scripts)
     return parts.join(" and ");
 }
 
+// Whether an item runs in the page's window: a private window never runs scripts, and runs themes only when asked to.
 static bool runs_in_window(Item const& item, SiteCustomizationsSite const& page)
 {
     return !page.is_private || (item.kind == Kind::Theme && page.themes_in_private_windows);
