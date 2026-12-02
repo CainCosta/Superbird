@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cain <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 04:22:08 -0600
+Subject: [PATCH] LibWebView: Tell Superbird's AI whether DevTools is connected
+
+Superbird's AI debugger tools leave the debugger alone while a DevTools
+client, the person's, is connected to the tab.
+
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 709a22d5..94c968b3 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -782,6 +782,8 @@ public:
+     // Stops that, when the AI is turned off: the page reports again only to a DevTools client, if there is one.
+     void superbird_unwatch_page();
+     bool superbird_is_watching_page() const { return m_superbird_watching; }
++    // Whether a DevTools client is connected, whose debugger Superbird's AI leaves alone.
++    bool superbird_devtools_connected() const { return m_devtools_connected; }
+     // Takes a picture of the whole document and hands it over, instead of saving a file as take_screenshot() does. False,
+     // without calling back, while another screenshot is being taken.
+     bool superbird_take_document_screenshot(Function<void(Optional<Gfx::ShareableBitmap>)>);

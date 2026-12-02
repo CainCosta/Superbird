@@ -10,6 +10,7 @@
 #include <AK/Types.h>
 #include <AK/kmalloc.h>
 #include <LibURL/Forward.h>
+#include <LibWebView/TabPerformanceStats.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
@@ -150,6 +151,14 @@ private:
     void drag(Json const&, std::string const& app_name, Done);
     void survey_site(Json const&, std::string const& app_name, Done);
     void check_scope(Json const&, std::string const& app_name, Done);
+    void list_downloads(Done);
+    void debugger_tool(std::string const& name, Json const&, std::string const& app_name, Done);
+    void performance_stats(Json const&, std::string const& app_name, Done);
+    void keyboard_nav_audit(Json const&, std::string const& app_name, Done);
+    // Runs Superbird's own JavaScript in the page and calls back with the text it gave, or nothing.
+    void run_own_javascript(Ladybird::Tab&, std::string code, std::function<void(std::optional<std::string>)>);
+    QHash<Ladybird::RemoteView*, std::shared_ptr<WebView::TabPerformanceStats>> m_performance;
+
     // Opens a tab for the AI's own use, in the AI workspace when there is one, in the background otherwise.
     Ladybird::Tab* open_ai_tab(Ladybird::BrowserWindow&, URL::URL const&);
 
