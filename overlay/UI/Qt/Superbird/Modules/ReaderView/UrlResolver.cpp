@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/UrlResolver.h>
 
 #include <vector>
@@ -14,7 +15,6 @@ namespace {
 
 constexpr bool is_ascii_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 constexpr bool is_ascii_digit(char c) { return c >= '0' && c <= '9'; }
-constexpr char ascii_lowercase(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c; }
 
 // Browsers strip leading/trailing C0 controls and spaces, and remove tabs and newlines anywhere, before parsing.
 std::string clean(std::string_view input)

@@ -4,14 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/TreeTabs/TreeTabFilter.h>
 
 namespace Superbird::TreeTabs {
-
-static constexpr char ascii_lowercase(char c)
-{
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-}
 
 static bool contains_ignoring_case(std::string_view haystack, std::string_view needle)
 {

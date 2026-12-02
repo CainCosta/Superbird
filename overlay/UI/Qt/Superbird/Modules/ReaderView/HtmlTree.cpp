@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/Superbird/Core/AsciiCase.h>
 #include <UI/Qt/Superbird/Modules/ReaderView/HtmlTree.h>
 
 #include <algorithm>
@@ -13,23 +14,10 @@ namespace Superbird::Reader {
 
 namespace {
 
-constexpr char ascii_lowercase(char c)
-{
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-}
-
 constexpr bool is_ascii_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 constexpr bool is_ascii_digit(char c) { return c >= '0' && c <= '9'; }
 constexpr bool is_ascii_hex_digit(char c) { return is_ascii_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 constexpr bool is_html_whitespace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
-
-std::string lowercase(std::string_view input)
-{
-    std::string result(input);
-    for (auto& c : result)
-        c = ascii_lowercase(c);
-    return result;
-}
 
 bool equals_ignoring_case(std::string_view a, std::string_view b)
 {
@@ -339,7 +327,7 @@ private:
                 break;
             ++m_position;
         }
-        return lowercase(m_input.substr(start, m_position - start));
+        return ascii_lowercase(m_input.substr(start, m_position - start));
     }
 
     void read_start_tag()
@@ -374,7 +362,7 @@ private:
                     break;
                 ++m_position;
             }
-            auto attribute_name = lowercase(m_input.substr(name_start, m_position - name_start));
+            auto attribute_name = ascii_lowercase(m_input.substr(name_start, m_position - name_start));
             if (attribute_name.empty()) {
                 ++m_position;
                 continue;
