@@ -46,6 +46,22 @@ std::string clean_icon(std::string_view icon)
     return result;
 }
 
+// A cleaned name, or "Workspace N" for an empty one, N being the workspace's place.
+std::string name_or_default(std::string cleaned_name, size_t position)
+{
+    if (cleaned_name.empty())
+        return "Workspace " + std::to_string(position);
+    return cleaned_name;
+}
+
+// Tints are 0xRRGGBB; any higher bits are dropped.
+std::optional<uint32_t> clean_tint(std::optional<uint32_t> tint)
+{
+    if (!tint.has_value())
+        return {};
+    return *tint & 0xFFFFFF;
+}
+
 }
 
 WorkspaceModel::WorkspaceModel()
@@ -60,8 +76,8 @@ WorkspaceId WorkspaceModel::next_id()
 
 Workspace const* WorkspaceModel::workspace(WorkspaceId id) const
 {
-    auto it = std::find_if(m_workspaces.begin(), m_workspaces.end(), [&](auto const& workspace) { return workspace.id == id; });
-    return it == m_workspaces.end() ? nullptr : &*it;
+    auto index = index_of(id);
+    return index.has_value() ? &m_workspaces[*index] : nullptr;
 }
 
 std::optional<size_t> WorkspaceModel::index_of(WorkspaceId id) const
@@ -77,12 +93,9 @@ WorkspaceId WorkspaceModel::create_workspace(std::string_view name, std::string_
 {
     Workspace workspace;
     workspace.id = next_id();
-    workspace.name = clean_name(name);
-    if (workspace.name.empty())
-        workspace.name = "Workspace " + std::to_string(m_workspaces.size() + 1);
+    workspace.name = name_or_default(clean_name(name), m_workspaces.size() + 1);
     workspace.icon = clean_icon(icon);
-    if (tint.has_value())
-        workspace.tint = *tint & 0xFFFFFF;
+    workspace.tint = clean_tint(tint);
     m_workspaces.push_back(std::move(workspace));
     return m_workspaces.back().id;
 }
@@ -111,7 +124,7 @@ bool WorkspaceModel::set_tint(WorkspaceId id, std::optional<uint32_t> tint)
     auto index = index_of(id);
     if (!index.has_value())
         return false;
-    m_workspaces[*index].tint = tint.has_value() ? std::optional<uint32_t>(*tint & 0xFFFFFF) : std::nullopt;
+    m_workspaces[*index].tint = clean_tint(tint);
     return true;
 }
 
@@ -163,12 +176,7 @@ void WorkspaceModel::add_tab(TabKey tab, std::optional<WorkspaceId> workspace)
 void WorkspaceModel::remove_tab(TabKey tab)
 {
     m_tab_workspace.erase(tab);
-    for (auto it = m_last_active_tab.begin(); it != m_last_active_tab.end();) {
-        if (it->second == tab)
-            it = m_last_active_tab.erase(it);
-        else
-            ++it;
-    }
+    std::erase_if(m_last_active_tab, [&](auto const& entry) { return entry.second == tab; });
 }
 
 bool WorkspaceModel::assign_tab(TabKey tab, WorkspaceId workspace)
@@ -281,9 +289,7 @@ WorkspaceModel WorkspaceModel::from_snapshot(Snapshot const& snapshot)
         if (std::any_of(workspaces.begin(), workspaces.end(), [&](auto const& existing) { return existing.id == workspace.id; }))
             continue;
         auto copy = workspace;
-        copy.name = clean_name(copy.name);
-        if (copy.name.empty())
-            copy.name = "Workspace " + std::to_string(workspaces.size() + 1);
+        copy.name = name_or_default(clean_name(copy.name), workspaces.size() + 1);
         copy.icon = clean_icon(copy.icon);
         workspaces.push_back(std::move(copy));
         highest_id = std::max(highest_id, workspace.id);
@@ -350,9 +356,10 @@ bool WorkspaceModel::adopt_reopened_tabs(Snapshot const& saved, std::span<std::p
 
     for (auto const& [new_key, saved_id] : moves) {
         auto const* workspace = saved_workspace(saved_id);
+        auto name = clean_name(workspace->name);
         std::optional<WorkspaceId> target;
         for (auto const& existing : m_workspaces) {
-            if (existing.name == clean_name(workspace->name)) {
+            if (existing.name == name) {
                 target = existing.id;
                 break;
             }

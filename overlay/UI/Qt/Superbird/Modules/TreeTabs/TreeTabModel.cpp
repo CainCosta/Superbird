@@ -165,9 +165,17 @@ Vector<TreeNodeId> TreeTabModel::subtree_nodes(TreeNodeId node_id) const
     return nodes;
 }
 
-Vector<Tab*> TreeTabModel::subtree_tabs(TreeNodeId node_id) const
+Vector<TreeNodeId> TreeTabModel::all_nodes_in_order() const
 {
-    auto ids = subtree_nodes(node_id);
+    Vector<TreeNodeId> ids;
+    ids.ensure_capacity(m_nodes.size());
+    for (auto root_id : m_roots)
+        append_subtree(root_id, ids);
+    return ids;
+}
+
+Vector<Tab*> TreeTabModel::tabs_of(Vector<TreeNodeId> const& ids) const
+{
     Vector<Tab*> tabs;
     tabs.ensure_capacity(ids.size());
     for (auto id : ids) {
@@ -177,20 +185,14 @@ Vector<Tab*> TreeTabModel::subtree_tabs(TreeNodeId node_id) const
     return tabs;
 }
 
+Vector<Tab*> TreeTabModel::subtree_tabs(TreeNodeId node_id) const
+{
+    return tabs_of(subtree_nodes(node_id));
+}
+
 Vector<Tab*> TreeTabModel::linearized_tabs() const
 {
-    Vector<TreeNodeId> ids;
-    ids.ensure_capacity(m_nodes.size());
-    for (auto root_id : m_roots)
-        append_subtree(root_id, ids);
-
-    Vector<Tab*> tabs;
-    tabs.ensure_capacity(ids.size());
-    for (auto id : ids) {
-        if (auto const* entry = node(id); entry && entry->tab)
-            tabs.append(entry->tab);
-    }
-    return tabs;
+    return tabs_of(all_nodes_in_order());
 }
 
 void TreeTabModel::collect_descendant_indicators(
@@ -198,10 +200,7 @@ void TreeTabModel::collect_descendant_indicators(
     Tab const* active_tab,
     Function<bool(Tab const&)> const& has_audio,
     Function<bool(Tab const&)> const& needs_attention,
-    size_t& count,
-    bool& has_active,
-    bool& has_audio_flag,
-    bool& has_attention_flag) const
+    DescendantIndicators& indicators) const
 {
     auto const* entry = node(node_id);
     if (!entry)
@@ -211,17 +210,31 @@ void TreeTabModel::collect_descendant_indicators(
         auto const* child = node(child_id);
         if (!child)
             continue;
-        ++count;
+        ++indicators.count;
         if (child->tab) {
             if (child->tab == active_tab)
-                has_active = true;
+                indicators.has_active = true;
             if (has_audio && has_audio(*child->tab))
-                has_audio_flag = true;
+                indicators.has_audio = true;
             if (needs_attention && needs_attention(*child->tab))
-                has_attention_flag = true;
+                indicators.has_attention = true;
         }
-        collect_descendant_indicators(child_id, active_tab, has_audio, needs_attention, count, has_active, has_audio_flag, has_attention_flag);
+        collect_descendant_indicators(child_id, active_tab, has_audio, needs_attention, indicators);
     }
+}
+
+// A row shows its own color tag, or else the one its branch inherits.
+static BranchColor row_color_for(TreeNode const& entry, BranchColor inherited_color)
+{
+    return entry.color != BranchColor::None ? entry.color : inherited_color;
+}
+
+// A row's children draw a guide at its depth unless it is the last of its siblings.
+static u32 child_guide_mask_for(u32 guide_mask, size_t depth, bool is_last_sibling)
+{
+    if (depth < 31 && !is_last_sibling)
+        guide_mask |= (1u << depth);
+    return guide_mask;
 }
 
 void TreeTabModel::append_visible_rows(
@@ -241,15 +254,11 @@ void TreeTabModel::append_visible_rows(
 
     bool const has_children = !entry->children.is_empty();
     bool const effective_collapsed = has_children && entry->collapsed;
-    auto const row_color = entry->color != BranchColor::None ? entry->color : inherited_color;
+    auto const row_color = row_color_for(*entry, inherited_color);
 
-    size_t desc_count = 0;
-    bool has_active_desc = false;
-    bool has_audio_desc = false;
-    bool has_attention_desc = false;
-    if (effective_collapsed) {
-        collect_descendant_indicators(node_id, active_tab, has_audio, needs_attention, desc_count, has_active_desc, has_audio_desc, has_attention_desc);
-    }
+    DescendantIndicators indicators;
+    if (effective_collapsed)
+        collect_descendant_indicators(node_id, active_tab, has_audio, needs_attention, indicators);
 
     out.append(VisibleTreeRow {
         .node_id = node_id,
@@ -257,23 +266,20 @@ void TreeTabModel::append_visible_rows(
         .depth = depth,
         .has_children = has_children,
         .collapsed = effective_collapsed,
-        .descendant_count = desc_count,
+        .descendant_count = indicators.count,
         .is_selected = m_selected_nodes.contains(node_id),
         .is_last_sibling = is_last_sibling,
         .guide_mask = guide_mask,
-        .has_active_descendant = has_active_desc,
-        .has_audio_descendant = has_audio_desc,
-        .has_attention_descendant = has_attention_desc,
+        .has_active_descendant = indicators.has_active,
+        .has_audio_descendant = indicators.has_audio,
+        .has_attention_descendant = indicators.has_attention,
         .color = row_color,
     });
 
     if (effective_collapsed)
         return;
 
-    u32 child_guide_mask = guide_mask;
-    if (depth < 31 && !is_last_sibling)
-        child_guide_mask |= (1u << depth);
-
+    auto const child_guide_mask = child_guide_mask_for(guide_mask, depth, is_last_sibling);
     for (size_t i = 0; i < entry->children.size(); ++i) {
         bool child_is_last = (i + 1 == entry->children.size());
         append_visible_rows(entry->children[i], depth + 1, child_guide_mask, child_is_last, row_color, active_tab, has_audio, needs_attention, out);
@@ -291,9 +297,7 @@ Vector<VisibleTreeRow> TreeTabModel::visible_rows(
     size_t branch_index = 0;
     for (size_t i = 0; i < m_roots.size(); ++i) {
         bool is_last = (i + 1 == m_roots.size());
-        auto root_auto_color = BranchColor::None;
-        if (m_auto_branch_colors && is_visible_branch(m_roots[i], is_hidden))
-            root_auto_color = auto_branch_color_for_index(branch_index++);
+        auto root_auto_color = next_root_auto_color(m_roots[i], is_hidden, branch_index);
         append_visible_rows(m_roots[i], 0, 0, is_last, root_auto_color, active_tab, has_audio, needs_attention, rows);
     }
     return rows;
@@ -312,9 +316,7 @@ bool TreeTabModel::set_collapsed(TreeNodeId node_id, bool collapsed, bool auto_c
     }
 
     if (!collapsed && auto_collapse_siblings) {
-        auto parent_id = entry->parent_id;
-        auto siblings = sibling_list(parent_id);
-        for (auto sibling_id : siblings) {
+        for (auto sibling_id : sibling_list(entry->parent_id)) {
             if (sibling_id == node_id)
                 continue;
             if (auto* sibling = mutable_node(sibling_id); sibling && !sibling->children.is_empty() && !sibling->collapsed) {
@@ -394,13 +396,7 @@ bool TreeTabModel::move_node(TreeNodeId node_id, Optional<TreeNodeId> new_parent
         auto& old_siblings = sibling_list(old_parent_id);
         auto old_index = old_siblings.find_first_index(node_id).value_or(old_siblings.size());
         old_siblings.remove(old_index);
-
-        for (size_t i = 0; i < children_copy.size(); ++i) {
-            auto child_id = children_copy[i];
-            if (auto* child = mutable_node(child_id))
-                child->parent_id = old_parent_id;
-            old_siblings.insert(old_index + i, child_id);
-        }
+        insert_children(children_copy, old_parent_id, old_index);
 
         // If moving within the same sibling list after removing node_id and inserting children, clamp safely.
         auto& target_siblings = sibling_list(new_parent_id);
@@ -549,13 +545,18 @@ void TreeTabModel::remove_node(TreeNodeId node_id, WebView::TreeTabCloseBehavior
     }
 
     // AttachToGrandparent (also fallback if CloseBranch callers remove nodes one-by-one).
-    auto& target_siblings = sibling_list(parent_id);
-    auto insert_at = min(old_index, target_siblings.size());
+    insert_children(children, parent_id, min(old_index, sibling_list(parent_id).size()));
+}
+
+// Puts the nodes, in order, into parent_id's children from index on.
+void TreeTabModel::insert_children(Vector<TreeNodeId> const& children, Optional<TreeNodeId> parent_id, size_t index)
+{
+    auto& siblings = sibling_list(parent_id);
     for (size_t i = 0; i < children.size(); ++i) {
         auto child_id = children[i];
         if (auto* child = mutable_node(child_id))
             child->parent_id = parent_id;
-        target_siblings.insert(insert_at + i, child_id);
+        siblings.insert(index + i, child_id);
     }
 }
 
@@ -585,6 +586,14 @@ bool TreeTabModel::is_visible_branch(TreeNodeId root_id, Function<bool(Tab const
             return true;
     }
     return false;
+}
+
+// With automatic branch colors on, each visible branch (a root with visible children) takes the next color in turn.
+BranchColor TreeTabModel::next_root_auto_color(TreeNodeId root_id, Function<bool(Tab const&)> const& is_hidden, size_t& branch_index) const
+{
+    if (!m_auto_branch_colors || !is_visible_branch(root_id, is_hidden))
+        return BranchColor::None;
+    return auto_branch_color_for_index(branch_index++);
 }
 
 bool TreeTabModel::set_branch_color(TreeNodeId node_id, BranchColor color)
@@ -652,7 +661,7 @@ void TreeTabModel::append_filtered_rows(
     if (!entry)
         return;
 
-    auto const row_color = entry->color != BranchColor::None ? entry->color : inherited_color;
+    auto const row_color = row_color_for(*entry, inherited_color);
 
     Vector<TreeNodeId> shown_children;
     for (auto child : entry->children) {
@@ -676,9 +685,7 @@ void TreeTabModel::append_filtered_rows(
         .color = row_color,
     });
 
-    u32 child_guide_mask = guide_mask;
-    if (depth < 31 && !is_last_sibling)
-        child_guide_mask |= (1u << depth);
+    auto const child_guide_mask = child_guide_mask_for(guide_mask, depth, is_last_sibling);
     for (size_t i = 0; i < shown_children.size(); ++i)
         append_filtered_rows(shown_children[i], depth + 1, child_guide_mask, i + 1 == shown_children.size(), row_color, included, out);
 }
@@ -695,9 +702,7 @@ Vector<VisibleTreeRow> TreeTabModel::filtered_rows(
     Vector<ShownRoot> shown_roots;
     size_t branch_index = 0;
     for (auto root : m_roots) {
-        auto root_auto_color = BranchColor::None;
-        if (m_auto_branch_colors && is_visible_branch(root, is_hidden))
-            root_auto_color = auto_branch_color_for_index(branch_index++);
+        auto root_auto_color = next_root_auto_color(root, is_hidden, branch_index);
         if (collect_filter_matches(root, matches, included))
             shown_roots.append({ root, root_auto_color });
     }
@@ -865,12 +870,7 @@ Vector<TreeNodeId> TreeTabModel::selected_nodes_in_order() const
     if (m_selected_nodes.is_empty())
         return ordered;
 
-    Vector<TreeNodeId> all;
-    all.ensure_capacity(m_nodes.size());
-    for (auto root_id : m_roots)
-        append_subtree(root_id, all);
-
-    for (auto id : all) {
+    for (auto id : all_nodes_in_order()) {
         if (m_selected_nodes.contains(id))
             ordered.append(id);
     }

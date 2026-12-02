@@ -486,6 +486,118 @@ static void test_auto_branch_colors()
     EXPECT(many.effective_branch_color(root_ids[9]) == BranchColor::Orange);
 }
 
+// Characterization: pins the row fields and tree edits the refactor touches (guide masks, roll-ups, lifts, promotions).
+static void test_row_guides_rollups_and_structure_edits()
+{
+    Tab t1(1), t2(2), t3(3), t4(4), t5(5), t6(6);
+    TreeTabModel model;
+    auto n1 = model.add_tab(&t1, 1);
+    auto n2 = model.add_tab(&t2, 2, n1);
+    auto n3 = model.add_tab(&t3, 3, n2);
+    auto n4 = model.add_tab(&t4, 4, n1);
+    auto n5 = model.add_tab(&t5, 5);
+    // 1
+    // ├─ 2
+    // │  └─ 3
+    // └─ 4
+    // 5
+    auto rows = model.visible_rows(&t1);
+    EXPECT(rows.size() == 5);
+    EXPECT(rows[0].guide_mask == 0 && !rows[0].is_last_sibling && rows[0].depth == 0);
+    EXPECT(rows[1].guide_mask == 1 && !rows[1].is_last_sibling && rows[1].depth == 1);
+    EXPECT(rows[2].guide_mask == 3 && rows[2].is_last_sibling && rows[2].depth == 2);
+    EXPECT(rows[3].guide_mask == 1 && rows[3].is_last_sibling);
+    EXPECT(rows[4].guide_mask == 0 && rows[4].is_last_sibling);
+    EXPECT(rows[0].has_children && !rows[0].collapsed && rows[0].descendant_count == 0);
+
+    // A collapsed branch rolls up its hidden tabs' count and state.
+    EXPECT(model.set_collapsed(n1, true));
+    rows = model.visible_rows(
+        &t3,
+        [](Tab const& tab) { return tab.id == 4; },
+        [](Tab const& tab) { return tab.id == 3; });
+    EXPECT(rows.size() == 2);
+    EXPECT(rows[0].collapsed && rows[0].descendant_count == 3);
+    EXPECT(rows[0].has_active_descendant && rows[0].has_audio_descendant && rows[0].has_attention_descendant);
+    EXPECT(!rows[1].has_active_descendant && !rows[1].has_audio_descendant && !rows[1].has_attention_descendant);
+    EXPECT(model.descendant_count(n1) == 3 && model.descendant_count(n5) == 0);
+    EXPECT(model.depth_of(n3) == 2 && model.depth_of(n5) == 0);
+
+    // Expanding with auto-collapse closes a sibling branch; leaves never collapse.
+    EXPECT(model.set_collapsed(n1, false));
+    EXPECT(!model.set_collapsed(n4, true));
+    (void)model.add_tab(&t6, 6, n5);
+    // Already open, but its open sibling branch still closes.
+    EXPECT(model.set_collapsed(n1, false, true));
+    EXPECT(!model.node(n1)->collapsed && model.node(n5)->collapsed);
+    EXPECT(model.set_collapsed(n5, false, true));
+    EXPECT(model.node(n1)->collapsed && !model.node(n5)->collapsed);
+    EXPECT(!model.set_collapsed(n5, false, true));
+    EXPECT(model.toggle_collapsed(n1, true));
+    EXPECT(!model.node(n1)->collapsed && model.node(n5)->collapsed);
+    EXPECT(model.toggle_collapsed(n5));
+    EXPECT(!model.toggle_collapsed(n4));
+
+    // Subtree order is pre-order.
+    auto subtree = ids_of(model.subtree_tabs(n1));
+    EXPECT(subtree.size() == 4 && subtree[0] == 1 && subtree[1] == 2 && subtree[2] == 3 && subtree[3] == 4);
+    EXPECT(model.subtree_tabs(9999).is_empty());
+
+    // Moving a lone tab forward among its own siblings lifts its children into its old place first.
+    // Roots: 1 [2 [3], 4], 5 [6]. Move 1 (not its subtree) to after 5.
+    EXPECT(model.move_node(n1, {}, 2, false));
+    auto flat = ids_of(model.linearized_tabs());
+    EXPECT(flat.size() == 6 && flat[0] == 2 && flat[1] == 3 && flat[2] == 4 && flat[3] == 5 && flat[4] == 6 && flat[5] == 1);
+    EXPECT(!model.node(n2)->parent_id.has_value() && !model.node(n4)->parent_id.has_value());
+    EXPECT(model.node(n1)->children.is_empty() && !model.node(n1)->collapsed);
+
+    // A no-op move in place reports no change.
+    EXPECT(!model.move_node(n5, {}, model.root_ids().find_first_index(n5).value(), true));
+    EXPECT(!model.move_node(n5, {}, model.root_ids().find_first_index(n5).value() + 1, true));
+    EXPECT(!model.move_node(9999, {}, 0, true));
+    EXPECT(!model.move_node(n2, 9999, 0, true));
+    EXPECT(!model.move_node(n2, n2, 0, false));
+}
+
+static void test_promote_first_child_keeps_order()
+{
+    Tab t0(0), t1(1), t2(2), t3(3), t4(4), t5(5), t9(9);
+    TreeTabModel model;
+    auto n0 = model.add_tab(&t0, 100);
+    auto n1 = model.add_tab(&t1, 1, n0);
+    auto n2 = model.add_tab(&t2, 2, n1);
+    auto n3 = model.add_tab(&t3, 3, n1);
+    auto n4 = model.add_tab(&t4, 4, n1);
+    (void)model.add_tab(&t5, 5, n2);
+    (void)model.add_tab(&t9, 9, n0);
+    // 0 [1 [2 [5], 3, 4], 9]
+    model.select_only(n1);
+    model.remove_node(n1, WebView::TreeTabCloseBehavior::PromoteFirstChild);
+    EXPECT(model.node(n2)->parent_id == n0);
+    EXPECT(model.node(n0)->children.size() == 2 && model.node(n0)->children[0] == n2);
+    auto const& promoted_children = model.node(n2)->children;
+    EXPECT(promoted_children.size() == 3 && promoted_children[0] == n3 && promoted_children[1] == n4);
+    auto flat = ids_of(model.linearized_tabs());
+    EXPECT(flat.size() == 6 && flat[0] == 0 && flat[1] == 2 && flat[2] == 3 && flat[3] == 4 && flat[4] == 5 && flat[5] == 9);
+    EXPECT(model.selected_count() == 0 && !model.selection_anchor().has_value());
+    EXPECT(!model.node_id_for_tab(&t1).has_value());
+
+    // AttachToGrandparent puts the children in the closed tab's place, in order.
+    model.remove_node(n2, WebView::TreeTabCloseBehavior::AttachToGrandparent);
+    flat = ids_of(model.linearized_tabs());
+    EXPECT(flat.size() == 5 && flat[0] == 0 && flat[1] == 3 && flat[2] == 4 && flat[3] == 5 && flat[4] == 9);
+    EXPECT(model.node(n0)->children.size() == 4);
+
+    // Selecting an unknown node clears the anchor; the selection order follows the tree.
+    model.select_only(9999);
+    EXPECT(model.selected_count() == 0 && !model.selection_anchor().has_value());
+    model.toggle_selection(n4);
+    model.toggle_selection(n3);
+    auto ordered = model.selected_nodes_in_order();
+    EXPECT(ordered.size() == 2 && ordered[0] == n3 && ordered[1] == n4);
+    EXPECT(model.selection_anchor() == n3);
+}
+
 int main()
 {
     test_opener_nesting_and_linearization();
@@ -498,6 +610,8 @@ int main()
     test_auto_branch_colors();
     test_filtered_rows_show_matches_with_context();
     test_filter_text_matching();
+    test_row_guides_rollups_and_structure_edits();
+    test_promote_first_child_keeps_order();
     std::printf("All TreeTabModel unit tests passed!\n");
     return 0;
 }

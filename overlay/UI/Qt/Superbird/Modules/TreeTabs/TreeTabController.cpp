@@ -68,11 +68,6 @@ void TreeTabController::set_pending_opener(Tab* opener)
     m_pending_opener = opener;
 }
 
-void TreeTabController::clear_pending_opener()
-{
-    m_pending_opener.clear();
-}
-
 void TreeTabController::on_tab_added(Tab& tab)
 {
     auto opener = m_pending_opener;
@@ -155,9 +150,7 @@ void TreeTabController::on_tab_pinned_changed(Tab& tab)
         if (!m_model.node_id_for_tab(&tab).has_value())
             m_model.add_tab(&tab, tab.session_tab_id());
     }
-    sync_flat_tab_order();
-    schedule_persist();
-    refresh_view();
+    structure_changed();
 }
 
 void TreeTabController::on_active_tab_changed(Tab* tab)
@@ -217,10 +210,8 @@ void TreeTabController::on_tabs_restored()
     ScopeGuard clear_restoring = [&] { m_restoring_tabs = false; };
 
     reconcile_model_with_window();
-    for (int i = m_window.pinned_tab_count(); i < m_window.tab_count(); ++i) {
-        if (auto* tab = m_window.tab_at(i))
-            m_model.set_session_tab_id(tab, tab->session_tab_id());
-    }
+    for (auto* tab : unpinned_tabs())
+        m_model.set_session_tab_id(tab, tab->session_tab_id());
 
     auto persisted = Application::tree_tab_store(m_window.is_private()).load_all();
     m_model.apply_persisted_state(persisted);
@@ -257,9 +248,8 @@ void TreeTabController::on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> ta
     auto parent_tab_for = [&](SessionTabId parent_session_tab_id) -> Tab* {
         if (auto parent = tab_by_previous_id.get(parent_session_tab_id); parent.has_value())
             return *parent;
-        for (int i = m_window.pinned_tab_count(); i < m_window.tab_count(); ++i) {
-            auto* tab = m_window.tab_at(i);
-            if (tab && tab->session_tab_id() == parent_session_tab_id)
+        for (auto* tab : unpinned_tabs()) {
+            if (tab->session_tab_id() == parent_session_tab_id)
                 return tab;
         }
         return nullptr;
@@ -315,21 +305,21 @@ void TreeTabController::on_tabs_reopened(ReadonlySpan<Superbird::ReopenedTab> ta
     refresh_view();
 }
 
-bool TreeTabController::has_children(Tab const& tab) const
+TreeNode const* TreeTabController::node_for(Tab const& tab) const
 {
     auto node_id = m_model.node_id_for_tab(&tab);
-    if (!node_id.has_value())
-        return false;
-    auto const* entry = m_model.node(*node_id);
+    return node_id.has_value() ? m_model.node(*node_id) : nullptr;
+}
+
+bool TreeTabController::has_children(Tab const& tab) const
+{
+    auto const* entry = node_for(tab);
     return entry && !entry->children.is_empty();
 }
 
 bool TreeTabController::is_collapsed(Tab const& tab) const
 {
-    auto node_id = m_model.node_id_for_tab(&tab);
-    if (!node_id.has_value())
-        return false;
-    auto const* entry = m_model.node(*node_id);
+    auto const* entry = node_for(tab);
     return entry && !entry->children.is_empty() && entry->collapsed;
 }
 
@@ -374,6 +364,16 @@ bool TreeTabController::tab_has_audio(Tab const& tab)
         || tab.view().page_mute_state() == Web::HTML::MuteState::Muted;
 }
 
+bool TreeTabController::tab_matches_folded_query(Tab const& tab, QByteArray const& folded_query)
+{
+    auto title = tab.title().toCaseFolded().toUtf8();
+    auto url = QString::fromUtf8(tab.url().to_byte_string().characters()).toCaseFolded().toUtf8();
+    return Superbird::TreeTabs::tab_matches_filter(
+        { title.constData(), static_cast<size_t>(title.size()) },
+        { url.constData(), static_cast<size_t>(url.size()) },
+        { folded_query.constData(), static_cast<size_t>(folded_query.size()) });
+}
+
 Vector<VisibleTreeRow> TreeTabController::visible_rows() const
 {
     Function<bool(Tab const&)> is_hidden;
@@ -385,14 +385,7 @@ Vector<VisibleTreeRow> TreeTabController::visible_rows() const
     if (auto query = m_filter_text.trimmed(); !query.isEmpty()) {
         // NB: Qt folds case for every script, so "É" finds "é"; the matcher then compares the folded bytes.
         auto query_utf8 = query.toCaseFolded().toUtf8();
-        std::string_view query_view { query_utf8.constData(), static_cast<size_t>(query_utf8.size()) };
-        rows = m_model.filtered_rows(
-            [&](Tab const& tab) {
-                auto title = tab.title().toCaseFolded().toUtf8();
-                auto url = QString::fromUtf8(tab.url().to_byte_string().characters()).toCaseFolded().toUtf8();
-                return Superbird::TreeTabs::tab_matches_filter({ title.constData(), static_cast<size_t>(title.size()) }, { url.constData(), static_cast<size_t>(url.size()) }, query_view);
-            },
-            is_hidden);
+        rows = m_model.filtered_rows([&](Tab const& tab) { return tab_matches_folded_query(tab, query_utf8); }, is_hidden);
     } else {
         rows = m_model.visible_rows(
             m_window.current_tab(),
@@ -423,16 +416,21 @@ void TreeTabController::toggle_branch_collapsed(Tab& tab)
     if (!m_model.toggle_collapsed(*node_id, auto_collapse))
         return;
 
-    // If collapsing hid the active tab, focus the collapsed parent so the active tab stays visible.
-    if (is_collapsed(tab)) {
-        if (auto* current = m_window.current_tab(); current && current != &tab) {
-            if (auto active_id = m_model.node_id_for_tab(current); active_id.has_value() && m_model.is_ancestor(*node_id, *active_id))
-                activate_tab(tab);
-        }
-    }
+    if (is_collapsed(tab))
+        activate_if_hiding_current_tab(tab, *node_id);
 
     schedule_persist();
     refresh_view();
+}
+
+// If collapsing a branch hid the active tab, the collapsed parent becomes active so the active tab stays visible.
+void TreeTabController::activate_if_hiding_current_tab(Tab& collapsed_tab, TreeNodeId collapsed_node_id)
+{
+    auto* current = m_window.current_tab();
+    if (!current || current == &collapsed_tab)
+        return;
+    if (auto active_id = m_model.node_id_for_tab(current); active_id.has_value() && m_model.is_ancestor(collapsed_node_id, *active_id))
+        activate_tab(collapsed_tab);
 }
 
 void TreeTabController::set_branch_collapsed(Tab& tab, bool collapsed)
@@ -445,12 +443,8 @@ void TreeTabController::set_branch_collapsed(Tab& tab, bool collapsed)
     if (!m_model.set_collapsed(*node_id, collapsed, auto_collapse))
         return;
 
-    if (collapsed) {
-        if (auto* current = m_window.current_tab(); current && current != &tab) {
-            if (auto active_id = m_model.node_id_for_tab(current); active_id.has_value() && m_model.is_ancestor(*node_id, *active_id))
-                activate_tab(tab);
-        }
-    }
+    if (collapsed)
+        activate_if_hiding_current_tab(tab, *node_id);
 
     schedule_persist();
     refresh_view();
@@ -467,13 +461,10 @@ void TreeTabController::new_child_tab(Tab& parent_tab)
     new_tab.focus_location_editor();
 }
 
-
 void TreeTabController::request_close_tab(Tab& tab)
 {
-    auto node_id = m_model.node_id_for_tab(&tab);
     auto close_behavior = Application::settings().tab_settings().tree_tabs_close_behavior;
-
-    if (is_enabled() && node_id.has_value() && close_behavior == WebView::TreeTabCloseBehavior::CloseBranch && has_children(tab)) {
+    if (is_enabled() && close_behavior == WebView::TreeTabCloseBehavior::CloseBranch && has_children(tab)) {
         close_branch(tab);
         return;
     }
@@ -511,21 +502,26 @@ void TreeTabController::close_branch(Tab& root_tab)
 
 void TreeTabController::close_tabs(Vector<Tab*> const& tabs)
 {
-    if (tabs.is_empty())
-        return;
     close_tab_list_safely(tabs);
+}
+
+// The tabs once each, in order, skipping nulls; `set` receives them too.
+static Vector<QPointer<Tab>> unique_tabs(Vector<Tab*> const& tabs, HashTable<Tab const*>& set)
+{
+    Vector<QPointer<Tab>> unique;
+    for (auto* tab : tabs) {
+        if (!tab || set.contains(tab))
+            continue;
+        set.set(tab);
+        unique.append(tab);
+    }
+    return unique;
 }
 
 void TreeTabController::close_tab_list_safely(Vector<Tab*> const& tabs_to_close)
 {
     HashTable<Tab const*> closing_set;
-    Vector<QPointer<Tab>> ordered_targets;
-    for (auto* tab : tabs_to_close) {
-        if (!tab || closing_set.contains(tab))
-            continue;
-        closing_set.set(tab);
-        ordered_targets.append(tab);
-    }
+    auto ordered_targets = unique_tabs(tabs_to_close, closing_set);
     if (ordered_targets.is_empty())
         return;
 
@@ -542,9 +538,7 @@ void TreeTabController::close_tab_list_safely(Vector<Tab*> const& tabs_to_close)
     m_closing_multiple = true;
     ScopeGuard finish_closing = [&] {
         m_closing_multiple = false;
-        sync_flat_tab_order();
-        schedule_persist();
-        refresh_view();
+        structure_changed();
     };
 
     // Close leaves before parents so tree order stays coherent even if a beforeunload dialog cancels one close.
@@ -585,8 +579,8 @@ void TreeTabController::bookmark_branch(Tab& root_tab)
     auto node_id = m_model.node_id_for_tab(&root_tab);
     if (!node_id.has_value())
         return;
-    auto folder_name = root_tab.title().isEmpty() ? QStringLiteral("Tab Branch") : root_tab.title();
-    bookmark_tabs(m_model.subtree_tabs(*node_id), folder_name);
+    // NB: An untitled root's folder gets bookmark_tabs()'s default name.
+    bookmark_tabs(m_model.subtree_tabs(*node_id), root_tab.title());
 }
 
 void TreeTabController::bookmark_tabs(Vector<Tab*> const& tabs, QString const& default_folder_name)
@@ -609,10 +603,8 @@ void TreeTabController::move_branch_to_new_window(Tab& root_tab, Optional<QPoint
 {
     auto node_id = m_model.node_id_for_tab(&root_tab);
     if (!node_id.has_value()) {
-        if (auto index = m_window.tab_index(&root_tab); index >= 0 && m_window.tab_count() > 1) {
-            auto pos = global_position.value_or(m_window.mapToGlobal(QPoint(m_window.width() / 4, m_window.height() / 4)));
-            m_window.detach_tab_to_new_window(index, pos);
-        }
+        if (auto index = m_window.tab_index(&root_tab); index >= 0 && m_window.tab_count() > 1)
+            m_window.detach_tab_to_new_window(index, new_window_position(global_position));
         return;
     }
     move_tabs_to_new_window(m_model.subtree_tabs(*node_id), global_position);
@@ -625,13 +617,7 @@ void TreeTabController::move_tabs_to_new_window(Vector<Tab*> const& tabs, Option
 
     // Snapshot relative parent-child relationships & collapsed state before detaching from this window.
     HashTable<Tab const*> moving_set;
-    Vector<QPointer<Tab>> moving_tabs;
-    for (auto* tab : tabs) {
-        if (tab && !moving_set.contains(tab)) {
-            moving_set.set(tab);
-            moving_tabs.append(tab);
-        }
-    }
+    auto moving_tabs = unique_tabs(tabs, moving_set);
     if (moving_tabs.size() >= static_cast<size_t>(m_window.tab_count()))
         return;
 
@@ -660,8 +646,7 @@ void TreeTabController::move_tabs_to_new_window(Vector<Tab*> const& tabs, Option
     if (first_index < 0)
         return;
 
-    auto pos = global_position.value_or(m_window.mapToGlobal(QPoint(m_window.width() / 4, m_window.height() / 4)));
-    auto& target_window = m_window.detach_tab_to_new_window(first_index, pos);
+    auto& target_window = m_window.detach_tab_to_new_window(first_index, new_window_position(global_position));
 
     Vector<Tab*> moved_ptrs;
     moved_ptrs.append(first_tab.data());
@@ -677,9 +662,13 @@ void TreeTabController::move_tabs_to_new_window(Vector<Tab*> const& tabs, Option
     }
 
     transfer_subtree_topology(target_window, moved_ptrs, parent_map, collapsed_map);
-    sync_flat_tab_order();
-    schedule_persist();
-    refresh_view();
+    structure_changed();
+}
+
+// Where a tab torn off without a drop point opens its window: a quarter of the way into this one.
+QPoint TreeTabController::new_window_position(Optional<QPoint> global_position) const
+{
+    return global_position.value_or(m_window.mapToGlobal(QPoint(m_window.width() / 4, m_window.height() / 4)));
 }
 
 void TreeTabController::transfer_subtree_topology(
@@ -709,9 +698,7 @@ void TreeTabController::transfer_subtree_topology(
         if (auto collapsed = collapsed_map.get(tab); collapsed.has_value() && *collapsed)
             target_controller->m_model.set_collapsed(*node_id, true, false);
     }
-    target_controller->sync_flat_tab_order();
-    target_controller->schedule_persist();
-    target_controller->refresh_view();
+    target_controller->structure_changed();
 }
 
 void TreeTabController::indent_tab(Tab& tab)
@@ -719,11 +706,8 @@ void TreeTabController::indent_tab(Tab& tab)
     auto node_id = m_model.node_id_for_tab(&tab);
     if (!node_id.has_value())
         return;
-    if (m_model.indent_node(*node_id)) {
-        sync_flat_tab_order();
-        schedule_persist();
-        refresh_view();
-    }
+    if (m_model.indent_node(*node_id))
+        structure_changed();
 }
 
 void TreeTabController::outdent_tab(Tab& tab)
@@ -731,11 +715,8 @@ void TreeTabController::outdent_tab(Tab& tab)
     auto node_id = m_model.node_id_for_tab(&tab);
     if (!node_id.has_value())
         return;
-    if (m_model.outdent_node(*node_id)) {
-        sync_flat_tab_order();
-        schedule_persist();
-        refresh_view();
-    }
+    if (m_model.outdent_node(*node_id))
+        structure_changed();
 }
 
 void TreeTabController::select_only(TreeNodeId node_id)
@@ -815,11 +796,8 @@ bool TreeTabController::handle_drop(TreeNodeId dragged_node_id, TreeNodeId targe
         moved = m_model.drop_node(dragged_node_id, target_node_id, position, include_subtree);
     }
 
-    if (moved) {
-        sync_flat_tab_order();
-        schedule_persist();
-        refresh_view();
-    }
+    if (moved)
+        structure_changed();
     return moved;
 }
 
@@ -879,7 +857,7 @@ void TreeTabController::sync_flat_tab_order()
     }
 }
 
-void TreeTabController::reconcile_model_with_window()
+Vector<Tab*> TreeTabController::unpinned_tabs() const
 {
     Vector<Tab*> unpinned;
     auto pinned_count = m_window.pinned_tab_count();
@@ -891,7 +869,20 @@ void TreeTabController::reconcile_model_with_window()
                 unpinned.append(tab);
         }
     }
-    m_model.reconcile_with_unpinned_tabs(unpinned);
+    return unpinned;
+}
+
+void TreeTabController::reconcile_model_with_window()
+{
+    m_model.reconcile_with_unpinned_tabs(unpinned_tabs());
+}
+
+// After the tree's shape changes: the strip follows it, it's saved soon, and the sidebar redraws.
+void TreeTabController::structure_changed()
+{
+    sync_flat_tab_order();
+    schedule_persist();
+    refresh_view();
 }
 
 void TreeTabController::schedule_persist()

@@ -126,11 +126,7 @@ void WorkspacePicker::build_presets_page()
     for (auto const& preset : Workspaces::PRESETS) {
         auto* tile = add_tile(to_qstring(preset.name), index++);
         QObject::connect(tile, &QToolButton::clicked, this, [this, &preset] {
-            auto accept = AK::move(on_accept);
-            close();
-            if (accept)
-                accept({ .name = std::string(preset.name), .icon = Workspaces::icon_for_glyph(preset.glyph), .tint = preset.tint });
-            on_accept = AK::move(accept);
+            close_and_accept({ .name = std::string(preset.name), .icon = Workspaces::icon_for_glyph(preset.glyph), .tint = preset.tint });
         });
         m_preset_tiles.append(tile);
     }
@@ -494,7 +490,11 @@ void WorkspacePicker::accept_editor()
     auto name = m_name_field->text().trimmed();
     if (name.isEmpty())
         return;
-    Result result { .name = to_std_string(name), .icon = m_icon, .tint = m_tint };
+    close_and_accept({ .name = to_std_string(name), .icon = m_icon, .tint = m_tint });
+}
+
+void WorkspacePicker::close_and_accept(Result result)
+{
     // NB: Closing may lead to the picker being reused, so the callback is held across it.
     auto accept = AK::move(on_accept);
     close();
