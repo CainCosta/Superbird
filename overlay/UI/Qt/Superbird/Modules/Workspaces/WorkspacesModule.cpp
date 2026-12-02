@@ -10,6 +10,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
 #include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/Confirm.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
@@ -53,11 +54,6 @@ static constexpr Array<ModuleShortcut, 13> SHORTCUTS { {
     { .command_id = "workspaces.new"sv, .title = "New workspace"sv },
     { .command_id = "workspaces.move_tab_to_next"sv, .title = "Move the current tab to the next workspace"sv },
 } };
-
-static QString to_qstring(std::string const& string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
-}
 
 namespace {
 

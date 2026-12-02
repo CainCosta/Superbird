@@ -9,6 +9,7 @@
 #include <AK/Format.h>
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/AsciiText.h>
 #include <UI/Qt/Superbird/Modules/Passwords/Core/Clock.h>
@@ -31,12 +32,6 @@ constexpr size_t MAX_BLOB_BYTES = 8 * 1024 * 1024;
 ErrorOr<String> to_ak_string(std::string_view sv)
 {
     return String::from_utf8(StringView { sv.data(), sv.size() });
-}
-
-std::string to_std_string(String const& s)
-{
-    auto v = s.bytes_as_string_view();
-    return std::string(v.characters_without_null_termination(), v.length());
 }
 
 constexpr std::string_view SETTINGS_NS = "settings";

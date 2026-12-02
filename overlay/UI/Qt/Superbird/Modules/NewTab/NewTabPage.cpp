@@ -18,6 +18,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/SessionStore.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModel.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabModule.h>
@@ -42,11 +43,6 @@ static constexpr size_t REMOTE_SUGGESTION_LIMIT = 6;
 static constexpr size_t LOCAL_SUGGESTION_LIMIT = 4;
 static constexpr size_t MAXIMUM_QUERY_LENGTH = 1024;
 static constexpr size_t MAXIMUM_PINNED_SITES = NewTab::MAXIMUM_TILES;
-
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
-}
 
 static String to_string(std::string const& text)
 {

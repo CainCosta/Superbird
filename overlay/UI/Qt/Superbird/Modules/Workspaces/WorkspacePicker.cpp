@@ -6,6 +6,7 @@
 
 #include <AK/Function.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceGlyphs.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspacePicker.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspacePresets.h>
@@ -38,17 +39,6 @@ static constexpr int TINT_CHOICE_SIZE = 26;
 static constexpr int PREVIEW_SIZE = 36;
 static constexpr int LETTER_ICON_ID = 0;
 static constexpr int ACCENT_TINT_ID = 0;
-
-static QString to_qstring(std::string_view string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
-}
-
-static std::string to_std_string(QString const& string)
-{
-    auto utf8 = string.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
-}
 
 // An icon painted at each of the device pixel ratios the chrome's icons come in.
 static QIcon paint_icon(int size, Function<void(QPainter&, QRectF const&)> const& paint)

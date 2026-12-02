@@ -8,6 +8,7 @@
 #include <AK/Format.h>
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/NewTab/NewTabStore.h>
 
@@ -17,11 +18,6 @@ namespace Superbird {
 
 static constexpr auto NEW_TAB_STORE_NAME = "NewTab"sv;
 static constexpr size_t MAXIMUM_SITE_BYTES = 512;
-
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
-}
 
 // For a statement that takes no parameters.
 static constexpr auto bind_nothing = [](auto&) -> ErrorOr<void> { return {}; };

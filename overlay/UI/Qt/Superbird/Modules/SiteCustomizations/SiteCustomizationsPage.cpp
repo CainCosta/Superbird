@@ -11,6 +11,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h>
@@ -37,11 +38,6 @@ namespace Sc = Web::Superbird::SiteCustomization;
 static String to_string(std::string const& text)
 {
     return String::from_utf8_with_replacement_character(StringView { text.data(), text.size() });
-}
-
-static std::string to_std_string(StringView text)
-{
-    return std::string(text.characters_without_null_termination(), text.length());
 }
 
 static Optional<String> string_field(JsonValue const& data, StringView key)

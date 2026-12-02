@@ -8,6 +8,7 @@
 #include <AK/Format.h>
 #include <AK/OwnPtr.h>
 #include <LibDatabase/ResultRow.h>
+#include <UI/Qt/Superbird/Core/StdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Workspaces/WorkspaceStore.h>
 
@@ -103,12 +104,6 @@ WorkspaceStore& WorkspaceStore::the(bool is_private)
         }
     }
     return *persistent;
-}
-
-static std::string to_std_string(String const& string)
-{
-    auto view = string.bytes_as_string_view();
-    return std::string(view.characters_without_null_termination(), view.length());
 }
 
 static ErrorOr<String> to_ak_string(std::string const& string)

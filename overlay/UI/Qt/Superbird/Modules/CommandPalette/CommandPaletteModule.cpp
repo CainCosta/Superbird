@@ -14,6 +14,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/CommandPalette/CommandPaletteModule.h>
 #include <UI/Qt/Superbird/Modules/CommandPalette/CommandPalettePopover.h>
@@ -31,27 +32,6 @@ namespace Superbird {
 
 static constexpr size_t RESULT_LIMIT = 60;
 static constexpr size_t HISTORY_LIMIT = 12;
-
-static std::string to_std_string(QString const& string)
-{
-    auto utf8 = string.toUtf8();
-    return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
-}
-
-static std::string to_std_string(StringView view)
-{
-    return std::string(view.characters_without_null_termination(), view.length());
-}
-
-static std::string to_std_string(String const& string)
-{
-    return to_std_string(string.bytes_as_string_view());
-}
-
-static QString to_qstring(std::string const& string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
-}
 
 static QIcon muted_icon(Ladybird::ChromeIcon icon)
 {

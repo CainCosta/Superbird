@@ -12,6 +12,7 @@
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
+#include <UI/Qt/Superbird/Core/QtStdString.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/Glance/GlanceModule.h>
 #include <UI/Qt/Superbird/Modules/Glance/GlanceOverlay.h>
@@ -23,19 +24,9 @@
 
 namespace Superbird {
 
-static std::string to_std_string(ByteString const& string)
-{
-    return std::string(string.characters(), string.length());
-}
-
 static std::string to_std_string(URL::URL const& url)
 {
     return to_std_string(url.to_byte_string());
-}
-
-static QString to_qstring(std::string const& string)
-{
-    return QString::fromUtf8(string.data(), static_cast<qsizetype>(string.size()));
 }
 
 namespace {
