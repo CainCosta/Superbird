@@ -1377,6 +1377,8 @@ private:
         auto can_load = m_client->state() != AcpClient::State::Ready || m_client->can_load_sessions();
         if (auto earlier = conversation.kept ? earlier_chat(key) : std::nullopt; earlier && can_load) {
             setup.load_id = earlier->session_id;
+            // NB: Turns kept from an earlier try that did not finish come back first, so none are lost.
+            restore_before_load(conversation);
             // NB: The agent tells the turns again; those shown come back if it cannot.
             conversation.loading = true;
             conversation.before_load = std::move(conversation.turns);
@@ -2115,7 +2117,30 @@ private:
 
     void on_problem(std::string const& key, std::string const& problem) override
     {
+        // NB: A conversation the agent let go as it opened shows its earlier turns again, and what waited for it goes
+        //     back to its box, as it will not be sent; the next message opens it again.
+        if (!key.empty() && m_client && m_client->session_state(key) == AcpClient::SessionState::Closed) {
+            if (auto it = m_conversations.find(key); it != m_conversations.end()) {
+                auto& conversation = it->second;
+                if (conversation.loading) {
+                    conversation.loading = false;
+                    restore_before_load(conversation);
+                }
+                if (!conversation.queued.isEmpty()) {
+                    if (key == shown_key()) {
+                        give_back_waiting(conversation);
+                    } else {
+                        auto text = conversation.queued.join("\n\n");
+                        drop_waiting_turn(conversation);
+                        conversation.draft = conversation.draft.trimmed().isEmpty() ? text : text + "\n\n" + conversation.draft;
+                    }
+                }
+                let_go_of_site(key);
+            }
+        }
         add_line(key.empty() ? shown_key() : key, QString::fromStdString(problem), false);
+        if (key == shown_key())
+            refresh();
     }
 
     AcpAgent const& m_agent;
