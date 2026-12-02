@@ -113,6 +113,18 @@ public:
     void install_current_page();
     Ladybird::Tab* current_web_tab() const;
 
+    // The themes and scripts that run on the current tab's page in this window: none while the module is off or the tab
+    // is not a web page, and in a private window only what private windows may use.
+    struct Running {
+        int themes { 0 };
+        int scripts { 0 };
+        bool is_empty() const { return themes == 0 && scripts == 0; }
+    };
+    Running running_on_current_page() const;
+    // Called whenever that may have changed: another tab, a page starting or finishing loading, a change to the items,
+    // the module or its settings. The AI button lights up by it.
+    Function<void()> on_running_changed;
+
 private:
     struct TabState {
         AK_ALLOC_WITH_KMALLOC;

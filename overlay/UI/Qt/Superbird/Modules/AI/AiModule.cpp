@@ -18,6 +18,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
 #if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+#    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #    include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #endif
 #include <UI/Qt/Tab.h>
@@ -165,6 +166,11 @@ AiModule::AiModule(Ladybird::BrowserWindow& window)
 
 AiModule::~AiModule()
 {
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    // NB: Themes and Scripts was made first, so it is still here, and must not call back into a module that is gone.
+    if (m_site_customizations)
+        m_site_customizations->on_running_changed = nullptr;
+#endif
     remove_pane();
     // NB: The button goes first, so that it never shows an action that is gone. Both go right away: a deferred delete
     //     from a settings change would wait for an event loop level that never comes.
@@ -175,6 +181,7 @@ AiModule::~AiModule()
 
 void AiModule::on_enabled_changed(bool enabled)
 {
+    follow_site_customizations();
     // The pane's agents end with it.
     if (!enabled)
         remove_pane();
@@ -184,6 +191,7 @@ void AiModule::on_enabled_changed(bool enabled)
 
 void AiModule::on_settings_changed()
 {
+    follow_site_customizations();
     // NB: The tooltip names the shortcut, which can be changed in the settings.
     update_pane_button();
     if (m_pane)
@@ -282,10 +290,49 @@ void AiModule::on_tab_added(Ladybird::Tab& tab)
         AiService::the().note_opener(tab, *opener, person_tab);
 }
 
+void AiModule::on_active_tab_changed(Ladybird::Tab*)
+{
+    // NB: Themes and Scripts tells of the new tab itself once followed; this covers the first tab, which comes before.
+    follow_site_customizations();
+    update_pane_look();
+}
+
+void AiModule::follow_site_customizations()
+{
+    if (m_follows_site_customizations)
+        return;
+    m_follows_site_customizations = true;
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    m_site_customizations = static_cast<SiteCustomizationsModule*>(m_window.superbird().module(SiteCustomizationsModule::MODULE_ID));
+    if (m_site_customizations)
+        m_site_customizations->on_running_changed = [this] { update_pane_look(); };
+#endif
+}
+
+void AiModule::update_pane_look()
+{
+    if (!m_pane_action)
+        return;
+    QString running;
+#if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
+    if (m_site_customizations) {
+        auto counts = m_site_customizations->running_on_current_page();
+        running = describe_running(counts.themes, counts.scripts);
+    }
+#endif
+    // NB: The icon only, so a checked button (the pane open) keeps its checked look and still shows the color.
+    auto color = running.isEmpty() ? Ladybird::Theme::chrome(m_window).icon : Ladybird::Theme::accent();
+    m_pane_action->setIcon(create_brain_icon(color, Ladybird::TOOLBAR_ICON_SIZE));
+
+    auto tip = running.isEmpty() ? QStringLiteral("Show or hide the AI pane") : QString("AI · %1 running here").arg(running);
+    if (auto shortcut = WindowHost::shortcut_text(PANE_ACTION_ID); !shortcut.isEmpty())
+        tip += QString("  %1").arg(shortcut);
+    m_pane_action->setToolTip(tip);
+}
+
 void AiModule::on_chrome_style_changed()
 {
-    if (m_pane_action)
-        m_pane_action->setIcon(create_brain_icon(Ladybird::Theme::chrome(m_window).icon, Ladybird::TOOLBAR_ICON_SIZE));
+    update_pane_look();
     // NB: The pane takes the appearance, color theme and contrast of the chrome, as the toolbar does.
     if (m_pane)
         static_cast<AcpPane*>(m_pane.data())->restyle();
@@ -317,8 +364,7 @@ void AiModule::update_pane_button()
         m_pane_action->setVisible(wanted);
         m_pane_button = &m_window.toolbar().add_module_button(*m_pane_action);
     }
-    auto shortcut = WindowHost::shortcut_text(PANE_ACTION_ID);
-    m_pane_action->setToolTip(shortcut.isEmpty() ? QStringLiteral("Show or hide the AI pane") : QString("Show or hide the AI pane  %1").arg(shortcut));
+    update_pane_look();
     m_pane_action->setChecked(pane_is_shown());
     m_pane_action->setVisible(wanted);
     if (m_pane_button)

@@ -64,6 +64,16 @@ static QLabel* create_detail(QWidget& parent, QString const& text = {})
 }
 
 // Whether an item runs in the page's window: a private window never runs scripts, and runs themes only when asked to.
+QString describe_running(int themes, int scripts)
+{
+    QStringList parts;
+    if (themes)
+        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
+    if (scripts)
+        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
+    return parts.join(" and ");
+}
+
 static bool runs_in_window(Item const& item, SiteCustomizationsSite const& page)
 {
     return !page.is_private || (item.kind == Kind::Theme && page.themes_in_private_windows);
@@ -148,12 +158,8 @@ void SiteCustomizationsList::refresh()
         if (item->enabled && runs_in_window(*item, m_site))
             (item->kind == Kind::Theme ? themes : scripts)++;
     }
-    QStringList parts;
-    if (themes)
-        parts << QString("%1 theme%2").arg(themes).arg(themes == 1 ? "" : "s");
-    if (scripts)
-        parts << QString("%1 script%2").arg(scripts).arg(scripts == 1 ? "" : "s");
-    m_summary = parts.isEmpty() ? QStringLiteral("Nothing runs on this site.") : QString("Running here: %1").arg(parts.join(" and "));
+    auto running = describe_running(themes, scripts);
+    m_summary = running.isEmpty() ? QStringLiteral("Nothing runs on this site.") : QString("Running here: %1").arg(running);
 
     if (items.empty()) {
         add_detail("No themes or scripts for this site yet.", 6);
