@@ -303,6 +303,48 @@ void test_new_session_keeps_out_the_folders_settings()
     EXPECT(options->boolean_at("allowDangerouslySkipPermissions") == false);
 }
 
+// The model and effort picked in Settings start the session, and a change goes to the running session.
+void test_model_and_effort_go_to_the_session()
+{
+    Harness h;
+    h.client.set_config_values({ { "model", "claude-sonnet-5-5" }, { "effort", "medium" } });
+    h.client.start("/p", browser_server());
+    h.reply(h.last_id(), R"({"protocolVersion":1})");
+    EXPECT(h.last().string_at("method") == "session/new");
+    auto const* options = h.last().find("params")->find("configOptions");
+    EXPECT(options && options->items().size() == 2);
+    EXPECT(options->items()[0].string_at("configId") == "model");
+    EXPECT(options->items()[0].string_at("value") == "claude-sonnet-5-5");
+    EXPECT(options->items()[1].string_at("configId") == "effort");
+    EXPECT(options->items()[1].string_at("value") == "medium");
+    h.reply(h.last_id(), R"({"sessionId":"s1"})");
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+
+    // Only the value that changed is sent.
+    auto sent = h.sent.size();
+    h.client.update_config_values({ { "model", "claude-sonnet-5-5" }, { "effort", "high" } });
+    EXPECT(h.sent.size() == sent + 1);
+    EXPECT(h.last().string_at("method") == "session/set_config_option");
+    auto const* params = h.last().find("params");
+    EXPECT(params->string_at("sessionId") == "s1");
+    EXPECT(params->string_at("configId") == "effort");
+    EXPECT(params->string_at("value") == "high");
+    // A value the agent refuses is a note; the conversation goes on.
+    h.reply_error(h.last_id(), -32602, "Invalid value");
+    EXPECT(h.events.problems.size() == 1);
+    EXPECT(h.client.state() == AcpClient::State::Ready);
+
+    // No values, no configOptions: the agent keeps its own.
+    Harness plain;
+    plain.client.start("/p", browser_server());
+    plain.reply(plain.last_id(), R"({"protocolVersion":1})");
+    EXPECT(plain.last().find("params")->find("configOptions") == nullptr);
+
+    EXPECT(find_acp_agent("claude-code")->effort_config_id == "effort");
+    EXPECT(find_acp_agent("codex")->effort_config_id == "reasoning_effort");
+    EXPECT(find_acp_agent("codex")->model_config_id == "model");
+}
+
 // A second question while the first waits is shown after it, and both are answered.
 void test_questions_wait_their_turn()
 {
@@ -649,6 +691,7 @@ int main()
     test_prefers_the_mode_that_asks();
     test_the_adapter_ending_fails_the_conversation();
     test_new_session_keeps_out_the_folders_settings();
+    test_model_and_effort_go_to_the_session();
     test_questions_wait_their_turn();
     test_question_shows_the_whole_command();
     test_terminal_sign_in_and_retry();

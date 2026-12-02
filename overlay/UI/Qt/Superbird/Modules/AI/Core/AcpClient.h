@@ -26,6 +26,17 @@ struct AcpAgent {
     std::string_view name;
     // The npm package of the adapter, pinned to a version, which npx fetches the first time.
     std::string_view package;
+    // The ids of the adapter's session config options for the model and for how hard it thinks.
+    std::string_view model_config_id;
+    std::string_view effort_config_id;
+};
+
+// A value for one of a session's config options (the model, the effort), by the option's id.
+struct AcpConfigValue {
+    std::string id;
+    std::string value;
+
+    bool operator==(AcpConfigValue const&) const = default;
 };
 
 std::vector<AcpAgent> const& acp_agents();
@@ -114,6 +125,14 @@ public:
     void set_runs_freely(bool runs_freely) { m_runs_freely = runs_freely; }
     bool runs_freely() const { return m_runs_freely; }
 
+    // The model and effort the session starts with, in order (the model first, as it decides which efforts there are).
+    // An option left out keeps the agent's own default. An agent that does not offer a value goes on with its own.
+    void set_config_values(std::vector<AcpConfigValue> values) { m_config = std::move(values); }
+    std::vector<AcpConfigValue> const& config_values() const { return m_config; }
+    // Changes the values while the session runs: each one that changed is sent to the agent. Before the session is
+    // made, they are what it starts with.
+    void update_config_values(std::vector<AcpConfigValue>);
+
     // Starts the conversation: the agent works in `folder` and reaches the browser through the MCP servers listed.
     void start(std::string folder, Json mcp_servers);
     void receive_line(std::string_view);
@@ -132,13 +151,14 @@ public:
     bool is_asking() const { return !m_permissions.empty(); }
 
 private:
-    enum class Pending : uint8_t { Initialize, NewSession, SignIn, SetMode, ModeBack, Prompt };
+    enum class Pending : uint8_t { Initialize, NewSession, SignIn, SetMode, ModeBack, SetConfig, Prompt };
 
     int64_t request(std::string method, Json params, Pending);
     void notify(std::string method, Json params);
     void respond(Json const& id, Json result);
     void respond_error(Json const& id, int64_t code, std::string message);
     void request_mode(std::string mode_id, Pending);
+    void request_config(AcpConfigValue const&);
     void send(Json const& message);
     void set_state(State);
     void fail(std::string);
@@ -163,6 +183,7 @@ private:
     // The mode that asks first, which the session is kept in unless the agent runs freely.
     std::string m_safe_mode;
     bool m_runs_freely { false };
+    std::vector<AcpConfigValue> m_config;
     // The MCP server each tool call of the turn uses, by its id, for a question that names only the call.
     std::map<std::string, std::string> m_tool_servers;
     std::vector<AcpAuthMethod> m_auth_methods;

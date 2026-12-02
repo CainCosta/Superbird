@@ -13,6 +13,8 @@
 #include <UI/Qt/Superbird/Modules/AI/OrbWidget.h>
 #include <UI/Qt/Theme.h>
 
+#include <algorithm>
+
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -541,10 +543,20 @@ public:
     }
 
     // The AI folder or whether agents run commands without asking changed in Settings: an agent works in one folder, and
-    // in one mode, for its whole session, so a running one starts again with the next message.
+    // in one mode, for its whole session, so a running one starts again with the next message. A new model or effort
+    // goes to the running session as it is; one handed back to the agent's own default needs a new session too, as a
+    // session cannot be told "your default".
     void settings_changed()
     {
-        if (m_client && (m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
+        auto config = AiModule::agent_config_values(m_agent);
+        bool config_dropped = false;
+        if (m_client) {
+            for (auto const& running : m_client->config_values()) {
+                if (std::none_of(config.begin(), config.end(), [&](auto const& value) { return value.id == running.id; }))
+                    config_dropped = true;
+            }
+        }
+        if (m_client && (config_dropped || m_running_folder != AiModule::ai_folder() || m_client->runs_freely() != AiModule::agents_run_freely())) {
             // NB: What waited to be sent goes back in the box, to be sent to the agent that starts next.
             auto waiting = m_queued;
             if (!waiting.isEmpty())
@@ -556,6 +568,8 @@ public:
                 m_input->setPlainText(waiting.join("\n\n"));
             }
             note(QString("Settings changed. %1 starts again with your next message.").arg(agent_name()));
+        } else if (m_client && config != m_client->config_values()) {
+            m_client->update_config_values(std::move(config));
         }
         refresh();
     }
@@ -977,6 +991,7 @@ private:
         }));
         // NB: Not a child of the page: an ended agent is left to quit, and its process is deleted when it has.
         m_client->set_runs_freely(AiModule::agents_run_freely());
+        m_client->set_config_values(AiModule::agent_config_values(m_agent));
         m_process = new QProcess;
         auto arguments = acp_launch_arguments(m_agent);
         // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,

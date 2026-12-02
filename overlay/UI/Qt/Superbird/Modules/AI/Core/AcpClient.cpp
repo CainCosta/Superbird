@@ -22,8 +22,8 @@ static constexpr size_t MAX_DETAIL = 64 * 1024;
 std::vector<AcpAgent> const& acp_agents()
 {
     static std::vector<AcpAgent> const agents {
-        { "claude-code", "Claude Code", "@agentclientprotocol/claude-agent-acp@0.113.0" },
-        { "codex", "Codex", "@agentclientprotocol/codex-acp@2.12.1" },
+        { "claude-code", "Claude Code", "@agentclientprotocol/claude-agent-acp@0.113.0", "model", "effort" },
+        { "codex", "Codex", "@agentclientprotocol/codex-acp@2.12.1", "model", "reasoning_effort" },
     };
     return agents;
 }
@@ -98,6 +98,27 @@ void AcpClient::request_mode(std::string mode_id, Pending kind)
     request("session/set_mode", std::move(params), kind);
 }
 
+void AcpClient::request_config(AcpConfigValue const& value)
+{
+    auto params = Json::object();
+    params.set("sessionId", Json::string(m_session_id));
+    params.set("configId", Json::string(value.id));
+    params.set("value", Json::string(value.value));
+    request("session/set_config_option", std::move(params), Pending::SetConfig);
+}
+
+void AcpClient::update_config_values(std::vector<AcpConfigValue> values)
+{
+    // NB: Only once the session is made; before, they go with session/new.
+    if (!m_session_id.empty() && (m_state == State::Ready || m_state == State::Working)) {
+        for (auto const& value : values) {
+            if (std::find(m_config.begin(), m_config.end(), value) == m_config.end())
+                request_config(value);
+        }
+    }
+    m_config = std::move(values);
+}
+
 // The answer to a permission request: the option picked, or a cancellation for no option.
 static Json permission_outcome(std::string const& option_id)
 {
@@ -157,6 +178,18 @@ void AcpClient::create_session()
     auto meta = Json::object();
     meta.set("claudeCode", std::move(claude_code));
     params.set("_meta", std::move(meta));
+    // NB: The model and effort picked in Settings, as the session's first config values. An agent that does not know
+    //     a value skips it and keeps its own.
+    if (!m_config.empty()) {
+        auto values = Json::array();
+        for (auto const& value : m_config) {
+            auto entry = Json::object();
+            entry.set("configId", Json::string(value.id));
+            entry.set("value", Json::string(value.value));
+            values.append(std::move(entry));
+        }
+        params.set("configOptions", std::move(values));
+    }
     request("session/new", std::move(params), Pending::NewSession);
 }
 
@@ -391,6 +424,11 @@ void AcpClient::handle_response(Pending kind, Json const& message)
         set_state(State::Ready);
         return;
     }
+    case Pending::SetConfig:
+        // NB: A model or effort the agent does not offer leaves it on the one it had; the person is told why.
+        if (error)
+            m_events.on_problem("The agent kept its model or effort: " + error_text(message));
+        return;
     case Pending::ModeBack:
         if (error)
             fail("The agent did not go back to the mode that asks before commands, so it was stopped.");
