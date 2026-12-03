@@ -116,4 +116,30 @@ Add `[skip ci]` to a commit message to skip it.
 - `scripts/build.sh` reuses upstream's `Meta/ladybird.py` configure/dependency logic and seeds Superbird
   defaults on first configure: update checks + Sparkle off, upstream test binaries off (`BUILD_TESTING=OFF`).
 - ccache is used automatically; vcpkg binary cache lives in `upstream/Build/caches/`.
+- If you build in more than one checkout, let ccache share work between them. Each checkout has its own
+  absolute path, and by default ccache hashes it in, so a new checkout gets almost no cache hits:
+
+  ```sh
+  ccache --set-config base_dir="$HOME"      # any folder that contains all your checkouts
+  ccache --set-config hash_dir=false
+  ```
+
+  The catch: a cached object's debug info and `__FILE__` strings can point at the checkout that compiled it first.
+- `make apply` (and the automatic re-apply when `patches/` changes) keeps the old timestamps on patched files
+  that come out byte-identical (`scripts/preserve-mtimes.py`), so only files a patch change really touched rebuild.
 - `make clean` wipes the build dir for the current preset; dependencies rebuild from the vcpkg cache.
+
+## Working on several branches at once
+
+Each git worktree has its own `upstream/Build/`, so a fresh worktree per branch means a cold build every time.
+Reuse a few build slots instead:
+
+```sh
+path="$(./scripts/slot.sh acquire my-branch)"   # claims a free slot and checks out my-branch there
+make -C "$path" run                             # incremental: the slot keeps its build dir
+./scripts/slot.sh release "$path"               # when done (claims also expire after 12h)
+./scripts/slot.sh list
+```
+
+Slots live next to the main checkout as `Superbird-slot-1..4` (`SUPERBIRD_SLOTS` to change). A slot already on
+the requested branch is preferred, and a slot with uncommitted changes is never switched.
