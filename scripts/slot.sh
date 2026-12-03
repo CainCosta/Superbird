@@ -71,38 +71,89 @@ cmd_list() {
     done
 }
 
-cmd_acquire() {
-    local branch="${1:-}" owner="${2:-${USER:-unknown}-$$}" n pick="" path
-    [[ -n "$branch" ]] || usage
-
-    # Prefer a free slot already on this branch, then any free slot that exists, then a new one.
-    for (( n = 1; n <= SLOTS; n++ )); do
-        if ! is_held "$n" "$owner" && [[ "$(slot_branch "$n")" == "$branch" ]]; then pick="$n"; break; fi
+# Serialize slot selection and claiming across processes. mkdir is atomic; a mutex older than a
+# minute is left over from a killed process and is broken.
+take_mutex() {
+    local mutex="$LOCK_DIR/.mutex" tries=0
+    until mkdir "$mutex" 2>/dev/null; do
+        if [[ -d "$mutex" ]] && (( $(date +%s) - $(file_mtime "$mutex") > 60 )); then
+            rmdir "$mutex" 2>/dev/null || true
+            continue
+        fi
+        (( ++tries > 600 )) && { echo "[superbird] Timed out waiting for $mutex." >&2; exit 1; }
+        sleep 0.1
     done
-    if [[ -z "$pick" ]]; then
-        for (( n = 1; n <= SLOTS; n++ )); do
-            if ! is_held "$n" "$owner" && [[ -d "$(slot_path "$n")" ]]; then pick="$n"; break; fi
-        done
-    fi
-    if [[ -z "$pick" ]]; then
-        for (( n = 1; n <= SLOTS; n++ )); do
-            if ! is_held "$n" "$owner"; then pick="$n"; break; fi
-        done
-    fi
-    if [[ -z "$pick" ]]; then
-        echo "[superbird] All $SLOTS slots are busy:" >&2
-        cmd_list >&2
-        echo "  Wait for one, or raise SUPERBIRD_SLOTS." >&2
+}
+drop_mutex() { rmdir "$LOCK_DIR/.mutex" 2>/dev/null || true; }
+
+# 0 if slot $1's checkout or its upstream/ has local changes.
+slot_dirty() {
+    local path
+    path="$(slot_path "$1")"
+    [[ -d "$path" ]] || return 1
+    [[ -n "$(git -C "$path" status --porcelain --ignore-submodules=all 2>/dev/null)" ]] && return 0
+    [[ -e "$path/upstream/.git" && -n "$(git -C "$path/upstream" status --porcelain --untracked-files=no 2>/dev/null)" ]]
+}
+
+CLAIM_SLOT=""
+CLAIM_TOKEN=""
+# Remove our claim, but only while it is still ours.
+drop_claim() {
+    local lock
+    [[ -n "$CLAIM_SLOT" ]] || return 0
+    lock="$(lock_file "$CLAIM_SLOT")"
+    if [[ -f "$lock" && "$(sed -n 3p "$lock")" == "$CLAIM_TOKEN" ]]; then rm -f "$lock"; fi
+    CLAIM_SLOT=""
+}
+
+cmd_acquire() {
+    local branch="${1:-}" owner="${2:-${USER:-unknown}-$$}" n pick="" path start other pin
+    [[ -n "$branch" ]] || usage
+    if [[ "$branch" == -* ]] || ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+        echo "[superbird] '$branch' is not a valid branch name." >&2
         exit 1
     fi
 
-    printf '%s\n%s\n' "$owner" "$(date '+%Y-%m-%d %H:%M')" > "$(lock_file "$pick")"
-    trap 'rm -f "$(lock_file "$pick")"' ERR
+    other="$(git -C "$MAIN_ROOT" worktree list --porcelain | awk -v ref="branch refs/heads/$branch" -v prefix="worktree $SLOT_PARENT/$SLOT_PREFIX" \
+        '/^worktree /{wt=$0} $0==ref && index(wt, prefix)!=1 {sub(/^worktree /,"",wt); print wt}')"
+    if [[ -n "$other" ]]; then
+        echo "[superbird] '$branch' is already checked out in $other; build there instead." >&2
+        exit 1
+    fi
+
+    # Prefer a free slot already on this branch, then any free clean slot that exists, then a new one.
+    take_mutex
+    trap 'drop_mutex' EXIT
+    for (( n = 1; n <= SLOTS; n++ )); do
+        if ! is_held "$n" "$owner" && [[ "$(slot_branch "$n")" == "$branch" ]] && ! slot_dirty "$n"; then pick="$n"; break; fi
+    done
+    if [[ -z "$pick" ]]; then
+        for (( n = 1; n <= SLOTS; n++ )); do
+            if ! is_held "$n" "$owner" && [[ -d "$(slot_path "$n")" ]] && ! slot_dirty "$n"; then pick="$n"; break; fi
+        done
+    fi
+    if [[ -z "$pick" ]]; then
+        for (( n = 1; n <= SLOTS; n++ )); do
+            if ! is_held "$n" "$owner" && [[ ! -d "$(slot_path "$n")" ]]; then pick="$n"; break; fi
+        done
+    fi
+    if [[ -z "$pick" ]]; then
+        drop_mutex
+        echo "[superbird] No free clean slot out of $SLOTS:" >&2
+        cmd_list >&2
+        echo "  Wait for one, release one, or raise SUPERBIRD_SLOTS." >&2
+        exit 1
+    fi
+    CLAIM_SLOT="$pick"
+    CLAIM_TOKEN="$$-$RANDOM-$(date +%s)"
+    printf '%s\n%s\n%s\n' "$owner" "$(date '+%Y-%m-%d %H:%M')" "$CLAIM_TOKEN" > "$(lock_file "$pick")"
+    drop_mutex
+    trap 'drop_claim' EXIT
     path="$(slot_path "$pick")"
 
     git -C "$MAIN_ROOT" fetch -q origin main
-    if git -C "$MAIN_ROOT" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-        git -C "$MAIN_ROOT" fetch -q origin "$branch"
+    if git -C "$MAIN_ROOT" ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
+        git -C "$MAIN_ROOT" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch"
         start="origin/$branch"
     else
         start="origin/main"
@@ -111,28 +162,22 @@ cmd_acquire() {
     if [[ ! -d "$path" ]]; then
         echo "[superbird] Creating slot $pick at $path..." >&2
         git -C "$MAIN_ROOT" worktree add -q --detach "$path" "$start" >&2
+    fi
+    if [[ ! -e "$path/upstream/.git" ]]; then
         git -C "$path" submodule update --init --depth 1 >&2
     fi
 
-    if [[ -n "$(git -C "$path" status --porcelain --ignore-submodules=all)" ]]; then
-        rm -f "$(lock_file "$pick")"
-        echo "[superbird] Slot $pick ($path) has uncommitted changes; not switching it." >&2
-        git -C "$path" status --short --ignore-submodules=all >&2
-        exit 1
+    if [[ "$(slot_branch "$pick")" != "$branch" ]]; then
+        if git -C "$path" show-ref --verify -q "refs/heads/$branch"; then
+            # Keep the local branch as it is: it may hold commits that aren't pushed.
+            git -C "$path" checkout -q "$branch" >&2
+        else
+            git -C "$path" checkout -q -b "$branch" "$start" >&2
+        fi
     fi
-
-    other="$(git -C "$MAIN_ROOT" worktree list --porcelain | awk -v ref="branch refs/heads/$branch" -v me="worktree $path" \
-        '/^worktree /{wt=$0} $0==ref && wt!=me {sub(/^worktree /,"",wt); print wt}')"
-    if [[ -n "$other" ]]; then
-        rm -f "$(lock_file "$pick")"
-        echo "[superbird] '$branch' is already checked out in $other; build there instead." >&2
+    if [[ "$start" == "origin/$branch" ]] && ! git -C "$path" merge -q --ff-only "$start" >&2; then
+        echo "[superbird] Local '$branch' and $start have diverged; slot $pick is on the local branch." >&2
         exit 1
-    fi
-
-    if [[ "$(slot_branch "$pick")" == "$branch" ]]; then
-        git -C "$path" merge -q --ff-only "$start" >&2 2>/dev/null || true
-    else
-        git -C "$path" checkout -q -B "$branch" "$start" >&2
     fi
     # The pinned upstream commit may differ between branches.
     pin="$(git -C "$path" ls-tree HEAD upstream | awk '{print $3}')"
@@ -140,7 +185,7 @@ cmd_acquire() {
         git -C "$path/upstream" fetch -q --depth 1 origin "$pin" >&2
     fi
 
-    trap - ERR
+    trap - EXIT
     echo "[superbird] Slot $pick ready on '$branch' for $owner. Build with: make -C $path build" >&2
     echo "$path"
 }

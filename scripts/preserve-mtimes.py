@@ -29,6 +29,12 @@ def git(upstream, *args):
     ).stdout
 
 
+def git_input(upstream, stdin, *args):
+    return subprocess.run(
+        ["git", "-C", upstream, *args], input=stdin.encode(), check=True, capture_output=True
+    ).stdout
+
+
 def changed_paths(upstream, a, b):
     out = git(upstream, "diff", "--no-renames", "--name-only", "-z", a, b)
     return {p.decode() for p in out.split(b"\0") if p}
@@ -74,13 +80,33 @@ def restore(upstream, state_file):
         changed = changed_paths(upstream, state["old_head"], new_head)
     except subprocess.CalledProcessError:
         return
+    candidates = [
+        rel
+        for rel in state["mtimes"]
+        if rel not in changed and os.path.isfile(os.path.join(upstream, rel))
+        and not os.path.islink(os.path.join(upstream, rel))
+    ]
+    if not candidates:
+        return
+    # Only trust files whose bytes on disk are exactly what git has at HEAD (no assume-unchanged,
+    # smudge or line-ending surprises), so a kept timestamp never hides a real change.
+    try:
+        tree = git(upstream, "ls-tree", "-r", "-z", "HEAD")
+        on_disk = git_input(upstream, "\n".join(candidates) + "\n", "hash-object", "--no-filters", "--stdin-paths")
+    except subprocess.CalledProcessError:
+        return
+    head_blobs = {}
+    for entry in tree.split(b"\0"):
+        if entry:
+            meta, path = entry.split(b"\t", 1)
+            head_blobs[path.decode()] = meta.split()[2].decode()
+    disk_blobs = dict(zip(candidates, on_disk.decode().split()))
     kept = 0
-    for rel, (atime, mtime) in state["mtimes"].items():
-        if rel in changed:
+    for rel in candidates:
+        atime, mtime = state["mtimes"][rel]
+        if head_blobs.get(rel) is None or head_blobs.get(rel) != disk_blobs.get(rel):
             continue
         path = os.path.join(upstream, rel)
-        if not os.path.lexists(path):
-            continue
         try:
             os.utime(path, ns=(atime, mtime), follow_symlinks=False)
             kept += 1

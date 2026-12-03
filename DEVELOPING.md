@@ -124,7 +124,7 @@ Add `[skip ci]` to a commit message to skip it.
   ccache --set-config hash_dir=false
   ```
 
-  The catch: a cached object's debug info can point at the checkout that compiled it first.
+  The catch: a cached object's debug info and `__FILE__` strings can point at the checkout that compiled it first.
 - `make apply` (and the automatic re-apply when `patches/` changes) keeps the old timestamps on patched files
   that come out byte-identical (`scripts/preserve-mtimes.py`), so only files a patch change really touched rebuild.
 - `make clean` wipes the build dir for the current preset; dependencies rebuild from the vcpkg cache.
