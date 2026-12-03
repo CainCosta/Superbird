@@ -199,6 +199,8 @@ std::string settle_streaming(std::string_view markdown)
         if (line_start >= end)
             break;
         line = line.substr(0, std::min(line.size(), end - line_start));
+        // NB: A link's address ends with its line.
+        in_destination = false;
         size_t i = 0;
         if (code == 0) {
             if (auto skip = block_start_length(line)) {

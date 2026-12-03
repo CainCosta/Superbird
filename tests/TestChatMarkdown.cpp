@@ -78,6 +78,7 @@ int main()
     // Links.
     EXPECT_SETTLED("see [the docs](https://exa", "see the docs");
     EXPECT_SETTLED("see ![pic](https://exa", "see pic");
+    EXPECT_SETTLED("[a](b\nc\nd", "[a](b\nc\nd");
     EXPECT_SETTLED("[a [b](https://exa", "a b");
     EXPECT_SETTLED("see [the do", "see the do");
     EXPECT_SETTLED("see ![pic", "see pic");

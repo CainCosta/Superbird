@@ -1713,7 +1713,9 @@ private:
         // NB: The answer is Markdown, in the color of the tool lines and notes so it reads as part of the pane, a little
         //     larger. Text still arriving is settled first, so its markers don't flicker.
         if (turn && !turn->answer.trimmed().isEmpty()) {
-            auto streaming = conversation.answering >= 0 && turn == &turns[static_cast<size_t>(conversation.answering)];
+            // NB: A prompt that failed leaves its turn as the one being answered, though no more text comes.
+            auto working = m_client && m_client->session_state(shown_key()) == AcpClient::SessionState::Working;
+            auto streaming = working && conversation.answering >= 0 && turn == &turns[static_cast<size_t>(conversation.answering)];
             // NB: Text still arriving keeps its line end, which tells a line that ended from one still being written.
             auto answer = chat_markdown_html(to_std(streaming ? turn->answer : turn->answer.trimmed()), streaming, { opaque(panel.control).toStdString(), opaque(panel.separator).toStdString() });
             html += QString("<div style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:15px;\">%2</div>").arg(opaque(panel.muted), to_qt(answer));
