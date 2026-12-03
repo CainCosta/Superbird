@@ -19,6 +19,7 @@
 #include <QString>
 
 #include <LibWeb/Superbird/SiteCustomization.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModel.h>
 
 #include <string>
 #include <vector>
@@ -26,9 +27,11 @@
 class QWidget;
 
 namespace Ladybird {
+
 class BrowserWindow;
 class NotificationBar;
 class Tab;
+
 }
 
 namespace Superbird {
@@ -106,10 +109,9 @@ public:
 
     // Opens about:customizations, with a new file for the current site, or an item in the editor, if asked.
     void open_page(Optional<Draft>);
-    // The top of the AI pane: the current tab's site and its themes and scripts, kept up to date by this module. It hides
-    // itself while the module is off or the tab is not a web page. `on_new_with_ai` gets the site's host. The widget is
-    // made a child of `parent`.
-    QWidget* create_sidebar_section(QWidget& parent, Function<void(QString const& host)> on_new_with_ai);
+    // The top of the AI pane: the current tab's site's themes and scripts, kept up to date by this module. It hides itself
+    // while the module is off or the tab is not a web page. The widget is made a child of `parent`.
+    SiteCustomizationsSidebarSection* create_sidebar_section(QWidget& parent);
     void install_current_page();
     Ladybird::Tab* current_web_tab() const;
 
@@ -146,6 +148,7 @@ private:
     // `rows_changed` when the items may have changed; otherwise only a change of site makes the rows again.
     void refresh_sidebar_sections(bool rows_changed = false);
     void offer_install(TabState&, QString const& address);
+    void reload_for_script_change();
     void dismiss_bar(TabState&);
 
     Ladybird::BrowserWindow& m_window;
@@ -157,6 +160,8 @@ private:
     QPointer<Ladybird::Tab> m_favicon_tab;
     QMetaObject::Connection m_favicon_connection;
     size_t m_store_observer_id { 0 };
+    // The item deleted last from the AI pane, which its Undo puts back.
+    Optional<SiteCustomizations::Item> m_last_removed;
 };
 
 }

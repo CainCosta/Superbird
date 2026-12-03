@@ -7,21 +7,34 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/Superbird/Core/QtStdString.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
+#include <UI/Qt/Tab.h>
 #include <UI/Qt/Theme.h>
 
 #include <QApplication>
+#include <QEvent>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStackedWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 
 namespace Superbird {
 
@@ -63,6 +76,59 @@ static QLabel* create_detail(QWidget& parent, QString const& text = {})
     return label;
 }
 
+enum class SectionIcon {
+    Cog,
+    Trash,
+};
+
+// A small icon drawn on a 16-point grid in the given color, like the pane's own.
+static QIcon section_icon(SectionIcon kind, QColor const& color)
+{
+    QIcon icon;
+    for (int scale = 1; scale <= 3; ++scale) {
+        QPixmap pixmap(16 * scale, 16 * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        if (kind == SectionIcon::Cog) {
+            // Eight teeth around a ring, with a hole in the middle.
+            QPainterPath outline;
+            constexpr int teeth = 8;
+            constexpr qreal outer = 6.6, inner = 5.0, center = 8.0;
+            for (int index = 0; index < teeth * 4; ++index) {
+                auto angle = (index - 0.5) * std::numbers::pi * 2 / (teeth * 4);
+                auto radius = (index % 4 == 0 || index % 4 == 1) ? outer : inner;
+                QPointF point(center + radius * std::cos(angle), center + radius * std::sin(angle));
+                if (index == 0)
+                    outline.moveTo(point);
+                else
+                    outline.lineTo(point);
+            }
+            outline.closeSubpath();
+            painter.drawPath(outline);
+            painter.drawEllipse(QPointF(center, center), 2.0, 2.0);
+        } else {
+            // A lid with a handle, over a can with two lines.
+            painter.drawLine(QPointF(2.5, 4.5), QPointF(13.5, 4.5));
+            painter.drawPolyline(QPolygonF(QList<QPointF> { { 6, 4.5 }, { 6.5, 2.5 }, { 9.5, 2.5 }, { 10, 4.5 } }));
+            painter.drawPolyline(QPolygonF(QList<QPointF> { { 4, 4.5 }, { 4.8, 13.5 }, { 11.2, 13.5 }, { 12, 4.5 } }));
+            painter.drawLine(QPointF(6.8, 7), QPointF(7, 11));
+            painter.drawLine(QPointF(9.2, 7), QPointF(9, 11));
+        }
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
+static Ladybird::Theme::PanelColors const& panel_colors(QWidget const& widget)
+{
+    return Ladybird::Theme::panel(Ladybird::Theme::chrome_palette(widget));
+}
+
 QString describe_running(int themes, int scripts)
 {
     QStringList parts;
@@ -90,6 +156,14 @@ SiteCustomizationsList::SiteCustomizationsList(QWidget* parent)
 void SiteCustomizationsList::set_site(SiteCustomizationsSite page)
 {
     m_site = AK::move(page);
+    refresh();
+}
+
+void SiteCustomizationsList::set_managing(bool managing)
+{
+    if (managing == m_managing)
+        return;
+    m_managing = managing;
     refresh();
 }
 
@@ -223,6 +297,21 @@ void SiteCustomizationsList::refresh()
         });
         row_layout->addWidget(toggle);
 
+        if (m_managing) {
+            auto* trash = new QToolButton(row);
+            trash->setObjectName("SuperbirdAiIconButton");
+            trash->setIcon(section_icon(SectionIcon::Trash, panel_colors(*this).muted));
+            trash->setIconSize(QSize(16, 16));
+            trash->setCursor(Qt::PointingHandCursor);
+            trash->setAccessibleName(QString("Delete %1").arg(name));
+            trash->setToolTip("Delete");
+            QObject::connect(trash, &QToolButton::clicked, this, [this, id] {
+                if (on_remove)
+                    on_remove(id);
+            });
+            row_layout->addWidget(trash);
+        }
+
         m_layout->addWidget(row);
     }
     finish();
@@ -241,49 +330,76 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     outer->setSpacing(0);
 
     auto* content = new QVBoxLayout;
-    content->setContentsMargins(12, 10, 12, 6);
+    content->setContentsMargins(12, 8, 12, 6);
     content->setSpacing(2);
 
+    // One quiet row: what the section is, and the cog that opens it to the whole pane.
     auto* heading = new QHBoxLayout;
-    heading->setContentsMargins(4, 0, 0, 4);
+    heading->setContentsMargins(4, 0, 0, 2);
     heading->setSpacing(8);
-    m_favicon = new QLabel(this);
-    m_favicon->setFixedSize(16, 16);
-    m_favicon->setAlignment(Qt::AlignCenter);
-    heading->addWidget(m_favicon);
-    m_host_label = new QLabel(this);
-    m_host_label->setObjectName("SuperbirdAiSiteHost");
-    m_host_label->setTextFormat(Qt::PlainText);
-    m_host_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    heading->addWidget(m_host_label, 1);
-    auto* new_with_ai = new QPushButton("New with AI", this);
-    new_with_ai->setObjectName("SuperbirdAiSmallButton");
-    new_with_ai->setCursor(Qt::PointingHandCursor);
-    new_with_ai->setAttribute(Qt::WA_LayoutUsesWidgetRect);
-    new_with_ai->setToolTip("Ask the AI for a theme for this site");
-    QObject::connect(new_with_ai, &QPushButton::clicked, this, [this] {
-        if (on_new_with_ai)
-            on_new_with_ai(m_list->site().host);
-    });
-    heading->addWidget(new_with_ai);
-    auto* manage = create_link(*this, "Manage");
-    manage->setAccessibleName("Manage all themes and scripts");
-    manage->setToolTip("Open Themes and Scripts");
-    QObject::connect(manage, &QPushButton::clicked, this, [this] {
-        if (on_manage)
-            on_manage();
-    });
-    heading->addWidget(manage);
+    m_title = new QLabel("Themes and scripts", this);
+    m_title->setObjectName("SuperbirdAiSiteTitle");
+    m_title->setTextFormat(Qt::PlainText);
+    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    heading->addWidget(m_title, 1);
+    m_cog = new QToolButton(this);
+    m_cog->setObjectName("SuperbirdAiIconButton");
+    m_cog->setCheckable(true);
+    m_cog->setIconSize(QSize(16, 16));
+    m_cog->setCursor(Qt::PointingHandCursor);
+    m_cog->setAccessibleName("Manage themes and scripts");
+    QObject::connect(m_cog, &QToolButton::clicked, this, [this](bool checked) { set_expanded(checked); });
+    heading->addWidget(m_cog);
     content->addLayout(heading);
 
+    // What was just deleted, with a way to put it back, or why a change may not last.
+    m_notice = new QFrame(this);
+    m_notice->setObjectName("SuperbirdAiToast");
+    auto* notice_layout = new QHBoxLayout(m_notice);
+    notice_layout->setContentsMargins(10, 6, 6, 6);
+    notice_layout->setSpacing(8);
+    m_notice_text = new QLabel(m_notice);
+    m_notice_text->setTextFormat(Qt::PlainText);
+    m_notice_text->setWordWrap(true);
+    notice_layout->addWidget(m_notice_text, 1);
+    m_notice_undo = new QPushButton("Undo", m_notice);
+    m_notice_undo->setCursor(Qt::PointingHandCursor);
+    m_notice_undo->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    QObject::connect(m_notice_undo, &QPushButton::clicked, this, [this] {
+        m_notice->hide();
+        if (on_undo_remove)
+            on_undo_remove();
+    });
+    notice_layout->addWidget(m_notice_undo);
+    m_notice->hide();
+    content->addWidget(m_notice);
+    m_notice_timer = new QTimer(this);
+    m_notice_timer->setSingleShot(true);
+    QObject::connect(m_notice_timer, &QTimer::timeout, m_notice, &QWidget::hide);
+
+    m_views = new QStackedWidget(this);
+
+    // The list of the site's items.
     m_list = new SiteCustomizationsList;
     m_list->on_set_enabled = [this](int64_t id, bool enabled) {
         if (on_set_enabled)
             on_set_enabled(id, enabled);
     };
     m_list->on_edit = [this](int64_t id) {
-        if (on_edit)
-            on_edit(id);
+        // NB: The editor needs the room of the whole pane.
+        set_expanded(true);
+        open_editor(id);
+    };
+    m_list->on_remove = [this](int64_t id) {
+        if (!on_remove)
+            return;
+        auto removed = on_remove(id);
+        if (removed.name.isEmpty())
+            return;
+        auto text = QString("Deleted %1.").arg(removed.name);
+        if (!removed.warning.isEmpty())
+            text += " " + removed.warning;
+        show_notice(text, true);
     };
     m_list->on_rows_changed = [this] {
         update_header();
@@ -292,9 +408,10 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
         QTimer::singleShot(0, m_scroll, [this, position = m_scroll_position] { m_scroll->verticalScrollBar()->setValue(position); });
         // NB: The scroll area measures itself by its rows, so it and this section are measured again.
         m_scroll->updateGeometry();
+        m_views->updateGeometry();
         updateGeometry();
     };
-    m_scroll = new RowsScrollArea(this);
+    m_scroll = new RowsScrollArea;
     m_scroll->setObjectName("SuperbirdAiSiteScroll");
     // NB: A click between the rows leaves the focus where it was.
     m_scroll->setFocusPolicy(Qt::NoFocus);
@@ -302,31 +419,134 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     m_scroll->setWidgetResizable(true);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scroll->setWidget(m_list);
-    content->addWidget(m_scroll);
-    outer->addLayout(content);
+    m_views->addWidget(m_scroll);
+
+    // The editor for one item's file.
+    auto* editor_page = new QWidget;
+    // NB: Left out of the size the stack asks for, so the section, closed, stays as tall as its rows.
+    editor_page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    auto* editor_layout = new QVBoxLayout(editor_page);
+    editor_layout->setContentsMargins(4, 4, 0, 0);
+    editor_layout->setSpacing(6);
+    m_editor_title = new QLabel(editor_page);
+    m_editor_title->setObjectName("SuperbirdAiSiteEditorTitle");
+    m_editor_title->setTextFormat(Qt::PlainText);
+    m_editor_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    editor_layout->addWidget(m_editor_title);
+    m_editor = new QPlainTextEdit(editor_page);
+    m_editor->setObjectName("SuperbirdAiSiteEditor");
+    m_editor->setAccessibleName("File");
+    m_editor->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_editor->setTabStopDistance(m_editor->fontMetrics().horizontalAdvance(' ') * 4);
+    editor_layout->addWidget(m_editor, 1);
+    m_editor_note = create_detail(*editor_page);
+    m_editor_note->setWordWrap(true);
+    m_editor_note->hide();
+    editor_layout->addWidget(m_editor_note);
+    auto* editor_buttons = new QHBoxLayout;
+    editor_buttons->setSpacing(6);
+    auto* cancel = create_link(*editor_page, "Cancel");
+    cancel->setToolTip("Close without saving");
+    QObject::connect(cancel, &QPushButton::clicked, this, [this] { close_editor(); });
+    editor_buttons->addWidget(cancel);
+    editor_buttons->addStretch(1);
+    m_try = new QPushButton("Try it", editor_page);
+    m_try->setObjectName("SuperbirdAiSmallButton");
+    m_try->setCursor(Qt::PointingHandCursor);
+    m_try->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    m_try->setToolTip("Try it on the pages it names, without saving");
+    QObject::connect(m_try, &QPushButton::clicked, this, [this] {
+        if (SiteCustomizationsModule::has_trial() && SiteCustomizationsModule::trial_owner() == this)
+            stop_trying();
+        else
+            try_editor();
+    });
+    editor_buttons->addWidget(m_try);
+    m_save = new QPushButton("Save", editor_page);
+    m_save->setObjectName("SuperbirdAiSmallButton");
+    m_save->setCursor(Qt::PointingHandCursor);
+    m_save->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    m_save->setDefault(true);
+    QObject::connect(m_save, &QPushButton::clicked, this, [this] { save_editor(); });
+    editor_buttons->addWidget(m_save);
+    editor_layout->addLayout(editor_buttons);
+    m_views->addWidget(editor_page);
+
+    content->addWidget(m_views, 1);
+
+    // While the section takes the pane: the full page, for what the sidebar does not do.
+    m_footer = new QWidget(this);
+    auto* footer_layout = new QHBoxLayout(m_footer);
+    footer_layout->setContentsMargins(0, 4, 0, 4);
+    footer_layout->setSpacing(6);
+    auto* open_all = create_link(*m_footer, "All themes and scripts");
+    open_all->setToolTip("Versions, export and installing from an address are in Themes and Scripts");
+    QObject::connect(open_all, &QPushButton::clicked, this, [this] {
+        if (on_open_all)
+            on_open_all();
+    });
+    footer_layout->addWidget(open_all);
+    footer_layout->addStretch(1);
+    m_footer->hide();
+    content->addWidget(m_footer);
+    outer->addLayout(content, 1);
 
     auto* divider = new QFrame(this);
     divider->setObjectName("SuperbirdAiDivider");
     divider->setFixedHeight(1);
     outer->addWidget(divider);
+
+    update_icons();
+}
+
+SiteCustomizationsSidebarSection::~SiteCustomizationsSidebarSection()
+{
+    // NB: A file tried from here stops with the pane, as nothing is left to stop it.
+    if (SiteCustomizationsModule::has_trial() && SiteCustomizationsModule::trial_owner() == this)
+        SiteCustomizationsModule::set_trial({});
 }
 
 void SiteCustomizationsSidebarSection::set_site(SiteCustomizationsSite site, bool rows_changed)
 {
     auto const& shown = m_list->site();
     if (!rows_changed && site.url == shown.url && site.host == shown.host && site.is_private == shown.is_private && site.themes_in_private_windows == shown.themes_in_private_windows) {
-        // NB: Only the icon or the colors changed (a page's icon arrives after it loads), which the header alone shows.
         m_list->set_favicon(AK::move(site.favicon));
-        update_header();
         return;
     }
     // NB: Another site starts at the top of its list.
     m_scroll_position = site.url == m_list->site().url ? m_scroll->verticalScrollBar()->value() : 0;
     m_list->set_site(AK::move(site));
+    // NB: An item deleted elsewhere while its file is open here can no longer be saved.
+    if (m_editing && !SiteCustomizations::Store::the().model().find(m_editing))
+        set_editor_note("This item was deleted. Copy anything you want to keep, then press Cancel.");
+}
+
+void SiteCustomizationsSidebarSection::set_expanded(bool expanded)
+{
+    if (expanded == m_expanded) {
+        m_cog->setChecked(expanded);
+        return;
+    }
+    m_expanded = expanded;
+    m_cog->setChecked(expanded);
+    m_cog->setToolTip(expanded ? QStringLiteral("Back to the AI") : QStringLiteral("Manage themes and scripts"));
+    m_footer->setVisible(expanded);
+    m_list->set_managing(expanded);
+    // NB: Grown, it fills the pane in place of the conversation; otherwise it is as tall as its rows.
+    setSizePolicy(QSizePolicy::Preferred, expanded ? QSizePolicy::Expanding : QSizePolicy::Maximum);
+    // NB: The editor stays open behind the cog, so the person can go back to the AI and return to their edit.
+    m_views->setCurrentIndex(expanded && m_editing ? 1 : 0);
+    update_icons();
+    updateGeometry();
+    if (on_expanded_changed)
+        on_expanded_changed(expanded);
 }
 
 QSize SiteCustomizationsSidebarSection::minimumSizeHint() const
 {
+    if (m_expanded)
+        return QWidget::minimumSizeHint();
     // NB: Not only its preferred height, as the conversation under it would take that too: the section keeps its rows
     //     in sight, up to its cap, and the conversation has the rest.
     return { QWidget::minimumSizeHint().width(), std::min(sizeHint().height(), maximumHeight()) };
@@ -338,13 +558,161 @@ void SiteCustomizationsSidebarSection::refresh()
     m_list->refresh();
 }
 
+void SiteCustomizationsSidebarSection::changeEvent(QEvent* event)
+{
+    QWidget::changeEvent(event);
+    // NB: The pane's style sheet changes with the appearance and the color theme, and the icons with it.
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange)
+        update_icons();
+}
+
 void SiteCustomizationsSidebarSection::update_header()
 {
-    auto const& site = m_list->site();
-    m_host_label->setText(site.host.isEmpty() ? QStringLiteral("Themes and Scripts") : site.host);
-    m_host_label->setToolTip(m_list->summary());
-    auto const& favicon = site.favicon.isNull() ? Ladybird::create_chrome_icon(Ladybird::ChromeIcon::Globe, Ladybird::Theme::panel().muted) : site.favicon;
-    m_favicon->setPixmap(favicon.pixmap(QSize(16, 16), devicePixelRatioF()));
+    m_title->setToolTip(m_list->summary());
+    m_cog->setAccessibleDescription(m_list->summary());
+}
+
+void SiteCustomizationsSidebarSection::update_icons()
+{
+    auto const& panel = panel_colors(*this);
+    m_cog->setIcon(section_icon(SectionIcon::Cog, m_expanded ? Ladybird::Theme::accent() : panel.muted));
+}
+
+void SiteCustomizationsSidebarSection::show_notice(QString const& text, bool can_undo)
+{
+    m_notice_text->setText(text);
+    m_notice_undo->setVisible(can_undo);
+    m_notice->show();
+    m_notice_timer->start(can_undo ? 8000 : 6000);
+    updateGeometry();
+}
+
+void SiteCustomizationsSidebarSection::set_editor_note(QString const& text)
+{
+    m_editor_note->setText(text);
+    m_editor_note->setVisible(!text.isEmpty());
+}
+
+void SiteCustomizationsSidebarSection::open_editor(int64_t id)
+{
+    auto const* item = SiteCustomizations::Store::the().model().find(id);
+    if (!item)
+        return;
+    if (m_editing && m_editing != id)
+        stop_trying();
+    m_editing = id;
+    ++m_save_generation;
+    auto parsed = Sc::parse(item->kind, item->source);
+    auto name = parsed.name.empty() ? QStringLiteral("Unnamed") : to_qstring(parsed.name);
+    m_editor_title->setText(QString("Editing %1").arg(name));
+    m_editor_title->setToolTip(name);
+    m_editor->setPlainText(to_qstring(item->source));
+    m_editor->document()->setModified(false);
+    set_editor_note({});
+    m_try->setText("Try it");
+    m_views->setCurrentIndex(1);
+    m_editor->setFocus(Qt::OtherFocusReason);
+}
+
+void SiteCustomizationsSidebarSection::close_editor()
+{
+    stop_trying();
+    ++m_save_generation;
+    m_editing = 0;
+    m_editor->clear();
+    set_editor_note({});
+    m_views->setCurrentIndex(0);
+}
+
+void SiteCustomizationsSidebarSection::save_editor()
+{
+    auto const* item = SiteCustomizations::Store::the().model().find(m_editing);
+    if (!item) {
+        set_editor_note("This item was deleted, so it can't be saved.");
+        return;
+    }
+    auto text = to_std_string(m_editor->toPlainText());
+    auto parsed = Sc::parse(item->kind, text);
+    if (!parsed.error.empty()) {
+        set_editor_note(to_qstring(parsed.error));
+        return;
+    }
+    set_editor_note("Saving…");
+    // NB: A script's libraries are read again only for the ones it did not ask for before.
+    auto generation = ++m_save_generation;
+    gather_libraries(parsed.requires_, item->libraries, [section = QPointer(this), generation, id = m_editing, text = AK::move(text)](bool ok, Libraries libraries, std::string error) {
+        if (!section || generation != section->m_save_generation)
+            return;
+        if (!ok) {
+            section->set_editor_note(to_qstring(error));
+            return;
+        }
+        auto& store = Store::the();
+        auto outcome = store.update(id, text, MADE_BY_PERSON);
+        if (!outcome.ok()) {
+            section->set_editor_note(to_qstring(outcome.error));
+            return;
+        }
+        auto stored = store.set_libraries(outcome.id, AK::move(libraries));
+        section->close_editor();
+        auto warning = !outcome.warning.empty() ? outcome.warning : stored.warning;
+        section->show_notice(warning.empty() ? QStringLiteral("Saved.") : to_qstring("Saved. " + warning), false);
+    });
+}
+
+// Tries the file on every page it names, without saving it, as about:customizations does. A theme restyles open pages at
+// once, and a script runs the next time a page loads, so the tab last looked at is reloaded for it.
+void SiteCustomizationsSidebarSection::try_editor()
+{
+    auto const* item = SiteCustomizations::Store::the().model().find(m_editing);
+    if (!item)
+        return;
+    // NB: Nothing is tried from a private window, which keeps no scripts and shows only what normal windows try.
+    if (m_list->site().is_private) {
+        set_editor_note("Open the AI pane in a normal window to try a file.");
+        return;
+    }
+    auto kind = item->kind;
+    auto text = to_std_string(m_editor->toPlainText());
+    auto parsed = Sc::parse(kind, text);
+    if (!parsed.error.empty()) {
+        set_editor_note(to_qstring(parsed.error));
+        return;
+    }
+    auto start = [section = QPointer(this), kind, id = m_editing](Sc::Parsed const& parsed, std::string composed) {
+        auto entries = SiteCustomizationsModule::trial_entries(parsed, AK::move(composed));
+        auto* tab = kind == Kind::Script ? SiteCustomizationsModule::last_web_tab() : nullptr;
+        SiteCustomizationsModule::set_trial(AK::move(entries), id, section.data(), tab);
+        if (tab)
+            tab->view().reload();
+        section->m_try->setText("Stop trying");
+        section->set_editor_note("Trying it on the pages it names. Nothing is saved until you press Save.");
+    };
+    auto generation = ++m_try_generation;
+    if (kind == Kind::Theme) {
+        start(parsed, {});
+        return;
+    }
+    set_editor_note("Getting ready to try it…");
+    gather_libraries(parsed.requires_, item->libraries, [section = QPointer(this), generation, parsed, start](bool ok, Libraries libraries, std::string error) {
+        if (!section || generation != section->m_try_generation)
+            return;
+        if (!ok) {
+            section->set_editor_note(to_qstring(error));
+            return;
+        }
+        start(parsed, Sc::compose_script(parsed, library_sources(libraries)));
+    });
+}
+
+void SiteCustomizationsSidebarSection::stop_trying()
+{
+    // NB: A try whose libraries are still being read never starts.
+    ++m_try_generation;
+    m_try->setText("Try it");
+    // The module reloads the tab a script was tried on.
+    if (SiteCustomizationsModule::has_trial() && SiteCustomizationsModule::trial_owner() == this)
+        SiteCustomizationsModule::set_trial({});
 }
 
 }
