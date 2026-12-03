@@ -27,6 +27,12 @@ class QTimer;
 class QToolButton;
 class QVBoxLayout;
 
+namespace Ladybird {
+
+class Tab;
+
+}
+
 namespace Superbird {
 
 // What runs, in words: "1 theme", "2 themes and 1 script", or empty when nothing does.
@@ -95,7 +101,8 @@ public:
 
     // Whether the section takes the whole pane, as the person manages the site's items.
     bool is_expanded() const { return m_expanded; }
-    void set_expanded(bool);
+    // `by_person` when the person asked, as by the cog or Edit.
+    void set_expanded(bool, bool by_person = false);
 
     // As tall as its rows, up to the height its host allows (its maximum height); the rows scroll past that.
     virtual QSize minimumSizeHint() const override;
@@ -107,12 +114,14 @@ public:
         QString warning;
     };
     Function<Removed(int64_t id)> on_remove;
-    // Puts back the item deleted last.
-    Function<void()> on_undo_remove;
+    // Puts back the item deleted last, and says why when it can't.
+    Function<QString()> on_undo_remove;
+    // The current web tab of the section's window, which a script being tried runs on.
+    Function<Ladybird::Tab*()> current_tab;
     // Opens about:customizations, for what the section does not do: versions, export, installing from an address.
     Function<void()> on_open_all;
     // The section grew to take the whole pane, or gave it back.
-    Function<void(bool expanded)> on_expanded_changed;
+    Function<void(bool expanded, bool by_person)> on_expanded_changed;
 
 private:
     virtual void changeEvent(QEvent*) override;
@@ -126,6 +135,8 @@ private:
     void try_editor();
     void stop_trying();
     void set_editor_note(QString const&);
+    void set_editor_busy(bool);
+    void update_try_button();
 
     QLabel* m_title { nullptr };
     QToolButton* m_cog { nullptr };
@@ -147,6 +158,8 @@ private:
     QPushButton* m_try { nullptr };
     QPushButton* m_save { nullptr };
     int64_t m_editing { 0 };
+    // The file as it was opened, so a save never writes over a change made since, as by the AI.
+    std::string m_editing_source;
     // Counts saves and tries, so an answer that comes after another was asked for, or the editor closed, is dropped.
     u64 m_save_generation { 0 };
     u64 m_try_generation { 0 };

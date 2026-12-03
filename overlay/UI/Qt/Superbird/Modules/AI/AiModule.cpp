@@ -693,9 +693,9 @@ void AiModule::toggle_pane()
     if (auto* site_customizations = static_cast<SiteCustomizationsModule*>(m_window.superbird().module(SiteCustomizationsModule::MODULE_ID))) {
         auto* section = site_customizations->create_sidebar_section(*pane);
         // NB: Its cog swaps the conversation for the section, to manage the site's themes and scripts.
-        section->on_expanded_changed = [pane = QPointer(pane)](bool expanded) {
+        section->on_expanded_changed = [pane = QPointer(pane)](bool expanded, bool by_person) {
             if (pane)
-                pane->set_site_section_expanded(expanded);
+                pane->set_site_section_expanded(expanded, by_person);
         };
         pane->set_site_section(section);
     }

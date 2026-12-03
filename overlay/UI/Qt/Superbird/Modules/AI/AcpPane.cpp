@@ -2540,7 +2540,7 @@ void AcpPane::fit_site_section()
         m_site_section->setMaximumHeight(m_site_section_expanded ? QWIDGETSIZE_MAX : std::max(height() / 3, 80));
 }
 
-void AcpPane::set_site_section_expanded(bool expanded)
+void AcpPane::set_site_section_expanded(bool expanded, bool by_person)
 {
     if (expanded == m_site_section_expanded)
         return;
@@ -2550,8 +2550,9 @@ void AcpPane::set_site_section_expanded(bool expanded)
     if (m_site_section)
         m_layout->setStretchFactor(m_site_section, expanded ? 1 : 0);
     fit_site_section();
-    // NB: Coming back, the conversation takes the focus, as the person opened the pane to talk.
-    if (!expanded)
+    // NB: Coming back by the person's cog, the conversation takes the focus, as they opened the pane to talk; a section
+    //     closed for a tab that is not a web page leaves the focus with the page.
+    if (!expanded && by_person)
         focus_input();
 }
 
@@ -2563,6 +2564,9 @@ void AcpPane::settings_changed()
 
 void AcpPane::focus_input()
 {
+    // NB: The input is hidden while the section takes the pane, and keys must not go to it.
+    if (m_site_section_expanded)
+        return;
     if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
         page->focus_input();
 }

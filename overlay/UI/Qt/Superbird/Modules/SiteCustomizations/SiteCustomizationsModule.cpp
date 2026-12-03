@@ -305,6 +305,7 @@ SiteCustomizationsModule::~SiteCustomizationsModule()
         section->on_remove = nullptr;
         section->on_undo_remove = nullptr;
         section->on_open_all = nullptr;
+        section->current_tab = nullptr;
         section->set_expanded(false);
         section->hide();
     }
@@ -494,21 +495,25 @@ SiteCustomizationsSidebarSection* SiteCustomizationsModule::create_sidebar_secti
             reload_for_script_change();
         return removed;
     };
-    section->on_undo_remove = [this] {
+    section->on_undo_remove = [this]() -> QString {
         if (!m_last_removed.has_value())
-            return;
-        auto item = m_last_removed.release_value();
+            return {};
+        // NB: Kept until it is back, so a failed Undo can be tried again.
+        auto item = *m_last_removed;
         // NB: It comes back as a new item with the same file, switch and libraries; its earlier versions are gone.
         auto& store = Store::the();
         auto outcome = store.install(item.kind, item.source, item.made_by);
         if (!outcome.ok())
-            return;
+            return QString::fromStdString(outcome.error);
+        m_last_removed.clear();
         store.set_libraries(outcome.id, AK::move(item.libraries));
         if (!item.enabled)
             store.set_enabled(outcome.id, false);
         if (item.kind == Kind::Script && item.enabled)
             reload_for_script_change();
+        return {};
     };
+    section->current_tab = [this] { return current_web_tab(); };
     section->on_open_all = [this] { open_page({}); };
     m_sections.append(section);
     refresh_sidebar_sections();

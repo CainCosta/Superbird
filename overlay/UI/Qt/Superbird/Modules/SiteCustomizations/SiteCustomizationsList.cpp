@@ -348,7 +348,7 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     m_cog->setIconSize(QSize(16, 16));
     m_cog->setCursor(Qt::PointingHandCursor);
     m_cog->setAccessibleName("Manage themes and scripts");
-    QObject::connect(m_cog, &QToolButton::clicked, this, [this](bool checked) { set_expanded(checked); });
+    QObject::connect(m_cog, &QToolButton::clicked, this, [this](bool checked) { set_expanded(checked, true); });
     heading->addWidget(m_cog);
     content->addLayout(heading);
 
@@ -367,8 +367,11 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     m_notice_undo->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     QObject::connect(m_notice_undo, &QPushButton::clicked, this, [this] {
         m_notice->hide();
-        if (on_undo_remove)
-            on_undo_remove();
+        if (!on_undo_remove)
+            return;
+        // NB: The deleted item is kept until it is back, so the person can try again.
+        if (auto error = on_undo_remove(); !error.isEmpty())
+            show_notice(QString("Couldn't put it back. %1").arg(error), true);
     });
     notice_layout->addWidget(m_notice_undo);
     m_notice->hide();
@@ -387,7 +390,7 @@ SiteCustomizationsSidebarSection::SiteCustomizationsSidebarSection(QWidget* pare
     };
     m_list->on_edit = [this](int64_t id) {
         // NB: The editor needs the room of the whole pane.
-        set_expanded(true);
+        set_expanded(true, true);
         open_editor(id);
     };
     m_list->on_remove = [this](int64_t id) {
@@ -517,12 +520,24 @@ void SiteCustomizationsSidebarSection::set_site(SiteCustomizationsSite site, boo
     // NB: Another site starts at the top of its list.
     m_scroll_position = site.url == m_list->site().url ? m_scroll->verticalScrollBar()->value() : 0;
     m_list->set_site(AK::move(site));
+    update_try_button();
+    if (!m_editing)
+        return;
+    auto const* item = SiteCustomizations::Store::the().model().find(m_editing);
     // NB: An item deleted elsewhere while its file is open here can no longer be saved.
-    if (m_editing && !SiteCustomizations::Store::the().model().find(m_editing))
+    if (!item) {
         set_editor_note("This item was deleted. Copy anything you want to keep, then press Cancel.");
+        return;
+    }
+    // NB: A file changed elsewhere, as by the AI, while it is open here unchanged shows the change.
+    if (item->source != m_editing_source && !m_editor->document()->isModified() && !m_editor->isReadOnly()) {
+        m_editing_source = item->source;
+        m_editor->setPlainText(to_qstring(item->source));
+        m_editor->document()->setModified(false);
+    }
 }
 
-void SiteCustomizationsSidebarSection::set_expanded(bool expanded)
+void SiteCustomizationsSidebarSection::set_expanded(bool expanded, bool by_person)
 {
     if (expanded == m_expanded) {
         m_cog->setChecked(expanded);
@@ -537,10 +552,11 @@ void SiteCustomizationsSidebarSection::set_expanded(bool expanded)
     setSizePolicy(QSizePolicy::Preferred, expanded ? QSizePolicy::Expanding : QSizePolicy::Maximum);
     // NB: The editor stays open behind the cog, so the person can go back to the AI and return to their edit.
     m_views->setCurrentIndex(expanded && m_editing ? 1 : 0);
+    update_try_button();
     update_icons();
     updateGeometry();
     if (on_expanded_changed)
-        on_expanded_changed(expanded);
+        on_expanded_changed(expanded, by_person);
 }
 
 QSize SiteCustomizationsSidebarSection::minimumSizeHint() const
@@ -564,6 +580,15 @@ void SiteCustomizationsSidebarSection::changeEvent(QEvent* event)
     // NB: The pane's style sheet changes with the appearance and the color theme, and the icons with it.
     if (event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange)
         update_icons();
+    // NB: A try started in another window ends this one's, which shows when the person comes back.
+    if (event->type() == QEvent::ActivationChange)
+        update_try_button();
+}
+
+void SiteCustomizationsSidebarSection::update_try_button()
+{
+    auto trying = SiteCustomizationsModule::has_trial() && SiteCustomizationsModule::trial_owner() == this;
+    m_try->setText(trying ? QStringLiteral("Stop trying") : QStringLiteral("Try it"));
 }
 
 void SiteCustomizationsSidebarSection::update_header()
@@ -593,15 +618,36 @@ void SiteCustomizationsSidebarSection::set_editor_note(QString const& text)
     m_editor_note->setVisible(!text.isEmpty());
 }
 
+void SiteCustomizationsSidebarSection::set_editor_busy(bool busy)
+{
+    // NB: Read-only while it saves, as what is saved is the text as it was when Save was pressed.
+    m_editor->setReadOnly(busy);
+    m_save->setEnabled(!busy);
+    m_try->setEnabled(!busy);
+}
+
 void SiteCustomizationsSidebarSection::open_editor(int64_t id)
 {
+    // NB: The file already open comes back as the person left it, unsaved changes and all.
+    if (m_editing && id == m_editing) {
+        m_views->setCurrentIndex(1);
+        m_editor->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    if (m_editing && m_editor->document()->isModified()) {
+        m_views->setCurrentIndex(1);
+        set_editor_note("Save or cancel the changes to this file before editing another.");
+        return;
+    }
     auto const* item = SiteCustomizations::Store::the().model().find(id);
     if (!item)
         return;
-    if (m_editing && m_editing != id)
+    if (m_editing)
         stop_trying();
     m_editing = id;
+    m_editing_source = item->source;
     ++m_save_generation;
+    set_editor_busy(false);
     auto parsed = Sc::parse(item->kind, item->source);
     auto name = parsed.name.empty() ? QStringLiteral("Unnamed") : to_qstring(parsed.name);
     m_editor_title->setText(QString("Editing %1").arg(name));
@@ -619,16 +665,24 @@ void SiteCustomizationsSidebarSection::close_editor()
     stop_trying();
     ++m_save_generation;
     m_editing = 0;
+    m_editing_source.clear();
+    set_editor_busy(false);
     m_editor->clear();
     set_editor_note({});
     m_views->setCurrentIndex(0);
 }
+
+static constexpr char const* CHANGED_ELSEWHERE = "This file changed since you opened it, perhaps by the AI. Copy your changes, press Cancel and open it again.";
 
 void SiteCustomizationsSidebarSection::save_editor()
 {
     auto const* item = SiteCustomizations::Store::the().model().find(m_editing);
     if (!item) {
         set_editor_note("This item was deleted, so it can't be saved.");
+        return;
+    }
+    if (item->source != m_editing_source) {
+        set_editor_note(CHANGED_ELSEWHERE);
         return;
     }
     auto text = to_std_string(m_editor->toPlainText());
@@ -638,16 +692,28 @@ void SiteCustomizationsSidebarSection::save_editor()
         return;
     }
     set_editor_note("Saving…");
+    set_editor_busy(true);
     // NB: A script's libraries are read again only for the ones it did not ask for before.
     auto generation = ++m_save_generation;
     gather_libraries(parsed.requires_, item->libraries, [section = QPointer(this), generation, id = m_editing, text = AK::move(text)](bool ok, Libraries libraries, std::string error) {
         if (!section || generation != section->m_save_generation)
             return;
+        section->set_editor_busy(false);
         if (!ok) {
             section->set_editor_note(to_qstring(error));
             return;
         }
         auto& store = Store::the();
+        // NB: The libraries took a while, in which the file may have changed or gone.
+        auto const* current = store.model().find(id);
+        if (!current) {
+            section->set_editor_note("This item was deleted, so it can't be saved.");
+            return;
+        }
+        if (current->source != section->m_editing_source) {
+            section->set_editor_note(CHANGED_ELSEWHERE);
+            return;
+        }
         auto outcome = store.update(id, text, MADE_BY_PERSON);
         if (!outcome.ok()) {
             section->set_editor_note(to_qstring(outcome.error));
@@ -679,9 +745,16 @@ void SiteCustomizationsSidebarSection::try_editor()
         set_editor_note(to_qstring(parsed.error));
         return;
     }
-    auto start = [section = QPointer(this), kind, id = m_editing](Sc::Parsed const& parsed, std::string composed) {
+    // NB: A script runs on this window's tab, as it was when the person pressed Try it, if the script names its page.
+    QPointer<Ladybird::Tab> window_tab = kind == Kind::Script && current_tab ? current_tab() : nullptr;
+    auto start = [section = QPointer(this), id = m_editing, window_tab](Sc::Parsed const& parsed, std::string composed) {
         auto entries = SiteCustomizationsModule::trial_entries(parsed, AK::move(composed));
-        auto* tab = kind == Kind::Script ? SiteCustomizationsModule::last_web_tab() : nullptr;
+        Ladybird::Tab* tab = nullptr;
+        if (window_tab) {
+            auto url = window_tab->url().to_byte_string();
+            if (Sc::applies(parsed.includes, parsed.excludes, std::string_view { url.characters(), url.length() }))
+                tab = window_tab.data();
+        }
         SiteCustomizationsModule::set_trial(AK::move(entries), id, section.data(), tab);
         if (tab)
             tab->view().reload();

@@ -53,7 +53,8 @@ public:
     void set_site_section(QWidget*);
     // The section takes the whole pane in place of the conversation, which is kept, as the person manages the site's
     // themes and scripts; or gives it back.
-    void set_site_section_expanded(bool);
+    // `by_person` when the person asked, from the section's cog.
+    void set_site_section_expanded(bool, bool by_person = false);
 
     // The site of the current tab (a registrable domain, or Ai::BROWSER_SITE), whose conversation the pane shows unless
     // one follows the person.
