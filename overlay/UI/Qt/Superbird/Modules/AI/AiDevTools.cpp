@@ -10,6 +10,8 @@
 // accessibility tree or its HTML.
 
 #include <LibURL/Parser.h>
+#include <LibWebView/Settings.h>
+#include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
@@ -17,10 +19,12 @@
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/BrowserTheme.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/DevLog.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageAudit.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/Theme.h>
 #if defined(SUPERBIRD_MODULE_WORKSPACES)
 #    include <UI/Qt/Superbird/Modules/Workspaces/WorkspacesModule.h>
 #endif
@@ -44,7 +48,13 @@ static constexpr int DEVTOOLS_TIMEOUT_MS = 10'000;
 static constexpr size_t MAX_HTML_BYTES = 64 * 1024;
 static constexpr int SURVEY_PAGE_TIMEOUT_MS = 15'000;
 static constexpr int SURVEY_SETTLE_MS = 800;
-static constexpr int MAX_SURVEY_PAGES = 6;
+static constexpr int SURVEY_LOOK_SETTLE_MS = 2500;
+// How long a page where none of the look_for selectors has shown yet is read again, and how often.
+static constexpr int SURVEY_LOOK_WAIT_MS = 10'000;
+static constexpr int SURVEY_LOOK_RETRY_MS = 1500;
+static constexpr int DEFAULT_SURVEY_PAGES = 6;
+static constexpr int MAX_SURVEY_PAGES = 8;
+static constexpr size_t MAX_SURVEY_SELECTORS = 10;
 
 static int64_t now_ms()
 {
@@ -780,7 +790,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
     if (!target.has_value())
         return;
     mark_driven(*target->tab, app_name);
-    auto wanted = static_cast<int>(std::clamp<int64_t>(arguments.integer_at("pages").value_or(MAX_SURVEY_PAGES), 1, MAX_SURVEY_PAGES));
+    auto wanted = static_cast<size_t>(std::clamp<int64_t>(arguments.integer_at("pages").value_or(DEFAULT_SURVEY_PAGES), 1, MAX_SURVEY_PAGES));
+    auto keep_open = arguments.boolean_at("keep_open").value_or(false);
     auto start_url = to_std(target->tab->url().serialize());
     auto host = url_host(start_url);
     if (host.empty()) {
@@ -789,21 +800,59 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
     }
     // The site: the host without a leading www., so www.example.com and shop.example.com are both in example.com.
     auto site = host.starts_with("www.") ? host.substr(4) : host;
+    auto in_site = [site](std::string const& url) {
+        auto url_site = url_host(url);
+        return !url_site.empty() && (url_site == site || url_site.ends_with("." + site));
+    };
+    std::vector<std::string> look_for;
+    if (auto const* list = arguments.find("look_for"); list && list->is_array()) {
+        for (auto const& selector : list->items()) {
+            if (!selector.as_string().empty() && look_for.size() < MAX_SURVEY_SELECTORS)
+                look_for.push_back(selector.as_string());
+        }
+    }
+    std::vector<std::string> asked_urls;
+    if (auto const* list = arguments.find("urls"); list && list->is_array()) {
+        for (auto const& item : list->items()) {
+            auto given = item.as_string().substr(0, item.as_string().find('#'));
+            // NB: Checked as the browser will open it, so a host the check sees is the host that is opened.
+            auto parsed = URL::Parser::basic_parse(StringView { given.data(), given.size() });
+            auto url = parsed.has_value() ? to_std(parsed->serialize()) : std::string {};
+            if (url.empty() || !in_site(url) || !is_address_available(url)) {
+                done(ToolResult::error("Every address in urls must be a web page of " + site + " (http or https), and " + given + " is not one."));
+                return;
+            }
+            if (asked_urls.size() < MAX_SURVEY_PAGES && std::find(asked_urls.begin(), asked_urls.end(), url) == asked_urls.end())
+                asked_urls.push_back(url);
+        }
+    }
     QPointer<Ladybird::Tab> tab = target->tab;
     QPointer<Ladybird::BrowserWindow> window = target->window;
 
+    struct Sample {
+        std::string url;
+        std::string fingerprint;
+        // Each look_for selector and what it found on the page: a number of elements, or why it was not counted.
+        std::vector<std::pair<std::string, std::string>> found;
+        // The tab the page is open in, when it is kept open.
+        std::string tab_id;
+    };
     struct Survey {
         std::string start_url;
         std::string site;
+        std::vector<std::string> look_for;
+        bool keep_open { false };
         std::map<std::string, std::vector<std::string>> shapes;
         std::set<std::string> subdomains;
-        std::vector<std::pair<std::string, std::string>> fingerprints;
+        std::vector<Sample> samples;
         size_t pending { 0 };
         bool finished { false };
     };
     auto survey = std::make_shared<Survey>();
     survey->start_url = start_url;
     survey->site = site;
+    survey->look_for = look_for;
+    survey->keep_open = keep_open;
 
     auto report = [survey, done]() {
         if (survey->finished)
@@ -818,15 +867,18 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
         }
         text += "\nLayouts of the pages sampled:\n";
         std::map<std::string, std::vector<std::string>> by_fingerprint;
-        for (auto const& [url, fingerprint] : survey->fingerprints) {
-            text += "- " + url + " (" + url_path_shape(url) + ")\n";
+        for (auto const& sample : survey->samples) {
+            text += "- " + sample.url + " (" + url_path_shape(sample.url) + ")" + (sample.tab_id.empty() ? "" : ", open as tab " + sample.tab_id) + "\n";
+            auto const& fingerprint = sample.fingerprint;
             for (size_t start = 0; start < fingerprint.size();) {
                 auto end = fingerprint.find('\n', start);
                 text += "    " + fingerprint.substr(start, end - start) + "\n";
                 start = end == std::string::npos ? fingerprint.size() : end + 1;
             }
+            for (auto const& [selector, found] : sample.found)
+                text += "    found " + selector + " -> " + found + "\n";
             // NB: The landmarks are the page's chrome; classes on body also tell page kinds apart.
-            by_fingerprint[fingerprint].push_back(url_host(url) + url_path_shape(url));
+            by_fingerprint[fingerprint].push_back(url_host(sample.url) + url_path_shape(sample.url));
         }
         text += "\nShapes that share a layout:\n";
         for (auto const& [fingerprint, shapes] : by_fingerprint) {
@@ -835,15 +887,29 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                 text += (index ? " = " : "") + shapes[index];
             text += "\n";
         }
+        if (!survey->look_for.empty()) {
+            text += "\nWhere what you looked for shows:\n";
+            for (auto const& selector : survey->look_for) {
+                std::string where;
+                for (auto const& sample : survey->samples) {
+                    for (auto const& [looked, found] : sample.found) {
+                        if (looked == selector && !found.empty() && found[0] >= '1' && found[0] <= '9')
+                            where += (where.empty() ? "" : ", ") + url_host(sample.url) + url_path_shape(sample.url) + " (" + found + ")";
+                    }
+                }
+                text += "  " + selector + ": " + (where.empty() ? "on none of the pages sampled" : where) + "\n";
+            }
+            text += "A selector that finds nothing on a page is not wrong: the element may show only on other pages, further down, after the page loads more, or when signed in. Give urls of pages where it should show, or look on an open tab with find_text and inspect_page, before you decide it is not there.\n";
+        }
         if (!survey->subdomains.empty()) {
             text += "\nSubdomains linked:";
             for (auto const& subdomain : survey->subdomains)
                 text += " " + subdomain;
             text += "\n";
             std::map<std::string, std::set<std::string>> landmarks_by_host;
-            for (auto const& [url, fingerprint] : survey->fingerprints) {
-                auto at = fingerprint.find("landmarks:");
-                landmarks_by_host[url_host(url)].insert(at == std::string::npos ? "" : fingerprint.substr(at));
+            for (auto const& sample : survey->samples) {
+                auto at = sample.fingerprint.find("landmarks:");
+                landmarks_by_host[url_host(sample.url)].insert(at == std::string::npos ? "" : sample.fingerprint.substr(at));
             }
             std::set<std::string> chromes;
             for (auto const& [host, landmarks] : landmarks_by_host)
@@ -852,19 +918,46 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                 : chromes.size() == 1                ? "The subdomains sampled share the same chrome (landmarks), so domain() may fit.\n"
                                                      : "The subdomains sampled have different chrome (landmarks), so keep to url-prefix() or a host-pinned regexp().\n";
         }
+        if (survey->keep_open) {
+            text += "\nThe pages the survey opened stay open in the AI workspace, listed above with their tab ids. A try_theme shows on every one its rules match, so check each with screenshot and check_scope (tab_ids), and close those tabs, and only those, with close_tab when you are done.\n";
+        }
         done(ToolResult::text(std::move(text)));
     };
 
-    auto read_fingerprint = std::make_shared<std::function<void(Ladybird::Tab&, std::string, std::function<void()>)>>();
-    *read_fingerprint = [this, survey](Ladybird::Tab& page_tab, std::string url, std::function<void()> next) {
+    auto alive = call_alive();
+    // NB: look_until is when to stop reading a page again in which nothing looked for has shown yet: apps such as YouTube
+    //     build their shelves and menus seconds after the page has loaded.
+    auto read_page = std::make_shared<std::function<void(Ladybird::Tab&, std::string, std::string, int64_t, std::function<void()>)>>();
+    *read_page = [this, survey, alive, weak_read_page = std::weak_ptr(read_page)](Ladybird::Tab& page_tab, std::string url, std::string tab_id, int64_t look_until, std::function<void()> next) {
         auto promise = page_tab.view().request_reader_document();
         auto answered = std::make_shared<bool>(false);
-        promise->when_resolved([survey, url, next, answered](String& html) {
+        QPointer<Ladybird::Tab> page = &page_tab;
+        // NB: Held while the page answers, so a read again can still happen once the survey's setup has returned.
+        auto read_again = weak_read_page.lock();
+        promise->when_resolved([this, survey, alive, read_again, page, url, tab_id, look_until, next, answered](String& html) {
             if (*answered)
                 return;
             *answered = true;
             PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
-            survey->fingerprints.emplace_back(url, inspector.layout_fingerprint());
+            Sample sample { url, inspector.layout_fingerprint(), {}, tab_id };
+            bool found_some = false;
+            for (auto const& selector : survey->look_for) {
+                auto count = inspector.count(selector);
+                found_some |= count.error.empty() && count.text != "0";
+                sample.found.emplace_back(selector, count.error.empty() ? count.text + " elements" : "not counted (" + count.error + ")");
+            }
+            if (!survey->look_for.empty() && !found_some && now_ms() < look_until && read_again && alive()) {
+                QTimer::singleShot(SURVEY_LOOK_RETRY_MS, this, [this, survey, alive, read_again, page, url, tab_id, look_until, next, sample = std::move(sample)]() mutable {
+                    if (page && is_tab_usable(*page) && alive()) {
+                        (*read_again)(*page, url, tab_id, look_until, next);
+                        return;
+                    }
+                    survey->samples.push_back(std::move(sample));
+                    next();
+                });
+                return;
+            }
+            survey->samples.push_back(std::move(sample));
             next();
         });
         promise->when_rejected([next, answered](Error const&) {
@@ -881,8 +974,7 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
         });
     };
 
-    auto alive = call_alive();
-    fetch_tree(*target->tab, [this, tab, window, survey, wanted, read_fingerprint, report, done, alive](std::optional<PageTree> page) {
+    fetch_tree(*target->tab, [this, tab, window, survey, wanted, asked_urls, read_page, report, done, alive](std::optional<PageTree> page) {
         if (!tab || !window || !page) {
             done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
             return;
@@ -903,12 +995,24 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             if (group.size() < 20)
                 group.push_back(url);
         }
-        // One page from each shape in turn, so the sample covers as many kinds of page as it can.
+        // The pages asked for first, then the site's home page, then one page from each shape in turn, so the sample
+        // covers as many kinds of page as it can.
         std::vector<std::string> sample;
-        for (size_t round = 0; sample.size() < static_cast<size_t>(wanted) && round < 3; ++round) {
+        auto limit = std::max(wanted, asked_urls.size());
+        auto add = [&](std::string const& url) {
+            if (sample.size() < limit && url != survey->start_url && std::find(sample.begin(), sample.end(), url) == sample.end())
+                sample.push_back(url);
+        };
+        for (auto const& url : asked_urls)
+            add(url);
+        auto start_host = url_host(survey->start_url);
+        auto home = survey->start_url.substr(0, survey->start_url.find("://") + 3) + start_host + "/";
+        if (is_address_available(home))
+            add(home);
+        for (size_t round = 0; sample.size() < limit && round < 3; ++round) {
             for (auto const& [shape, urls] : survey->shapes) {
-                if (round < urls.size() && sample.size() < static_cast<size_t>(wanted))
-                    sample.push_back(urls[round]);
+                if (round < urls.size())
+                    add(urls[round]);
             }
         }
         // The page the survey starts from is one of the samples, read as it shows.
@@ -917,7 +1021,11 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             if (survey->pending > 0 && --survey->pending == 0)
                 report();
         };
-        (*read_fingerprint)(*tab, survey->start_url, one_done);
+        auto look_until = now_ms() + SURVEY_LOOK_WAIT_MS;
+        // NB: The tab the survey starts from is not one it opened, so it is never listed among the tabs to close.
+        (*read_page)(*tab, survey->start_url, std::string {}, look_until, one_done);
+        // NB: A page looked through for something gets longer to build itself, since apps fill in their feeds late.
+        auto settle_ms = survey->look_for.empty() ? SURVEY_SETTLE_MS : SURVEY_LOOK_SETTLE_MS;
         for (auto const& url : sample) {
             auto parsed = URL::Parser::basic_parse(StringView { url.data(), url.size() });
             if (!parsed.has_value()) {
@@ -925,8 +1033,9 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                 continue;
             }
             QPointer<Ladybird::Tab> opened = open_ai_tab(*window, *parsed);
-            auto close_and_continue = [opened, one_done] {
-                if (opened)
+            auto keep_open = survey->keep_open;
+            auto close_and_continue = [opened, one_done, keep_open, alive] {
+                if (opened && (!keep_open || !alive()))
                     opened->request_close();
                 one_done();
             };
@@ -934,7 +1043,7 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             auto started = std::make_shared<QElapsedTimer>();
             started->start();
             auto poll = std::make_shared<std::function<void()>>();
-            *poll = [this, opened, url, read_fingerprint, close_and_continue, started, weak_poll = std::weak_ptr(poll), alive] {
+            *poll = [this, opened, url, read_page, close_and_continue, started, settle_ms, keep_open, weak_poll = std::weak_ptr(poll), alive] {
                 auto poll = weak_poll.lock();
                 if (!poll)
                     return;
@@ -946,12 +1055,12 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                     QTimer::singleShot(250, this, [poll] { (*poll)(); });
                     return;
                 }
-                QTimer::singleShot(SURVEY_SETTLE_MS, this, [this, opened, url, read_fingerprint, close_and_continue] {
-                    if (!opened || !is_tab_usable(*opened)) {
+                QTimer::singleShot(settle_ms, this, [this, opened, url, read_page, close_and_continue, keep_open, alive] {
+                    if (!opened || !is_tab_usable(*opened) || !alive()) {
                         close_and_continue();
                         return;
                     }
-                    (*read_fingerprint)(*opened, url, close_and_continue);
+                    (*read_page)(*opened, url, keep_open ? tab_id_for(*opened) : std::string {}, now_ms() + SURVEY_LOOK_WAIT_MS, close_and_continue);
                 });
             };
             QTimer::singleShot(500, this, [poll] { (*poll)(); });
@@ -1028,10 +1137,15 @@ void AiService::check_scope(Json const& arguments, std::string const& app_name, 
         one.set("tab_id", Json::string(tab_id_for(*tab)));
         with_page_inspector(one, app_name, [state, url, selectors](PageInspector& inspector, Done finished) {
             state->first += "\nOn " + url + ":\n";
+            bool some_found_nothing = false;
             for (auto const& selector : selectors) {
                 auto count = inspector.count(selector);
+                some_found_nothing |= count.error.empty() && count.text == "0";
                 state->first += "  " + selector + " -> " + (count.error.empty() ? count.text + " elements" : "not counted (" + count.error + ")") + "\n";
             }
+            // NB: An agent took a 0 for a wrong selector and gave up on hiding what was only on other pages.
+            if (some_found_nothing)
+                state->first += "  A 0 is not wrong when the element shows on other pages, further down or later: survey_site with look_for tells where it shows.\n";
             finished(ToolResult::text({}));
         },
             [finish_one](ToolResult) { finish_one(); });
@@ -1384,6 +1498,69 @@ return JSON.stringify({ focusable: all.length, positive_tabindex: all.filter(e =
     });
 }
 
+// MARK: The browser's look
+
+static std::string color_theme_name(WebView::ColorTheme theme)
+{
+    switch (theme) {
+#define __ENUMERATE_COLOR_THEME(name, string) \
+    case WebView::ColorTheme::name:           \
+        return string;
+        ENUMERATE_COLOR_THEMES(__ENUMERATE_COLOR_THEME)
+#undef __ENUMERATE_COLOR_THEME
+    }
+    return "neutral";
+}
+
+void AiService::browser_theme(Done done)
+{
+    // NB: The colors of a normal window, never a private one's, which an AI never sees.
+    auto const& chrome = Ladybird::Theme::chrome();
+    auto const& panel = Ladybird::Theme::panel();
+    auto hex = [](QColor const& color) { return to_std(color.name(QColor::HexRgb)); };
+    // NB: Fills such as the address field and hover are see-through overlays; each is given as the solid color it
+    //     makes on what it sits on, since its own color (black or white) is not what shows.
+    auto on = [&hex](QColor const& color, QColor const& backdrop) {
+        auto alpha = color.alphaF();
+        auto mix = [alpha](float top, float bottom) { return top * alpha + bottom * (1 - alpha); };
+        return hex(QColor::fromRgbF(mix(color.redF(), backdrop.redF()), mix(color.greenF(), backdrop.greenF()), mix(color.blueF(), backdrop.blueF())));
+    };
+    auto const& appearance = Ladybird::Application::settings().appearance();
+
+    BrowserTheme theme;
+    theme.dark = Ladybird::Theme::is_dark();
+    theme.color_theme = color_theme_name(appearance.color_theme);
+    theme.website_color_scheme = appearance.website_color_scheme == WebView::ThemePreference::Dark ? "dark"
+        : appearance.website_color_scheme == WebView::ThemePreference::Light                       ? "light"
+                                                                                                   : "system";
+    theme.accent = hex(Ladybird::Theme::accent());
+    theme.accent_fill = hex(Ladybird::Theme::accent_fill());
+    theme.chrome = {
+        { "toolbar", hex(chrome.toolbar) },
+        { "strip", hex(chrome.strip) },
+        { "sidebar", hex(chrome.sidebar) },
+        { "field", on(chrome.field, chrome.toolbar) },
+        { "text", hex(chrome.text) },
+        { "muted", hex(chrome.muted) },
+        { "icon", hex(chrome.icon) },
+        { "hover", on(chrome.hover, chrome.toolbar) },
+        { "divider", hex(chrome.divider) },
+    };
+    theme.panel = {
+        { "surface", hex(panel.surface) },
+        { "text", hex(panel.text) },
+        { "body", hex(panel.body) },
+        { "muted", hex(panel.muted) },
+        { "separator", hex(panel.separator) },
+        { "control", on(panel.control, panel.surface) },
+        { "page", hex(panel.page) },
+        { "edge", on(panel.edge, panel.surface) },
+        { "link", hex(panel.link) },
+        { "warning", hex(panel.warning) },
+    };
+    done(ToolResult::text(browser_theme_json(theme).serialize()));
+}
+
 // MARK: Dispatch
 
 bool AiService::run_dev_tool(std::string const& name, Json const& arguments, std::string const& app_name, Done done)
@@ -1414,6 +1591,8 @@ bool AiService::run_dev_tool(std::string const& name, Json const& arguments, std
         check_scope(arguments, app_name, std::move(done));
     else if (name == "list_downloads")
         list_downloads(std::move(done));
+    else if (name == "browser_theme")
+        browser_theme(std::move(done));
     else if (name == "set_breakpoint" || name == "debugger_state" || name == "resume" || name == "step" || name == "get_scope" || name == "detach_debugger")
         debugger_tool(name, arguments, app_name, std::move(done));
     else if (name == "performance_stats")

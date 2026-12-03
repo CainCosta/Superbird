@@ -10,10 +10,30 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 ## Steps
 
 1. Call `list_customizations` with the site's address in `url`. If a theme for the site exists and you made it, call `get_customization` and change it with `save_theme` and its `id`, unless the change is one the person would switch off on its own (see below).
-2. Look at the page. Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
+2. Look at the page. When the ask is about the whole site, or what the person names is not on the open page, explore the site first (see "Explore the site, not only the page"). Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
 3. Write the theme and call `try_theme` with the whole file. It applies to the open tab at once and is never saved. Use `screenshot` to look at the result, change the file and call `try_theme` again until it is right.
 4. Call `check_scope` with the file and a few addresses, call `end_try`, then `save_theme` with the final file. Themes save without asking. Tell the person what you saved and that they can switch it off or restore an earlier version in Themes and Scripts (about:customizations).
 5. When the look is a matter of taste, offer versions instead of saving one; see "Offer versions to compare" below.
+
+## Explore the site, not only the page
+
+The open page is one page of the site. What the person wants hidden or restyled is often somewhere else: YouTube's Shorts shelf is on the home page and in search results, not on a video. Never decide something is not there, or that a selector is wrong, from the open page alone.
+
+- For "hide X", and for a restyle of the whole site, call `survey_site` with `keep_open: true`. Give `urls` for pages where the thing should show (the home page, a search result, a profile, a video) and `look_for` with the selectors you think it has. It opens the pages in the AI workspace and tells, for each page, how many elements each selector finds.
+- Where a selector finds nothing anywhere, look for the thing on the kept-open tabs with `find_text` and `inspect_page`, and fix the selector. Some things show only further down, after the page loads more, or when signed in; `scroll` a kept-open tab and look again before you give up. If it truly is not on any page, tell the person what you looked at.
+- Themes and scripts people share for the site (userstyles.org, Greasy Fork, uBlock Origin filter lists on GitHub) are a good place to find selectors, when you can search the web. They go stale, so treat what you find as a guess to check on the kept-open tabs, never as the answer.
+- Write the selectors for the site, not for what shows right now. A rule that matches nothing on the open page is fine when it matches on the pages where the thing shows; CSS applies whenever the element appears, even when the site builds it later.
+- Try the theme with `try_theme`: it shows on every open tab it matches, and says which. Look at each with `screenshot`, and call `check_scope` with their `tab_ids` to see what each selector finds on each page. Then close the tabs you opened with `close_tab`.
+- For a small change to something on the open page, skip the tour; it only makes the person wait.
+
+## Match the browser
+
+When the person asks to match a site to the browser, to their colors or to their theme, call `browser_theme`. It tells whether Superbird is light or dark, which color theme they picked, the accent, and `site_roles`: the color for the site's background, surfaces, raised surfaces, borders, text, muted text, links, buttons and hover. Use those colors by role; do not take colors from a screenshot of the browser.
+
+- Follow its appearance. When it is dark and the site has its own dark mode, turn that on and point the site's color variables at the roles; otherwise follow "Dark mode, step by step" below with the roles as the palette. When it is light, keep the site light and use the roles for surfaces, links and buttons.
+- The accent goes on links, buttons, focus rings, selection and the site's own accent color. Keep brand logos, images and media as they are.
+- Check contrast as always: `accent_contrast_on_background` tells whether the accent reads as link text; if it is under 4.5, use it for fills and borders and give links a shade of it that reaches 4.5:1.
+- It is a matter of taste, so offer two versions with `offer_theme_options`, such as a light tint (accent and surfaces only) and a full match (every role).
 
 ## Offer versions to compare
 

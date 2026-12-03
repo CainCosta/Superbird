@@ -179,6 +179,7 @@ private:
     void survey_site(Json const&, std::string const& app_name, Done);
     void check_scope(Json const&, std::string const& app_name, Done);
     void list_downloads(Done);
+    void browser_theme(Done);
     void debugger_tool(std::string const& name, Json const&, std::string const& app_name, Done);
     void performance_stats(Json const&, std::string const& app_name, Done);
     void keyboard_nav_audit(Json const&, std::string const& app_name, Done);

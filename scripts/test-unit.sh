@@ -188,6 +188,7 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
     "$ROOT_DIR/tests/TestAi.cpp" \
     "$AI_DIR/AiApprovals.cpp" \
     "$AI_DIR/AiPolicy.cpp" \
+    "$AI_DIR/BrowserTheme.cpp" \
     "$AI_DIR/DevLog.cpp" \
     "$AI_DIR/Json.cpp" \
     "$AI_DIR/McpSession.cpp" \

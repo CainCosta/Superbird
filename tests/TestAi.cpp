@@ -6,6 +6,7 @@
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AiApprovals.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiPolicy.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/BrowserTheme.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/DevLog.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/PageAudit.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/Json.h>
@@ -128,7 +129,7 @@ static void test_json()
 static void test_tool_catalog()
 {
     auto const& specs = tool_specs();
-    EXPECT(specs.size() == 51);
+    EXPECT(specs.size() == 52);
 
     std::vector<std::string_view> read, tabs, act, site_read, site;
     for (auto const& spec : specs) {
@@ -140,7 +141,7 @@ static void test_tool_catalog()
     }
     EXPECT((site_read == std::vector<std::string_view> { "list_customizations", "get_customization", "inspect_page", "computed_style", "check_scope", "site_guide" }));
     EXPECT((site == std::vector<std::string_view> { "try_theme", "try_script", "end_try", "save_theme", "save_script", "offer_theme_options", "set_enabled" }));
-    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "list_downloads", "debugger_state", "get_scope", "performance_stats", "wait_for" }));
+    EXPECT((read == std::vector<std::string_view> { "list_tabs", "read_page", "page_text", "screenshot", "find_text", "console_logs", "network_log", "cookies", "storage", "get_html", "layout", "accessibility_audit", "survey_site", "list_downloads", "browser_theme", "debugger_state", "get_scope", "performance_stats", "wait_for" }));
     EXPECT((tabs == std::vector<std::string_view> { "open_tab", "show_ai_workspace", "select_tab", "close_tab", "navigate" }));
     EXPECT((act == std::vector<std::string_view> { "click", "click_at", "drag", "type", "press_key", "select_option", "hover", "scroll", "keyboard_nav_audit", "set_breakpoint", "step", "resume", "detach_debugger", "evaluate", "handle_dialog" }));
 
@@ -150,7 +151,9 @@ static void test_tool_catalog()
         EXPECT(spec.name.find("eval") == std::string_view::npos || spec.name == "evaluate");
         EXPECT(spec.name.find("execute") == std::string_view::npos);
     }
-    for (auto const& tool : tool_list_json().find("tools")->items()) {
+    // NB: Held in a variable: the range of a for loop does not keep the temporary it was read from alive before C++23.
+    auto const tools_json = tool_list_json();
+    for (auto const& tool : tools_json.find("tools")->items()) {
         if (tool.string_at("name") == "evaluate" || tool.string_at("name") == "drag")
             EXPECT(!tool.find("annotations")->find("readOnlyHint")->as_boolean());
         if (tool.string_at("name") == "network_log" || tool.string_at("name") == "check_scope")
@@ -993,6 +996,49 @@ static std::string_view site_name(std::string_view url)
     return entry ? entry->name : std::string_view {};
 }
 
+static void test_browser_theme()
+{
+    EXPECT(contrast_ratio("#000000", "#ffffff") > 20.9 && contrast_ratio("#000000", "#ffffff") < 21.1);
+    EXPECT(contrast_ratio("#777777", "#777777") == 1);
+    EXPECT(contrast_ratio("#fff", "#000000") == 1);
+    EXPECT(contrast_ratio("#zzzzzz", "#000000") == 1);
+
+    BrowserTheme theme;
+    theme.dark = true;
+    theme.color_theme = "moss";
+    theme.website_color_scheme = "system";
+    theme.accent = "#7fbf7f";
+    theme.accent_fill = "#2f6f2f";
+    theme.chrome = { { "toolbar", "#1e231e" }, { "field", "#2a302a" }, { "text", "#e8ece8" }, { "muted", "#a0a8a0" }, { "hover", "#323832" } };
+    theme.panel = { { "surface", "#252a25" }, { "separator", "#3a403a" } };
+    EXPECT(browser_color(theme.chrome, "field") == "#2a302a");
+    EXPECT(browser_color(theme.chrome, "nothing").empty());
+
+    auto json = browser_theme_json(theme);
+    EXPECT(json.string_at("appearance") == "dark");
+    EXPECT(json.string_at("color_theme") == "moss");
+    EXPECT(json.string_at("accent") == "#7fbf7f");
+    auto const* roles = json.find("site_roles");
+    EXPECT(roles && roles->string_at("background") == "#1e231e");
+    EXPECT(roles->string_at("surface") == "#252a25");
+    EXPECT(roles->string_at("border") == "#3a403a");
+    EXPECT(roles->string_at("link") == "#7fbf7f");
+    EXPECT(roles->string_at("button") == "#2f6f2f");
+    EXPECT(json.number_at("accent_contrast_on_background").value_or(0) >= 4.5);
+    EXPECT(json.string_at("notes")->find("clear enough") != std::string::npos);
+
+    // An accent too faint for link text is kept to fills, and the neutral theme says it has no tint.
+    theme.dark = false;
+    theme.color_theme = "neutral";
+    theme.accent = "#a0c4ff";
+    theme.chrome = { { "toolbar", "#ffffff" } };
+    json = browser_theme_json(theme);
+    EXPECT(json.string_at("appearance") == "light");
+    EXPECT(json.number_at("accent_contrast_on_background").value_or(10) < 4.5);
+    EXPECT(json.string_at("notes")->find("fills") != std::string::npos);
+    EXPECT(json.string_at("notes")->find("no tint") != std::string::npos);
+}
+
 static void test_site_suggestions()
 {
     EXPECT(site_name("https://mail.google.com/mail/u/0/#inbox") == "Gmail");
@@ -1024,6 +1070,12 @@ static void test_site_suggestions()
     EXPECT(suggestions_for("about:newtab")[0] == browser_page_suggestions()[0]);
     EXPECT(suggestions_for("file:///Users/me/a.html")[0] == browser_page_suggestions()[0]);
     EXPECT(suggestions_for("https://www.youtube.com/")[0] == "Hide Shorts and recommendations");
+    // Caio, 2026-12-03: nothing knows "my colors", so a color chip matches the browser, whose colors browser_theme tells.
+    EXPECT(general_suggestions()[2] == "Restyle to match the browser");
+    for (auto const& entry : site_suggestion_entries()) {
+        for (auto chip : entry.suggestions)
+            EXPECT(chip.find("my colors") == std::string_view::npos && chip.find("my code colors") == std::string_view::npos);
+    }
 
     // Every entry has three chips, short enough to fit the pane's chip row, and a name.
     for (auto const& entry : site_suggestion_entries()) {
@@ -1115,6 +1167,7 @@ int main()
     test_identify_app_passes_over_wrappers();
     test_page_inspector_classes();
     test_site_suggestions();
+    test_browser_theme();
     std::puts("TestAi: all passed");
     return 0;
 }
