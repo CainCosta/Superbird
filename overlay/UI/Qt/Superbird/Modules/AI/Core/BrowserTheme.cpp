@@ -101,7 +101,8 @@ Json browser_theme_json(BrowserTheme const& theme)
 
     auto background = browser_color(roles, "background");
     auto exact_ratio = contrast_ratio(theme.accent, background);
-    auto ratio = std::round(exact_ratio * 10) / 10;
+    // NB: Rounded down, so a ratio just under 4.5 never reads as 4.5.
+    auto ratio = std::floor(exact_ratio * 10) / 10;
     result.set("accent_contrast_on_background", Json::number(ratio));
     std::string notes = "Match a site by role: give the site_roles colors to the site's own background, surfaces, borders, text, links and buttons, in this appearance. ";
     // NB: Judged on the exact ratio, since 4.47 rounds to 4.5 and is still too faint for link text.
