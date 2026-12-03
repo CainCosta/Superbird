@@ -314,6 +314,8 @@ endif()
 if (SUPERBIRD_MODULE_AI)
     # PUBLIC: main.cpp starts the superbird-mcp bridge when this is set.
     target_compile_definitions(ladybird_impl PUBLIC SUPERBIRD_MODULE_AI=1)
+    # NB: Answers render through LibWeb's Markdown converter, and the dev tools use its site customizations.
+    target_link_libraries(ladybird_impl PRIVATE LibWeb)
     target_sources(ladybird_impl PRIVATE
         Superbird/Modules/AI/AcpPane.cpp
         Superbird/Modules/AI/AcpPane.h
@@ -339,6 +341,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp
         Superbird/Modules/AI/Core/AiPolicy.h
+        Superbird/Modules/AI/Core/ChatMarkdown.cpp
+        Superbird/Modules/AI/Core/ChatMarkdown.h
         Superbird/Modules/AI/Core/DevLog.cpp
         Superbird/Modules/AI/Core/DevLog.h
         Superbird/Modules/AI/Core/Json.cpp
