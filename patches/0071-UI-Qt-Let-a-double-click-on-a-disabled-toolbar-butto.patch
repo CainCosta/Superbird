@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Caio <16298860+CainCosta@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 14:49:00 -0600
+Subject: [PATCH] UI/Qt: Let a double click on a disabled toolbar button zoom
+ the window
+
+Back and Forward with no history look like the empty toolbar around them,
+but swallowed a double click there instead of zooming the window. A
+disabled button now counts as the empty chrome around it. A double click
+whose first click went to the button while it was enabled still does not
+zoom, so going back to the first page doesn't zoom the window too.
+
+diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
+index b5971b150..a2dbd44fe 100644
+--- a/UI/Qt/BrowserWindow.cpp
++++ b/UI/Qt/BrowserWindow.cpp
+@@ -100,9 +100,23 @@ static bool focus_is_in_location_edit_of(QWidget const& window)
+     return focus_widget && focus_widget->window() == &window && is<LocationEdit>(*focus_widget);
+ }
+ 
++// A disabled button, such as Back with no history, does nothing when clicked. It looks like the empty chrome around it,
++// and acts like it.
++static bool is_disabled_button(QWidget const* widget)
++{
++    return widget && !widget->isEnabled() && qobject_cast<QAbstractButton const*>(widget);
++}
++
+ static bool is_empty_window_drag_region(QWidget const& widget, QPoint position)
+ {
+-    return widget.property(WINDOW_DRAG_REGION_PROPERTY).toBool() && widget.childAt(position) == nullptr;
++    if (is_disabled_button(&widget)) {
++        auto* parent = widget.parentWidget();
++        return parent && is_empty_window_drag_region(*parent, widget.mapToParent(position));
++    }
++    if (!widget.property(WINDOW_DRAG_REGION_PROPERTY).toBool())
++        return false;
++    auto* child = widget.childAt(position);
++    return !child || is_disabled_button(child);
+ }
+ 
+ static int visible_browser_window_count()
+@@ -1926,11 +1940,15 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
+         if (mouse_event->button() == Qt::LeftButton) {
+             if (event->type() == QEvent::MouseButtonPress && mouse_event->timestamp() != m_last_left_press_timestamp) {
+                 m_last_left_press_widget = widget;
++                m_last_left_press_widget_was_enabled = widget->isEnabled();
+                 m_last_left_press_timestamp = mouse_event->timestamp();
+             } else if (event->type() == QEvent::MouseButtonDblClick && mouse_event->timestamp() != m_last_double_click_timestamp) {
+                 m_last_double_click_timestamp = mouse_event->timestamp();
+-                m_double_click_started_elsewhere = m_last_left_press_widget != widget;
++                // NB: A first click on Back can leave it disabled for the second, which is still a click on the button.
++                m_double_click_started_elsewhere = m_last_left_press_widget != widget
++                    || (m_last_left_press_widget_was_enabled && !widget->isEnabled());
+                 m_last_left_press_widget = widget;
++                m_last_left_press_widget_was_enabled = widget->isEnabled();
+                 m_last_left_press_timestamp = mouse_event->timestamp();
+             }
+         }
+@@ -1950,7 +1968,7 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
+         return true;
+     }
+ 
+-    auto is_button = qobject_cast<QAbstractButton*>(object) != nullptr;
++    auto is_button = qobject_cast<QAbstractButton*>(object) != nullptr && !is_disabled_button(widget);
+ 
+     // The window controls run to the window's edge. While the window can be resized, that edge still resizes it.
+     if (is_button && uses_client_side_decorations() && !isMaximized() && !isFullScreen()) {
+diff --git a/UI/Qt/BrowserWindow.h b/UI/Qt/BrowserWindow.h
+index 47a33eb96..7680aa68c 100644
+--- a/UI/Qt/BrowserWindow.h
++++ b/UI/Qt/BrowserWindow.h
+@@ -402,6 +402,7 @@ private:
+     // The widget the last left button press in the window landed on, so a double click can tell whether its first
+     // click landed on the same widget as its second.
+     QPointer<QWidget> m_last_left_press_widget;
++    bool m_last_left_press_widget_was_enabled { true };
+     u64 m_last_left_press_timestamp { 0 };
+     u64 m_last_double_click_timestamp { 0 };
+     bool m_double_click_started_elsewhere { false };
