@@ -815,10 +815,12 @@ void AiModule::register_actions(ModuleRegistry& registry)
         .category = "AI"sv,
         .is_available = [] {
             auto* module = active_module();
-            return module && module->can_show_pane(); },
+            return module && module->can_show_pane();
+        },
         .trigger = [] {
             if (auto* module = active_module())
-                module->toggle_pane(); },
+                module->toggle_pane();
+        },
     });
     registry.register_action(ActionDescriptor {
         .id = CONNECTIONS_ACTION_ID,
@@ -828,7 +830,8 @@ void AiModule::register_actions(ModuleRegistry& registry)
         .is_available = [] { return active_module() != nullptr; },
         .trigger = [] {
             if (auto* module = active_module())
-                module->show_connections(); },
+                module->show_connections();
+        },
     });
 }
 

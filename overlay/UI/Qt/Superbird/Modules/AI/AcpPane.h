@@ -54,8 +54,6 @@ public:
     // The section takes the whole pane in place of the conversation, which is kept, as the person manages the site's
     // themes and scripts; or gives it back.
     void set_site_section_expanded(bool);
-    // Puts the start of a message in the current agent's box, for the person to finish.
-    void start_message(QString const&);
 
     // The site of the current tab (a registrable domain, or Ai::BROWSER_SITE), whose conversation the pane shows unless
     // one follows the person.

@@ -790,13 +790,6 @@ public:
 
     void focus_input() { m_input->setFocus(); }
 
-    void start_message(QString const& text)
-    {
-        m_input->setPlainText(text);
-        m_input->moveCursor(QTextCursor::End);
-        m_input->setFocus();
-    }
-
     // The site whose tabs are marked: the home of the conversation that follows the person, or of the one that just
     // went back there.
     std::string marked_site() const
@@ -2560,12 +2553,6 @@ void AcpPane::set_site_section_expanded(bool expanded)
     // NB: Coming back, the conversation takes the focus, as the person opened the pane to talk.
     if (!expanded)
         focus_input();
-}
-
-void AcpPane::start_message(QString const& text)
-{
-    if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
-        page->start_message(text);
 }
 
 void AcpPane::settings_changed()

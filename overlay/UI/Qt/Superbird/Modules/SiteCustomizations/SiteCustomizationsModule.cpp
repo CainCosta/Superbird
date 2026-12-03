@@ -246,7 +246,8 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
         .is_available = [] { return ModuleRegistry::the().is_enabled(MODULE_ID); },
         .trigger = [] {
             if (auto* module = active_module())
-                module->open_page({}); },
+                module->open_page({});
+        },
     });
     registry.register_action(ActionDescriptor {
         .id = NEW_THEME_ACTION_ID,
@@ -272,10 +273,12 @@ void SiteCustomizationsModule::register_actions(ModuleRegistry& registry)
         .is_available = [] {
             auto* module = active_module();
             auto* tab = module ? module->current_web_tab() : nullptr;
-            return ModuleRegistry::the().is_enabled(MODULE_ID) && tab && kind_of_address(qstring_from_ak_string(tab->url().to_byte_string())).has_value(); },
+            return ModuleRegistry::the().is_enabled(MODULE_ID) && tab && kind_of_address(qstring_from_ak_string(tab->url().to_byte_string())).has_value();
+        },
         .trigger = [] {
             if (auto* module = active_module())
-                module->install_current_page(); },
+                module->install_current_page();
+        },
     });
 }
 
@@ -392,12 +395,14 @@ void SiteCustomizationsModule::attach_view(TabState& state)
             if (auto* state = state_for(tab.data()))
                 dismiss_bar(*state);
             if (tab.data() == m_window.current_tab())
-                refresh_sidebar_sections(); },
+                refresh_sidebar_sections();
+        },
         .on_load_finish = [this, tab = QPointer(tab)](URL::URL const&) {
             if (!tab)
                 return;
             if (auto* state = state_for(tab.data()))
-                page_finished_loading(*state); },
+                page_finished_loading(*state);
+        },
     });
 
     if (tab == m_window.current_tab())
