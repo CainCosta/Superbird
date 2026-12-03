@@ -127,6 +127,7 @@ Add `[skip ci]` to a commit message to skip it.
   The catch: a cached object's debug info can point at the checkout that compiled it first.
 - `make apply` (and the automatic re-apply when `patches/` changes) keeps the old timestamps on patched files
   that come out byte-identical (`scripts/preserve-mtimes.py`), so only files a patch change really touched rebuild.
+- `make clean` wipes the build dir for the current preset; dependencies rebuild from the vcpkg cache.
 
 ## Working on several branches at once
 
@@ -142,4 +143,3 @@ make -C "$path" run                             # incremental: the slot keeps it
 
 Slots live next to the main checkout as `Superbird-slot-1..4` (`SUPERBIRD_SLOTS` to change). A slot already on
 the requested branch is preferred, and a slot with uncommitted changes is never switched.
-- `make clean` wipes the build dir for the current preset; dependencies rebuild from the vcpkg cache.
