@@ -14,6 +14,7 @@ namespace {
 
 // NB: Every chip is something the pane can make: a theme (CSS), a user script, or an answer from the page's text. The
 //     order is the order of what people share most for the site.
+// NB: A chip about colors matches the browser (browser_theme), the one look of the person's the AI can read.
 // NB: More specific entries come first: mail.google.com and docs.google.com before Google Search.
 
 constexpr std::string_view GMAIL[] = { "mail.google.com" };
@@ -39,24 +40,24 @@ constexpr SiteSuggestionEntry ENTRIES[] = {
     { "Gmail", GMAIL, {}, { "Hide the side panels and promos", "Make Gmail dark", "Make the inbox denser" } },
     { "Google Docs", GOOGLE_DOCS, {}, { "Make the editor dark", "Widen the page", "Summarize this doc" } },
     { "Google Search", GOOGLE_SEARCH, "/search", { "Hide AI Overviews and sponsored results", "Move the search tools to a sidebar", "Make search dark" } },
-    { "Facebook", FACEBOOK, {}, { "Hide Reels and suggested posts", "Widen the feed", "Restyle Facebook in my colors and font" } },
+    { "Facebook", FACEBOOK, {}, { "Hide Reels and suggested posts", "Widen the feed", "Restyle Facebook to match the browser" } },
     { "YouTube", YOUTUBE, {}, { "Hide Shorts and recommendations", "Make YouTube dark", "Customize the logo and progress bar" } },
     { "Wikipedia", WIKIPEDIA, {}, { "Make Wikipedia dark", "Give it a clean reading layout", "Summarize this article" } },
-    { "Discord", DISCORD, {}, { "Retheme Discord in my colors", "Use a compact layout", "Hide the Nitro upsells" } },
-    { "X", X, {}, { "Hide spam, trends and who to follow", "Bring back the old Twitter look", "Make X dark with my colors" } },
-    { "GitHub", GITHUB, {}, { "Make GitHub dark with my code colors", "Wrap long code lines", "Widen the layout" } },
+    { "Discord", DISCORD, {}, { "Restyle Discord to match the browser", "Use a compact layout", "Hide the Nitro upsells" } },
+    { "X", X, {}, { "Hide spam, trends and who to follow", "Bring back the old Twitter look", "Make X dark to match the browser" } },
+    { "GitHub", GITHUB, {}, { "Make GitHub dark to match the browser", "Wrap long code lines", "Widen the layout" } },
     { "Reddit", REDDIT, {}, { "Hide promoted posts and clutter", "Stop the login popups", "Switch to old Reddit" } },
-    { "Twitch", TWITCH, {}, { "Calm down the chat and sidebar", "Retheme Twitch in my colors", "Hide recommended channels" } },
-    { "WhatsApp", WHATSAPP, {}, { "Retheme WhatsApp in my colors", "Use a compact chat layout", "Blur messages until I hover" } },
+    { "Twitch", TWITCH, {}, { "Calm down the chat and sidebar", "Restyle Twitch to match the browser", "Hide recommended channels" } },
+    { "WhatsApp", WHATSAPP, {}, { "Restyle WhatsApp to match the browser", "Use a compact chat layout", "Blur messages until I hover" } },
     { "Instagram", INSTAGRAM, {}, { "Hide Reels and suggested posts", "Show bigger photos in two columns", "Widen the DMs" } },
-    { "ChatGPT", CHATGPT, {}, { "Widen the chat column", "Make it denser and calmer", "Retheme it in my colors" } },
+    { "ChatGPT", CHATGPT, {}, { "Widen the chat column", "Make it denser and calmer", "Restyle ChatGPT to match the browser" } },
     { "Amazon", AMAZON, {}, { "Hide sponsored products", "Show who is really selling this", "Summarize the reviews" } },
     { "LinkedIn", LINKEDIN, {}, { "Hide promoted and suggested posts", "Hide the feed, keep messages and jobs", "Summarize this profile" } },
     { "Roblox", ROBLOX, {}, { "Give Roblox a custom background", "Recolor the buttons", "Make Roblox dark" } },
     { "Tumblr", TUMBLR, {}, { "Retheme my dashboard", "Hide the sidebar and ads", "Make Tumblr dark" } },
 };
 
-constexpr Suggestions GENERAL { "Make this site dark", "Hide the clutter on this page", "Restyle this site in my colors" };
+constexpr Suggestions GENERAL { "Make this site dark", "Hide the clutter on this page", "Restyle to match the browser" };
 constexpr Suggestions BROWSER_PAGE { "Summarize my open tabs", "Close my duplicate tabs", "What can you do?" };
 
 char lower(char c)

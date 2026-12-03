@@ -407,7 +407,19 @@ void AiService::try_customization(bool is_script, Json const& arguments, std::st
         m_trial_timer->start(TRIAL_LIMIT_MS);
         if (is_script)
             tab->view().reload();
-        done(ToolResult::text(is_script ? "The script is running on the tab, which is reloading. Nothing is saved. Call end_try when you are done." : "The theme is showing on the tab. Nothing is saved. Call end_try when you are done."));
+        if (is_script) {
+            done(ToolResult::text("The script is running on the tab, which is reloading. Nothing is saved. Call end_try when you are done."));
+            return;
+        }
+        // NB: A theme being tried shows on every tab it matches, such as the pages survey_site kept open.
+        std::string others;
+        for (auto const& [other, id] : m_tab_ids) {
+            if (!other || other.data() == tab.data() || !is_tab_usable(*other) || !Sc::applies(parsed, to_std(other->url().serialize())))
+                continue;
+            others += (others.empty() ? "" : ", ") + std::to_string(id);
+        }
+        done(ToolResult::text(others.empty() ? "The theme is showing on the tab. Nothing is saved. Call end_try when you are done."
+                                             : "The theme is showing on the tab, and on the other open tabs it matches: " + others + ". Look at each with screenshot. Nothing is saved. Call end_try when you are done."));
     };
     if (!is_script) {
         start({});

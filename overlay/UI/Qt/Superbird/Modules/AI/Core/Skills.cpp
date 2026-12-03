@@ -23,10 +23,30 @@ A theme is a UserCSS file: CSS with a small header, the same format the Stylus e
 ## Steps
 
 1. Call `list_customizations` with the site's address in `url`. If a theme for the site exists and you made it, call `get_customization` and change it with `save_theme` and its `id`, unless the change is one the person would switch off on its own (see below).
-2. Look at the page. Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
+2. Look at the page. When the ask is about the whole site, or what the person names is not on the open page, explore the site first (see "Explore the site, not only the page"). Call `inspect_page` (give a `selector` to look inside one part) to learn real tags, ids and classes. Call `computed_style` on an element to see the colors, fonts and sizes it has now. Never guess class names; pages change them often, so prefer stable ones (ids, semantic tags, `[data-*]`, `[aria-*]`).
 3. Write the theme and call `try_theme` with the whole file. It applies to the open tab at once and is never saved. Use `screenshot` to look at the result, change the file and call `try_theme` again until it is right.
 4. Call `check_scope` with the file and a few addresses, call `end_try`, then `save_theme` with the final file. Themes save without asking. Tell the person what you saved and that they can switch it off or restore an earlier version in Themes and Scripts (about:customizations).
 5. When the look is a matter of taste, offer versions instead of saving one; see "Offer versions to compare" below.
+
+## Explore the site, not only the page
+
+The open page is one page of the site. What the person wants hidden or restyled is often somewhere else: YouTube's Shorts shelf is on the home page and in search results, not on a video. Never decide something is not there, or that a selector is wrong, from the open page alone.
+
+- For "hide X", and for a restyle of the whole site, call `survey_site` with `keep_open: true`. Give `urls` for pages where the thing should show (the home page, a search result, a profile, a video) and `look_for` with the selectors you think it has. It opens the pages in the AI workspace and tells, for each page, how many elements each selector finds.
+- Where a selector finds nothing anywhere, look for the thing on the kept-open tabs with `find_text` and `inspect_page`, and fix the selector. Some things show only further down, after the page loads more, or when signed in; `scroll` a kept-open tab and look again before you give up. If it truly is not on any page, tell the person what you looked at.
+- Themes and scripts people share for the site (userstyles.org, Greasy Fork, uBlock Origin filter lists on GitHub) are a good place to find selectors, when you can search the web. They go stale, so treat what you find as a guess to check on the kept-open tabs, never as the answer.
+- Write the selectors for the site, not for what shows right now. A rule that matches nothing on the open page is fine when it matches on the pages where the thing shows; CSS applies whenever the element appears, even when the site builds it later.
+- Try the theme with `try_theme`: it shows on every open tab it matches, and says which. Look at each with `screenshot`, and call `check_scope` with their `tab_ids` to see what each selector finds on each page. Then close the tabs you opened with `close_tab`.
+- For a small change to something on the open page, skip the tour; it only makes the person wait.
+
+## Match the browser
+
+When the person asks to match a site to the browser, to their colors or to their theme, call `browser_theme`. It tells whether Superbird is light or dark, which color theme they picked, the accent, and `site_roles`: the color for the site's background, surfaces, raised surfaces, borders, text, muted text, links, buttons and hover. Use those colors by role; do not take colors from a screenshot of the browser.
+
+- Follow its appearance. When it is dark and the site has its own dark mode, turn that on and point the site's color variables at the roles; otherwise follow "Dark mode, step by step" below with the roles as the palette. When it is light, keep the site light and use the roles for surfaces, links and buttons.
+- The accent goes on links, buttons, focus rings, selection and the site's own accent color. Keep brand logos, images and media as they are.
+- Check contrast as always: `accent_contrast_on_background` tells whether the accent reads as link text; if it is under 4.5, use it for fills and borders and give links a shade of it that reaches 4.5:1.
+- It is a matter of taste, so offer two versions with `offer_theme_options`, such as a light tint (accent and surfaces only) and a full match (every role).
 
 ## Offer versions to compare
 
@@ -143,7 +163,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 
 1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and cannot run code.
 2. Call `list_customizations` with the site's address in `url`. If a script for the site exists and you made it, call `get_customization` and update it with `save_script` and its `id` (see below on new or edit).
-3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
+3. Learn the site, not only the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names. When what the script acts on is not on the open page, call `survey_site` with `urls`, `look_for` and `keep_open: true` to find the pages where it shows (see "Explore the site" in make-a-theme).
 4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
 5. Call `check_scope` with the file and a few addresses, call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking; tell the person what the script does and that they can switch it off in Themes and Scripts.
 
@@ -158,6 +178,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
   4. `domain("example.com")`: the site and every subdomain, only when `survey_site` shows the subdomains share the same chrome.
   Call `survey_site` on a site you do not know: it samples its pages, groups their addresses into shapes such as `/products/:param`, and tells which shapes share a layout.
 - **Single-page apps.** On a site that changes pages without loading them, scope by host or domain and narrow inside the CSS with layout anchors: classes on `body` or `html`, landmark ids, `:has()`. A script `@match`es the host and checks `location` again when the app navigates (listen for `popstate`, or watch the title or main element).
+- **Elements that come later.** Most sites build parts of the page after it loads and change pages without loading them. Never stop when an element is missing: watch for it with a `MutationObserver` on `document.documentElement` (`childList: true, subtree: true`) and act on what matches each time, so the script works on every page of the site, whether or not the element is there now. Mark what you handled (a `data-` attribute) so it is not handled twice. If CSS can do it, such as hiding, a theme is better: its rules apply whenever the element shows.
 - **Say what it is.** Put the purpose, the scope and why in `@description`, such as `Hides the promo bar on product pages (example.com/products/*): it covers the price`.
 - **Check before you save.** Call `check_scope` with the file and a few addresses or open tabs: it tells which run it, and how many elements each of a theme's selectors finds. Then tell the person how far it reaches, in one line.
 
@@ -199,7 +220,7 @@ static constexpr std::string_view OVERVIEW = R"SKILL(Superbird keeps per-site th
 - make-a-theme: restyle a site. Themes save without asking.
 - make-a-script: change what a site does, when CSS cannot. A saved script runs right away; the person can switch it off in Themes and Scripts.
 Debugging a site is read-only: report what you find. To change one, a theme first, a script only for what CSS cannot do. Never edit one the person made (made_by not ai:). Keep each to the narrowest scope: url() for a page, url-prefix() for a host or section, a host-pinned regexp() for an address shape, domain() only when survey_site shows the subdomains share their chrome. Run check_scope before saving and tell the person how far it reaches.
-Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; offer_theme_options shows the person versions of a theme to compare on the page and saves the one they pick; set_enabled switches an item on or off; survey_site samples a site's pages and check_scope tells where a file would run. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
+Call site_guide with topic "make-a-theme" or "make-a-script" for the full text. The tools: list_customizations and get_customization read what is kept; inspect_page and computed_style show a page's real elements and styles; try_theme and try_script run a draft on the open tab without saving; end_try ends the draft; save_theme and save_script keep the final file; offer_theme_options shows the person versions of a theme to compare on the page and saves the one they pick; set_enabled switches an item on or off; survey_site explores a site's pages, can count where a selector shows and keep the pages open to try a theme on, and check_scope tells where a file would run; browser_theme tells the browser's own colors, to match a site to it. You can never delete one. Passwords, private windows and Superbird's own pages stay out of reach.)SKILL"sv;
 
 std::vector<Skill> const& skills()
 {

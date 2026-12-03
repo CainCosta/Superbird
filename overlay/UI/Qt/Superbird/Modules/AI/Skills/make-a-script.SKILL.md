@@ -11,7 +11,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
 
 1. If CSS alone can do it, use the make-a-theme skill instead: it is safer and cannot run code.
 2. Call `list_customizations` with the site's address in `url`. If a script for the site exists and you made it, call `get_customization` and update it with `save_script` and its `id` (see below on new or edit).
-3. Learn the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names.
+3. Learn the site, not only the page. Call `inspect_page` and `computed_style` for real selectors; do not guess class names. When what the script acts on is not on the open page, call `survey_site` with `urls`, `look_for` and `keep_open: true` to find the pages where it shows (see "Explore the site" in make-a-theme).
 4. Write the script and call `try_script` with the whole file. It runs on the open tab, then the tab reloads so it runs from the start. It is never saved. Use `read_page`, `page_text` or `screenshot` to check the result and call `try_script` again with fixes. `try_script` refuses a page that has a password field.
 5. Call `check_scope` with the file and a few addresses, call `end_try` (the tab reloads without the script), then `save_script`. It saves without asking; tell the person what the script does and that they can switch it off in Themes and Scripts.
 
@@ -26,6 +26,7 @@ A user script is a JavaScript file with the standard `==UserScript==` header Tam
   4. `domain("example.com")`: the site and every subdomain, only when `survey_site` shows the subdomains share the same chrome.
   Call `survey_site` on a site you do not know: it samples its pages, groups their addresses into shapes such as `/products/:param`, and tells which shapes share a layout.
 - **Single-page apps.** On a site that changes pages without loading them, scope by host or domain and narrow inside the CSS with layout anchors: classes on `body` or `html`, landmark ids, `:has()`. A script `@match`es the host and checks `location` again when the app navigates (listen for `popstate`, or watch the title or main element).
+- **Elements that come later.** Most sites build parts of the page after it loads and change pages without loading them. Never stop when an element is missing: watch for it with a `MutationObserver` on `document.documentElement` (`childList: true, subtree: true`) and act on what matches each time, so the script works on every page of the site, whether or not the element is there now. Mark what you handled (a `data-` attribute) so it is not handled twice. If CSS can do it, such as hiding, a theme is better: its rules apply whenever the element shows.
 - **Say what it is.** Put the purpose, the scope and why in `@description`, such as `Hides the promo bar on product pages (example.com/products/*): it covers the price`.
 - **Check before you save.** Call `check_scope` with the file and a few addresses or open tabs: it tells which run it, and how many elements each of a theme's selectors finds. Then tell the person how far it reaches, in one line.
 

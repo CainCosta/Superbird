@@ -343,6 +343,8 @@ if (SUPERBIRD_MODULE_AI)
         Superbird/Modules/AI/Core/AiApprovals.h
         Superbird/Modules/AI/Core/AiPolicy.cpp
         Superbird/Modules/AI/Core/AiPolicy.h
+        Superbird/Modules/AI/Core/BrowserTheme.cpp
+        Superbird/Modules/AI/Core/BrowserTheme.h
         Superbird/Modules/AI/Core/ChatMarkdown.cpp
         Superbird/Modules/AI/Core/ChatMarkdown.h
         Superbird/Modules/AI/Core/DevLog.cpp
