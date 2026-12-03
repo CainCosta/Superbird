@@ -1215,6 +1215,11 @@ apps = true
     EXPECT(filtered_toml.find("approval_policy") == std::string::npos);
     EXPECT(filtered_toml.find("trust_level") == std::string::npos);
 
+    // Top-level inline-table `model_providers = { ... }` is preserved alongside `model_provider`.
+    auto inline_providers = filter_codex_config_toml("model_provider = \"gw\"\nmodel_providers = { gw = { name = \"GW\", base_url = \"https://inline.example/v1\" } }\n");
+    EXPECT(inline_providers.find("model_provider = \"gw\"") != std::string::npos);
+    EXPECT(inline_providers.find("model_providers = { gw = { name = \"GW\", base_url = \"https://inline.example/v1\" } }") != std::string::npos);
+
     // Preparing an isolated CODEX_HOME links auth.json, writes filtered config.toml, disables ~/.agents/skills,
     // and never copies personal AGENTS.md or personal ~/.codex/skills.
     namespace fs = std::filesystem;

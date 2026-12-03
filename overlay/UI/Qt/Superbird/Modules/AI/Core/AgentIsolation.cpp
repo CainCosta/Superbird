@@ -8,11 +8,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <system_error>
+#include <unistd.h>
 
 namespace Superbird::Ai {
 
@@ -288,15 +290,21 @@ bool write_file_atomic(std::filesystem::path const& path, std::string_view conte
     fs::create_directories(path.parent_path(), error);
     if (error)
         return false;
+    static std::atomic<uint64_t> counter { 0 };
     auto temporary = path;
-    temporary += ".new";
+    temporary += ".new." + std::to_string(static_cast<long>(::getpid())) + "." + std::to_string(++counter);
+    bool wrote = false;
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file)
-            return false;
-        file.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!file)
-            return false;
+        if (file) {
+            file.write(content.data(), static_cast<std::streamsize>(content.size()));
+            file.close();
+            wrote = static_cast<bool>(file);
+        }
+    }
+    if (!wrote) {
+        fs::remove(temporary, error);
+        return false;
     }
     if (owner_only)
         fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, error);
@@ -521,10 +529,10 @@ std::string filter_codex_config_toml(std::string_view user_toml, std::vector<std
         if (!key_segments.empty()) {
             switch (section) {
             case SectionKind::TopLevel:
-                if (key_segments.size() == 1)
-                    keep = is_safe_codex_key(key_segments[0]);
-                else if (key_segments[0] == "model_providers")
+                if (key_segments[0] == "model_providers")
                     keep = true;
+                else if (key_segments.size() == 1)
+                    keep = is_safe_codex_key(key_segments[0]);
                 else if (key_segments[0] == "profiles" && key_segments.size() == 3)
                     keep = is_safe_codex_key(key_segments[2]);
                 break;
