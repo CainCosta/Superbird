@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 
 def git(upstream, *args):
@@ -41,10 +42,16 @@ def changed_paths(upstream, a, b):
 
 
 def save(upstream, state_file, new_base):
-    try:
-        os.remove(state_file)
-    except FileNotFoundError:
-        pass
+    # Drop state left behind by applies that failed before their restore step.
+    state_dir = os.path.dirname(state_file) or "."
+    for name in os.listdir(state_dir):
+        if name.startswith("superbird-mtimes.") and name.endswith(".json"):
+            path = os.path.join(state_dir, name)
+            try:
+                if path == state_file or os.path.getmtime(path) < time.time() - 3600:
+                    os.remove(path)
+            except OSError:
+                pass
     try:
         old_head = git(upstream, "rev-parse", "--verify", "-q", "HEAD").decode().strip()
         git(upstream, "cat-file", "-e", f"{new_base}^{{commit}}")

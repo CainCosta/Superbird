@@ -71,20 +71,14 @@ cmd_list() {
     done
 }
 
-# Serialize slot selection and claiming across processes. mkdir is atomic; a mutex older than a
-# minute is left over from a killed process and is broken.
+# Serialize slot selection, claiming and releasing across processes with a kernel flock on fd 9.
+# The lock belongs to this shell's open file, so the kernel drops it if the process dies, and
+# closing fd 9 releases it exactly once.
 take_mutex() {
-    local mutex="$LOCK_DIR/.mutex" tries=0
-    until mkdir "$mutex" 2>/dev/null; do
-        if [[ -d "$mutex" ]] && (( $(date +%s) - $(file_mtime "$mutex") > 60 )); then
-            rmdir "$mutex" 2>/dev/null || true
-            continue
-        fi
-        (( ++tries > 600 )) && { echo "[superbird] Timed out waiting for $mutex." >&2; exit 1; }
-        sleep 0.1
-    done
+    exec 9>>"$LOCK_DIR/.mutex"
+    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 }
-drop_mutex() { rmdir "$LOCK_DIR/.mutex" 2>/dev/null || true; }
+drop_mutex() { exec 9>&-; }
 
 # 0 if slot $1's checkout or its upstream/ has local changes.
 slot_dirty() {
@@ -102,7 +96,9 @@ drop_claim() {
     local lock
     [[ -n "$CLAIM_SLOT" ]] || return 0
     lock="$(lock_file "$CLAIM_SLOT")"
+    take_mutex
     if [[ -f "$lock" && "$(sed -n 3p "$lock")" == "$CLAIM_TOKEN" ]]; then rm -f "$lock"; fi
+    drop_mutex
     CLAIM_SLOT=""
 }
 
@@ -138,6 +134,7 @@ cmd_acquire() {
         done
     fi
     if [[ -z "$pick" ]]; then
+        trap - EXIT
         drop_mutex
         echo "[superbird] No free clean slot out of $SLOTS:" >&2
         cmd_list >&2
@@ -147,8 +144,8 @@ cmd_acquire() {
     CLAIM_SLOT="$pick"
     CLAIM_TOKEN="$$-$RANDOM-$(date +%s)"
     printf '%s\n%s\n%s\n' "$owner" "$(date '+%Y-%m-%d %H:%M')" "$CLAIM_TOKEN" > "$(lock_file "$pick")"
-    drop_mutex
     trap 'drop_claim' EXIT
+    drop_mutex
     path="$(slot_path "$pick")"
 
     git -C "$MAIN_ROOT" fetch -q origin main
@@ -200,7 +197,9 @@ cmd_release() {
         n="${arg##*"$SLOT_PREFIX"}"
         [[ "$n" =~ ^[0-9]+$ ]] || { echo "[superbird] $arg is not a slot." >&2; exit 1; }
     fi
+    take_mutex
     rm -f "$(lock_file "$n")"
+    drop_mutex
     echo "[superbird] Released slot $n." >&2
 }
 
