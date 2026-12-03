@@ -100,10 +100,12 @@ Json browser_theme_json(BrowserTheme const& theme)
     result.set("site_roles", colors_json(roles));
 
     auto background = browser_color(roles, "background");
-    auto ratio = std::round(contrast_ratio(theme.accent, background) * 10) / 10;
+    auto exact_ratio = contrast_ratio(theme.accent, background);
+    auto ratio = std::round(exact_ratio * 10) / 10;
     result.set("accent_contrast_on_background", Json::number(ratio));
     std::string notes = "Match a site by role: give the site_roles colors to the site's own background, surfaces, borders, text, links and buttons, in this appearance. ";
-    notes += ratio >= 4.5 ? "The accent is clear enough for link text on the background. "
+    // NB: Judged on the exact ratio, since 4.47 rounds to 4.5 and is still too faint for link text.
+    notes += exact_ratio >= 4.5 ? "The accent is clear enough for link text on the background. "
                           : "The accent is under 4.5:1 on the background, so use it for fills, borders and focus, and keep link text in a lighter or darker shade of it that reaches 4.5:1. ";
     if (theme.color_theme == "neutral")
         notes += "The neutral color theme has no tint: the match is the grays and the accent alone. ";

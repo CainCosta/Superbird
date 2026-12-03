@@ -814,9 +814,12 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
     std::vector<std::string> asked_urls;
     if (auto const* list = arguments.find("urls"); list && list->is_array()) {
         for (auto const& item : list->items()) {
-            auto url = item.as_string().substr(0, item.as_string().find('#'));
-            if (!in_site(url) || !is_address_available(url)) {
-                done(ToolResult::error("Every address in urls must be a web page of " + site + " (http or https), and " + url + " is not one."));
+            auto given = item.as_string().substr(0, item.as_string().find('#'));
+            // NB: Checked as the browser will open it, so a host the check sees is the host that is opened.
+            auto parsed = URL::Parser::basic_parse(StringView { given.data(), given.size() });
+            auto url = parsed.has_value() ? to_std(parsed->serialize()) : std::string {};
+            if (url.empty() || !in_site(url) || !is_address_available(url)) {
+                done(ToolResult::error("Every address in urls must be a web page of " + site + " (http or https), and " + given + " is not one."));
                 return;
             }
             if (asked_urls.size() < MAX_SURVEY_PAGES && std::find(asked_urls.begin(), asked_urls.end(), url) == asked_urls.end())
@@ -916,7 +919,7 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                                                      : "The subdomains sampled have different chrome (landmarks), so keep to url-prefix() or a host-pinned regexp().\n";
         }
         if (survey->keep_open) {
-            text += "\nThe sampled pages stay open in the AI workspace. A try_theme shows on every one its rules match, so check each with screenshot and check_scope (tab_ids), and close them with close_tab when you are done.\n";
+            text += "\nThe pages the survey opened stay open in the AI workspace, listed above with their tab ids. A try_theme shows on every one its rules match, so check each with screenshot and check_scope (tab_ids), and close those tabs, and only those, with close_tab when you are done.\n";
         }
         done(ToolResult::text(std::move(text)));
     };
@@ -944,8 +947,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                 sample.found.emplace_back(selector, count.error.empty() ? count.text + " elements" : "not counted (" + count.error + ")");
             }
             if (!survey->look_for.empty() && !found_some && now_ms() < look_until && read_again && alive()) {
-                QTimer::singleShot(SURVEY_LOOK_RETRY_MS, this, [this, survey, read_again, page, url, tab_id, look_until, next, sample = std::move(sample)]() mutable {
-                    if (page && is_tab_usable(*page)) {
+                QTimer::singleShot(SURVEY_LOOK_RETRY_MS, this, [this, survey, alive, read_again, page, url, tab_id, look_until, next, sample = std::move(sample)]() mutable {
+                    if (page && is_tab_usable(*page) && alive()) {
                         (*read_again)(*page, url, tab_id, look_until, next);
                         return;
                     }
@@ -1019,7 +1022,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                 report();
         };
         auto look_until = now_ms() + SURVEY_LOOK_WAIT_MS;
-        (*read_page)(*tab, survey->start_url, survey->keep_open ? tab_id_for(*tab) : std::string {}, look_until, one_done);
+        // NB: The tab the survey starts from is not one it opened, so it is never listed among the tabs to close.
+        (*read_page)(*tab, survey->start_url, std::string {}, look_until, one_done);
         // NB: A page looked through for something gets longer to build itself, since apps fill in their feeds late.
         auto settle_ms = survey->look_for.empty() ? SURVEY_SETTLE_MS : SURVEY_LOOK_SETTLE_MS;
         for (auto const& url : sample) {
@@ -1030,8 +1034,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             }
             QPointer<Ladybird::Tab> opened = open_ai_tab(*window, *parsed);
             auto keep_open = survey->keep_open;
-            auto close_and_continue = [opened, one_done, keep_open] {
-                if (opened && !keep_open)
+            auto close_and_continue = [opened, one_done, keep_open, alive] {
+                if (opened && (!keep_open || !alive()))
                     opened->request_close();
                 one_done();
             };
@@ -1051,8 +1055,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                     QTimer::singleShot(250, this, [poll] { (*poll)(); });
                     return;
                 }
-                QTimer::singleShot(settle_ms, this, [this, opened, url, read_page, close_and_continue, keep_open] {
-                    if (!opened || !is_tab_usable(*opened)) {
+                QTimer::singleShot(settle_ms, this, [this, opened, url, read_page, close_and_continue, keep_open, alive] {
+                    if (!opened || !is_tab_usable(*opened) || !alive()) {
                         close_and_continue();
                         return;
                     }
