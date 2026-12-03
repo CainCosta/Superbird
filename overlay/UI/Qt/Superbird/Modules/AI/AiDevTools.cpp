@@ -49,6 +49,9 @@ static constexpr size_t MAX_HTML_BYTES = 64 * 1024;
 static constexpr int SURVEY_PAGE_TIMEOUT_MS = 15'000;
 static constexpr int SURVEY_SETTLE_MS = 800;
 static constexpr int SURVEY_LOOK_SETTLE_MS = 2500;
+// How long a page where none of the look_for selectors has shown yet is read again, and how often.
+static constexpr int SURVEY_LOOK_WAIT_MS = 10'000;
+static constexpr int SURVEY_LOOK_RETRY_MS = 1500;
 static constexpr int DEFAULT_SURVEY_PAGES = 6;
 static constexpr int MAX_SURVEY_PAGES = 8;
 static constexpr size_t MAX_SURVEY_SELECTORS = 10;
@@ -918,19 +921,38 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
         done(ToolResult::text(std::move(text)));
     };
 
-    auto read_page = std::make_shared<std::function<void(Ladybird::Tab&, std::string, std::string, std::function<void()>)>>();
-    *read_page = [this, survey](Ladybird::Tab& page_tab, std::string url, std::string tab_id, std::function<void()> next) {
+    auto alive = call_alive();
+    // NB: look_until is when to stop reading a page again in which nothing looked for has shown yet: apps such as YouTube
+    //     build their shelves and menus seconds after the page has loaded.
+    auto read_page = std::make_shared<std::function<void(Ladybird::Tab&, std::string, std::string, int64_t, std::function<void()>)>>();
+    *read_page = [this, survey, alive, weak_read_page = std::weak_ptr(read_page)](Ladybird::Tab& page_tab, std::string url, std::string tab_id, int64_t look_until, std::function<void()> next) {
         auto promise = page_tab.view().request_reader_document();
         auto answered = std::make_shared<bool>(false);
-        promise->when_resolved([survey, url, tab_id, next, answered](String& html) {
+        QPointer<Ladybird::Tab> page = &page_tab;
+        // NB: Held while the page answers, so a read again can still happen once the survey's setup has returned.
+        auto read_again = weak_read_page.lock();
+        promise->when_resolved([this, survey, alive, read_again, page, url, tab_id, look_until, next, answered](String& html) {
             if (*answered)
                 return;
             *answered = true;
             PageInspector inspector(std::string_view(html.bytes_as_string_view().characters_without_null_termination(), html.bytes().size()));
             Sample sample { url, inspector.layout_fingerprint(), {}, tab_id };
+            bool found_some = false;
             for (auto const& selector : survey->look_for) {
                 auto count = inspector.count(selector);
+                found_some |= count.error.empty() && count.text != "0";
                 sample.found.emplace_back(selector, count.error.empty() ? count.text + " elements" : "not counted (" + count.error + ")");
+            }
+            if (!survey->look_for.empty() && !found_some && now_ms() < look_until && read_again && alive()) {
+                QTimer::singleShot(SURVEY_LOOK_RETRY_MS, this, [this, survey, read_again, page, url, tab_id, look_until, next, sample = std::move(sample)]() mutable {
+                    if (page && is_tab_usable(*page)) {
+                        (*read_again)(*page, url, tab_id, look_until, next);
+                        return;
+                    }
+                    survey->samples.push_back(std::move(sample));
+                    next();
+                });
+                return;
             }
             survey->samples.push_back(std::move(sample));
             next();
@@ -949,7 +971,6 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
         });
     };
 
-    auto alive = call_alive();
     fetch_tree(*target->tab, [this, tab, window, survey, wanted, asked_urls, read_page, report, done, alive](std::optional<PageTree> page) {
         if (!tab || !window || !page) {
             done(ToolResult::error(std::string(PAGE_DID_NOT_ANSWER)));
@@ -997,7 +1018,8 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
             if (survey->pending > 0 && --survey->pending == 0)
                 report();
         };
-        (*read_page)(*tab, survey->start_url, survey->keep_open ? tab_id_for(*tab) : std::string {}, one_done);
+        auto look_until = now_ms() + SURVEY_LOOK_WAIT_MS;
+        (*read_page)(*tab, survey->start_url, survey->keep_open ? tab_id_for(*tab) : std::string {}, look_until, one_done);
         // NB: A page looked through for something gets longer to build itself, since apps fill in their feeds late.
         auto settle_ms = survey->look_for.empty() ? SURVEY_SETTLE_MS : SURVEY_LOOK_SETTLE_MS;
         for (auto const& url : sample) {
@@ -1034,7 +1056,7 @@ void AiService::survey_site(Json const& arguments, std::string const& app_name, 
                         close_and_continue();
                         return;
                     }
-                    (*read_page)(*opened, url, keep_open ? tab_id_for(*opened) : std::string {}, close_and_continue);
+                    (*read_page)(*opened, url, keep_open ? tab_id_for(*opened) : std::string {}, now_ms() + SURVEY_LOOK_WAIT_MS, close_and_continue);
                 });
             };
             QTimer::singleShot(500, this, [poll] { (*poll)(); });
