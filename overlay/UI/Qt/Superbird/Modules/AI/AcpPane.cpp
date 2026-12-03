@@ -576,8 +576,11 @@ public:
         // NB: Lists in answers indent a little, as the pane is narrow.
         m_exchange->document()->setIndentWidth(16);
         QObject::connect(m_exchange, &QTextBrowser::anchorClicked, this, [this](QUrl const& url) {
-            // NB: Only links to the web open, in a tab; mail links go to the mail app.
-            if (url.scheme() == "http" || url.scheme() == "https") {
+            // NB: Only links to the web open, in a tab; mail links go to the mail app, and links to a heading scroll to it.
+            if (url.scheme().isEmpty() && url.path().isEmpty() && url.hasFragment()) {
+                m_exchange->scrollToAnchor(url.fragment());
+                m_follow_answer = false;
+            } else if (url.scheme() == "http" || url.scheme() == "https") {
                 if (m_pane.window_hooks().open_url)
                     m_pane.window_hooks().open_url(url);
             } else if (url.scheme() == "mailto") {

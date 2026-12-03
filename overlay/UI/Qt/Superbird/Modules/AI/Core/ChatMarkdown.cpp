@@ -188,6 +188,9 @@ std::string settle_streaming(std::string_view markdown)
     size_t code = 0;
     size_t code_at = 0;
     bool in_destination = false;
+    // Where the open link's label starts and ends, so a link whose address is still arriving can show as its label.
+    size_t label_at = 0;
+    size_t destination_at = 0;
     std::vector<size_t> brackets;
     std::optional<size_t> dangling;
     for (size_t index = paragraph; index < lines.size(); ++index) {
@@ -247,9 +250,12 @@ std::string settle_streaming(std::string_view markdown)
             }
             if (c == ']') {
                 if (!brackets.empty()) {
+                    auto opened_at = brackets.back();
                     brackets.pop_back();
                     if (i + 1 < line.size() && line[i + 1] == '(') {
                         in_destination = true;
+                        label_at = opened_at;
+                        destination_at = line_start + i;
                         i += 2;
                         continue;
                     }
@@ -299,6 +305,14 @@ std::string settle_streaming(std::string_view markdown)
     } else if (dangling) {
         out.resize(*dangling);
     }
+    // NB: A link whose address is still arriving shows as its label only, so it can't be clicked to a cut-off address.
+    if (in_destination && destination_at < out.size()) {
+        out.resize(destination_at);
+        if (label_at > 0 && out[label_at - 1] == '!')
+            out.erase(label_at - 1, 2);
+        else
+            out.erase(label_at, 1);
+    }
     // Brackets that do not close yet, from the last, so the earlier places stay put.
     for (auto it = brackets.rbegin(); it != brackets.rend(); ++it) {
         if (*it >= out.size())
@@ -316,8 +330,6 @@ std::string settle_streaming(std::string_view markdown)
     }
     if (code != 0)
         out.append(code, '`');
-    if (in_destination)
-        out += ')';
     for (auto it = open.rbegin(); it != open.rend(); ++it)
         out.append(it->length, it->marker);
     return out;
@@ -338,6 +350,7 @@ std::string chat_markdown_html(std::string_view markdown, bool streaming, ChatMa
     replace_all(html, "</del>", "</s>");
     // NB: Task boxes stand in for the bullet.
     replace_all(html, "<ul class=\"contains-task-list\">", "<ul style=\"list-style-type:none;\">");
+    replace_all(html, "<ol class=\"contains-task-list\">", "<ol style=\"list-style-type:none;\">");
     // NB: Without a solid style, Qt draws the border as a bevel, half of which is lost on a light pane.
     replace_all(html, "<table>", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse; border-style:solid; border-color:" + colors.rule + ";\">");
     // NB: A code block's last line end would show as an empty line in its box.

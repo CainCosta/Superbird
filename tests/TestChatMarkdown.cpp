@@ -76,7 +76,9 @@ int main()
     EXPECT_SETTLED("**a `b", "**a `b`**");
 
     // Links.
-    EXPECT_SETTLED("see [the docs](https://exa", "see [the docs](https://exa)");
+    EXPECT_SETTLED("see [the docs](https://exa", "see the docs");
+    EXPECT_SETTLED("see ![pic](https://exa", "see pic");
+    EXPECT_SETTLED("[a [b](https://exa", "a b");
     EXPECT_SETTLED("see [the do", "see the do");
     EXPECT_SETTLED("see ![pic", "see pic");
     EXPECT_SETTLED("see [a](b) and c", "see [a](b) and c");
@@ -112,6 +114,7 @@ int main()
     EXPECT_HTML("use `make`", false, "<code>make</code>");
     EXPECT_HTML("```\nx\n```\n", false, "background-color:#111111;\"><tr><td><pre><code>x</code></pre></td></tr></table>");
     EXPECT_HTML("- [x] done\n", false, "<ul style=\"list-style-type:none;\">");
+    EXPECT_HTML("1. [x] done\n", false, "<ol style=\"list-style-type:none;\">");
     EXPECT_HTML("| a |\n|---|\n| 1 |\n", false, "border-style:solid;");
     EXPECT_HTML("| a |\n|---|\n| 1 |\n", false, "border-color:#222222;");
     EXPECT_HTML("- [x] done\n- [ ] not\n", false, "☑ done");
