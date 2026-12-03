@@ -10,8 +10,8 @@
 // accessibility tree or its HTML.
 
 #include <LibURL/Parser.h>
-#include <LibWebView/Application.h>
 #include <LibWebView/Settings.h>
+#include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
@@ -1492,7 +1492,14 @@ void AiService::browser_theme(Done done)
     auto const& chrome = Ladybird::Theme::chrome();
     auto const& panel = Ladybird::Theme::panel();
     auto hex = [](QColor const& color) { return to_std(color.name(QColor::HexRgb)); };
-    auto const& appearance = WebView::Application::settings().appearance();
+    // NB: Fills such as the address field and hover are see-through overlays; each is given as the solid color it
+    //     makes on what it sits on, since its own color (black or white) is not what shows.
+    auto on = [&hex](QColor const& color, QColor const& backdrop) {
+        auto alpha = color.alphaF();
+        auto mix = [alpha](float top, float bottom) { return top * alpha + bottom * (1 - alpha); };
+        return hex(QColor::fromRgbF(mix(color.redF(), backdrop.redF()), mix(color.greenF(), backdrop.greenF()), mix(color.blueF(), backdrop.blueF())));
+    };
+    auto const& appearance = Ladybird::Application::settings().appearance();
 
     BrowserTheme theme;
     theme.dark = Ladybird::Theme::is_dark();
@@ -1506,11 +1513,11 @@ void AiService::browser_theme(Done done)
         { "toolbar", hex(chrome.toolbar) },
         { "strip", hex(chrome.strip) },
         { "sidebar", hex(chrome.sidebar) },
-        { "field", hex(chrome.field) },
+        { "field", on(chrome.field, chrome.toolbar) },
         { "text", hex(chrome.text) },
         { "muted", hex(chrome.muted) },
         { "icon", hex(chrome.icon) },
-        { "hover", hex(chrome.hover) },
+        { "hover", on(chrome.hover, chrome.toolbar) },
         { "divider", hex(chrome.divider) },
     };
     theme.panel = {
@@ -1519,9 +1526,9 @@ void AiService::browser_theme(Done done)
         { "body", hex(panel.body) },
         { "muted", hex(panel.muted) },
         { "separator", hex(panel.separator) },
-        { "control", hex(panel.control) },
+        { "control", on(panel.control, panel.surface) },
         { "page", hex(panel.page) },
-        { "edge", hex(panel.edge) },
+        { "edge", on(panel.edge, panel.surface) },
         { "link", hex(panel.link) },
         { "warning", hex(panel.warning) },
     };
