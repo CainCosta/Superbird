@@ -33,12 +33,23 @@ std::string default_ai_folder(FolderPlatform, std::string_view home, std::string
 // one that is not an absolute path, the root, their home or a folder that holds it, or a path with . or .. in it.
 std::string resolve_ai_folder(std::string_view chosen, std::string_view home, std::string const& default_folder);
 
-// The files the agents read their instructions from when they start in the folder: AGENTS.md (Codex and most other
-// agents) and CLAUDE.md (Claude Code).
-std::vector<std::string_view> const& instruction_file_names();
+// The Superbird-owned instruction file installed in the AI folder, which both Claude Code and Codex read when they
+// start a conversation in the pane.
+std::string_view instruction_file_name();
 
-// Superbird's instructions for an agent in its folder, written to each of those files.
+// Earlier per-agent instruction files Superbird wrote before consolidating onto SUPERBIRD.md. Only removed when they
+// still carry Superbird's managed marker; any file the person wrote or customized is left alone.
+std::vector<std::string_view> const& legacy_instruction_file_names();
+
+// Superbird's instructions for an agent in its folder (the pane's soul + live tool map), written to SUPERBIRD.md.
 std::string const& agent_instructions();
+
+// Reads the instructions from <folder>/SUPERBIRD.md when present as a regular file inside `folder`, falling back to
+// agent_instructions() otherwise.
+std::string read_ai_folder_instructions(std::string_view folder);
+
+// Joins the AI folder instructions and the per-site conversation instructions for ACP session/new and session/load.
+std::string combine_session_instructions(std::string_view folder_instructions, std::string_view site_instructions);
 
 // Whether a file is one Superbird wrote and keeps up to date: it still starts with Superbird's first line.
 bool is_written_by_superbird(std::string_view text);

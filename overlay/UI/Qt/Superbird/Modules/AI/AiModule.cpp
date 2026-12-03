@@ -128,7 +128,7 @@ static constexpr Array<ModuleOption, 7> OPTIONS { {
     {
         .id = FOLDER_OPTION_ID,
         .label = "AI folder"sv,
-        .description = "Where the agents in the AI pane work and keep what they make. Superbird puts its instructions for them (AGENTS.md, CLAUDE.md) in the usual place, or in a folder that is new or empty; it leaves any other folder as it is. Leave empty for the usual place for app data."sv,
+        .description = "Where the agents in the AI pane work and keep what they make. Superbird puts its instructions for them (SUPERBIRD.md) in the usual place, or in a folder that is new or empty; it leaves any other folder as it is. Leave empty for the usual place for app data."sv,
         .kind = ModuleOption::Kind::Text,
         .default_value = ""sv,
         .placeholder = [] { return StringView { default_folder().data(), default_folder().size() }; },
@@ -347,15 +347,14 @@ std::optional<AiModule::PreparedFolder> AiModule::prepare_ai_folder(std::string&
         problem = "The AI folder " + folder + " is, or holds, your home folder. Pick another in Settings, Superbird, AI.";
         return {};
     }
-    struct Instructions {
-        QString path;
-        std::string_view name;
-        std::optional<std::string> existing;
-        bool readable { true };
-    };
-    std::vector<Instructions> files;
-    for (auto name : Ai::instruction_file_names()) {
-        Instructions entry { dir.filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))), name, {}, true };
+    auto read_entry = [&](std::string_view name) {
+        struct Entry {
+            QString path;
+            std::string_view name;
+            std::optional<std::string> existing;
+            bool readable { true };
+        };
+        Entry entry { dir.filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))), name, {}, true };
         if (QFile file(entry.path); file.exists()) {
             // NB: A file that cannot be read is left alone, like one the person wrote.
             entry.readable = file.open(QIODevice::ReadOnly);
@@ -364,22 +363,30 @@ std::optional<AiModule::PreparedFolder> AiModule::prepare_ai_folder(std::string&
         }
         if (entry.existing && Ai::is_written_by_superbird(*entry.existing))
             is_superbirds = true;
-        files.push_back(std::move(entry));
-    }
-    bool has_instructions = false;
-    for (auto const& entry : files) {
-        if (!entry.readable)
-            continue;
-        if (!is_superbirds || !Ai::should_write_instructions(entry.existing)) {
-            has_instructions = has_instructions || (entry.existing && Ai::is_written_by_superbird(*entry.existing));
-            continue;
-        }
-        QSaveFile file(entry.path);
+        return entry;
+    };
+
+    auto primary = read_entry(Ai::instruction_file_name());
+    std::vector<decltype(primary)> legacy_files;
+    for (auto name : Ai::legacy_instruction_file_names())
+        legacy_files.push_back(read_entry(name));
+
+    bool has_instructions = primary.existing.has_value();
+    if (is_superbirds && primary.readable && Ai::should_write_instructions(primary.existing)) {
+        QSaveFile file(primary.path);
         auto const& text = Ai::agent_instructions();
         if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) < 0 || !file.commit())
-            dbgln("AI: could not write {} in the AI folder", StringView { entry.name.data(), entry.name.size() });
+            dbgln("AI: could not write {} in the AI folder", StringView { primary.name.data(), primary.name.size() });
         else
             has_instructions = true;
+    }
+    // NB: Clean up legacy Superbird-managed AGENTS.md / CLAUDE.md files once SUPERBIRD.md is in place, leaving any
+    //     version the person edited untouched.
+    if (is_superbirds && has_instructions) {
+        for (auto const& legacy : legacy_files) {
+            if (legacy.existing && Ai::is_written_by_superbird(*legacy.existing))
+                QFile::remove(legacy.path);
+        }
     }
     return PreparedFolder { folder, has_instructions };
 }

@@ -11,6 +11,8 @@
 #include <UI/Qt/Superbird/Modules/AI/AiService.h>
 #include <UI/Qt/Superbird/Modules/AI/AiText.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AgentIsolation.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/ChatMarkdown.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
@@ -1452,7 +1454,7 @@ private:
             return;
         auto& conversation = this->conversation(key);
         AcpSessionSetup setup;
-        setup.instructions = site_instructions(key);
+        setup.instructions = combine_session_instructions(read_ai_folder_instructions(m_running_folder), site_instructions(key));
         conversation.kept = !conversation.apart && hold_site(key);
         if (!conversation.kept && !conversation.apart) {
             conversation.apart = true;
@@ -1857,10 +1859,30 @@ private:
             return;
         }
         m_running_folder = folder->path;
-        // NB: In a folder of the person's own, Superbird leaves its instructions out; the agent still reads them from
-        //     the browser's site guide.
+        // NB: In a folder of the person's own, Superbird leaves SUPERBIRD.md out of the folder; the agent still gets
+        //     Superbird's instructions directly via ACP systemPrompt.
         if (!folder->has_instructions)
-            note("This folder is not Superbird's, so Superbird did not put its instructions for agents in it. They come from the browser's site guide instead.");
+            note("This folder is not Superbird's, so Superbird did not add SUPERBIRD.md to it. The agent still gets Superbird's instructions.");
+        auto environment = QProcessEnvironment::systemEnvironment();
+        auto home = QDir::homePath().toStdString();
+        auto user_codex_home = environment.value("CODEX_HOME").toStdString();
+        auto claude_config_dir = environment.value("CLAUDE_CONFIG_DIR").toStdString();
+        // NB: The pane's agent starts as a session of its own, never as the child of a Claude session Superbird was
+        //     started from, and never inheriting external CODEX_CONFIG overrides.
+        for (auto const& name : environment.keys()) {
+            if (!acp_agent_keeps_variable(name.toStdString()))
+                environment.remove(name);
+        }
+        std::string isolated_codex_home;
+        if (m_agent.id == std::string_view("codex")) {
+            isolated_codex_home = prepare_isolated_codex_home(folder->path, home, user_codex_home);
+            if (isolated_codex_home.empty()) {
+                note("Superbird could not prepare an isolated Codex configuration in the AI folder.");
+                refresh();
+                return;
+            }
+            environment.insert("CODEX_HOME", QString::fromStdString(isolated_codex_home));
+        }
         m_client.reset(new AcpClient(*this, [this](std::string line) {
             if (m_process) {
                 line += '\n';
@@ -1870,20 +1892,20 @@ private:
         // NB: Not a child of the page: an ended agent is left to quit, and its process is deleted when it has.
         m_client->set_runs_freely(AiModule::agents_run_freely());
         m_client->set_config_values(AiModule::agent_config_values(m_agent));
+        if (m_agent.id == std::string_view("claude-code"))
+            m_client->set_claude_settings(load_claude_settings_for_pane(home, claude_config_dir));
         m_process = new QProcess;
         auto arguments = acp_launch_arguments(m_agent);
         // NB: A program started from the Dock has almost no PATH, so the person's own shell finds Node.js (Homebrew,
         //     nvm), and the usual Homebrew folders are added in case their shell setup lives somewhere it does not read.
         QStringList command;
-        for (auto const& argument : arguments)
-            command << QString::fromStdString(argument);
-        auto environment = QProcessEnvironment::systemEnvironment();
-        // NB: The pane's agent starts as a session of its own, never as the child of a Claude session Superbird was
-        //     started from.
-        for (auto const& name : environment.keys()) {
-            if (!acp_agent_keeps_variable(name.toStdString()))
-                environment.remove(name);
+        if (!isolated_codex_home.empty()) {
+            // NB: Re-apply via `env` after the login shell runs its profile, so ~/.zprofile cannot override CODEX_HOME
+            //     or inject CODEX_CONFIG back into the pane's Codex process.
+            command << "env" << "-u" << "CODEX_CONFIG" << shell_quoted("CODEX_HOME=" + isolated_codex_home);
         }
+        for (auto const& argument : arguments)
+            command << shell_quoted(argument);
         environment.insert("PATH", "/opt/homebrew/bin:/usr/local/bin:" + environment.value("PATH", "/usr/bin:/bin"));
         m_process->setProcessEnvironment(environment);
         m_process->setWorkingDirectory(QString::fromStdString(folder->path));

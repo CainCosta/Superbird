@@ -73,8 +73,8 @@ public:
         bool has_instructions { false };
     };
     // Makes the folder if need be and, when the folder is Superbird's (the usual one, or one new or empty), writes
-    // Superbird's instructions for the agents in it (AGENTS.md, CLAUDE.md). Never in the home folder. Nothing, with the
-    // words to tell the person, when the folder cannot be made.
+    // Superbird's instructions for the agents in it (SUPERBIRD.md). Never in the home folder. Nothing, with the words
+    // to tell the person, when the folder cannot be made.
     static std::optional<PreparedFolder> prepare_ai_folder(std::string& problem);
     // Whether the agents in the pane run commands without asking. On unless the person turns it off in Settings; then
     // only commands and files outside the AI folder ask, and the browser and the AI folder's files still never do.

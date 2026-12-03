@@ -44,7 +44,7 @@ std::vector<std::string> acp_launch_arguments(AcpAgent const& agent)
 
 bool acp_agent_keeps_variable(std::string_view name)
 {
-    if (name == "CLAUDECODE" || name == "CLAUDE_PID" || name == "CLAUDE_EFFORT" || name.starts_with("CLAUDE_AGENT_SDK_"))
+    if (name == "CLAUDECODE" || name == "CLAUDE_PID" || name == "CLAUDE_EFFORT" || name == "CODEX_CONFIG" || name.starts_with("CLAUDE_AGENT_SDK_"))
         return false;
     if (!name.starts_with("CLAUDE_CODE_"))
         return true;
@@ -297,17 +297,21 @@ void AcpClient::request_session(Session& session)
     auto params = Json::object();
     params.set("cwd", Json::string(m_folder));
     params.set("mcpServers", m_mcp_servers);
-    // NB: Claude Code reads the folder's own settings, which can allow commands without asking; a folder the person
-    //     opens may hold such settings without their knowing. Only the person's own settings count, and the session
-    //     can never skip its questions. Other agents ignore this.
+    // NB: Isolate Claude Code from personal instructions (~/.claude/CLAUDE.md, rules), personal skills, personal
+    //     plugins, personal MCP servers (~/.claude.json), and untrusted folder settings (.claude/settings.json,
+    //     .mcp.json). Login (Keychain / OAuth / env) and filtered model/provider settings from ~/.claude/settings.json
+    //     are kept; Superbird's own instructions arrive via systemPrompt. Other agents ignore this.
     auto options = Json::object();
-    options.set("settingSources", Json::array({ Json::string("user") }));
+    options.set("settingSources", Json::array());
+    options.set("strictMcpConfig", Json::boolean(true));
+    options.set("skills", Json::array());
     options.set("allowDangerouslySkipPermissions", Json::boolean(false));
     // NB: A person who has Remote Control start with every Claude Code session (or a rollout that does it for them)
     //     would also put each pane conversation on claude.ai, where other Claude sessions can find it and send it work
-    //     meant for them. The pane's conversations stay the pane's own.
-    auto settings = Json::object();
+    //     meant for them. The pane's conversations stay the pane's own, and personal hooks never run.
+    auto settings = m_claude_settings.is_object() ? m_claude_settings : Json::object();
     settings.set("remoteControlAtStartup", Json::boolean(false));
+    settings.set("disableAllHooks", Json::boolean(true));
     options.set("settings", std::move(settings));
     auto claude_code = Json::object();
     claude_code.set("options", std::move(options));
@@ -928,7 +932,7 @@ bool path_is_agent_setup(std::string_view path, std::string_view folder)
         // NB: Without regard to case, as the Mac's disks find CLAUDE.md under claude.md too.
         auto lower = name;
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
-        if (first && (lower == "agents.md" || lower == "agents.override.md" || lower == "claude.md" || lower == "claude.local.md"))
+        if (first && (lower == "superbird.md" || lower == "agents.md" || lower == "agents.override.md" || lower == "claude.md" || lower == "claude.local.md"))
             return true;
         if (name.starts_with(".") && name != ".")
             return true;
