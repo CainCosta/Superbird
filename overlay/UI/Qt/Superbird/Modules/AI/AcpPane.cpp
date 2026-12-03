@@ -13,6 +13,7 @@
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AgentIsolation.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/ChatMarkdown.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteSuggestions.h>
 #include <UI/Qt/Superbird/Modules/AI/OrbWidget.h>
@@ -28,6 +29,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -46,6 +48,7 @@
 #include <QTemporaryFile>
 #include <QTextBrowser>
 #include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -67,6 +70,29 @@ namespace Superbird {
 using namespace Ai;
 
 namespace {
+
+// How the parts of an answer look, in Qt's rich text. Its text color and size come from the answer around them.
+QString answer_style_sheet(QString const& code_background, QString const& link)
+{
+    auto mono = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    return QString(R"(
+p { margin-top: 0; margin-bottom: 8px; line-height: 125%; }
+li { margin-bottom: 2px; line-height: 125%; }
+ul, ol { margin-top: 0; margin-bottom: 8px; }
+li ul, li ol { margin-bottom: 0; }
+h1 { font-size: 18px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
+h2 { font-size: 16px; font-weight: 600; margin-top: 10px; margin-bottom: 6px; }
+h3, h4, h5, h6 { font-size: 15px; font-weight: 600; margin-top: 8px; margin-bottom: 4px; }
+code { font-family: '%1'; font-size: 13px; background-color: %2; }
+pre { font-family: '%1'; font-size: 13px; margin-top: 0; margin-bottom: 0; white-space: pre-wrap; }
+table { margin-top: 2px; margin-bottom: 8px; }
+td, th { vertical-align: middle; }
+th { font-weight: 600; }
+blockquote { margin-left: 12px; margin-right: 0; font-style: italic; }
+a { color: %3; text-decoration: none; }
+)")
+        .arg(mono, code_background, link);
+}
 
 // A one-line label that ends in an ellipsis, with the whole text in its tooltip, when it is wider than its room.
 class ElidedLabel final : public QLabel {
@@ -549,6 +575,20 @@ public:
         m_exchange->setFrameShape(QFrame::NoFrame);
         m_exchange->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_exchange->document()->setDocumentMargin(4);
+        // NB: Lists in answers indent a little, as the pane is narrow.
+        m_exchange->document()->setIndentWidth(16);
+        QObject::connect(m_exchange, &QTextBrowser::anchorClicked, this, [this](QUrl const& url) {
+            // NB: Only links to the web open, in a tab; mail links go to the mail app, and links to a heading scroll to it.
+            if (url.scheme().isEmpty() && url.path().isEmpty() && url.hasFragment()) {
+                m_exchange->scrollToAnchor(url.fragment());
+                m_follow_answer = false;
+            } else if (url.scheme() == "http" || url.scheme() == "https") {
+                if (m_pane.window_hooks().open_url)
+                    m_pane.window_hooks().open_url(url);
+            } else if (url.scheme() == "mailto") {
+                QDesktopServices::openUrl(url);
+            }
+        });
         QObject::connect(m_exchange->verticalScrollBar(), &QAbstractSlider::actionTriggered, this, [this] { m_follow_answer = false; });
         exchange_row->addWidget(m_exchange);
         layout->addLayout(exchange_row, 1);
@@ -1362,7 +1402,10 @@ private:
         std::vector<EarlierList::Row> rows;
         for (size_t index = 0; index + 1 < conversation.turns.size(); ++index) {
             auto const& turn = conversation.turns[index];
-            auto preview = turn.answer.trimmed();
+            // NB: The answer's Markdown shows as the text it renders to.
+            auto preview = turn.answer.trimmed().isEmpty()
+                ? QString {}
+                : QTextDocumentFragment::fromHtml(to_qt(chat_markdown_html(to_std(turn.answer), false, {}))).toPlainText().simplified();
             if (preview.isEmpty()) {
                 // NB: Hidden tool lines stay out of the preview too.
                 auto shows_tools = AiModule::shows_tool_calls();
@@ -1669,8 +1712,16 @@ private:
                 continue;
             html += QString("<p style=\"margin-top:6px; margin-bottom:0; color:%1; font-size:12px; white-space:pre-wrap;\">%2</p>").arg(opaque(panel.muted), escaped(line.text));
         }
-        if (turn && !turn->answer.isEmpty())
-            html += QString("<p style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:15px; line-height:125%; white-space:pre-wrap;\">%2</p>").arg(opaque(panel.text), escaped(turn->answer.trimmed()));
+        // NB: The answer is Markdown, in the color of the tool lines and notes so it reads as part of the pane, a little
+        //     larger. Text still arriving is settled first, so its markers don't flicker.
+        if (turn && !turn->answer.trimmed().isEmpty()) {
+            // NB: A prompt that failed leaves its turn as the one being answered, though no more text comes.
+            auto working = m_client && m_client->session_state(shown_key()) == AcpClient::SessionState::Working;
+            auto streaming = working && conversation.answering >= 0 && turn == &turns[static_cast<size_t>(conversation.answering)];
+            // NB: Text still arriving keeps its line end, which tells a line that ended from one still being written.
+            auto answer = chat_markdown_html(to_std(streaming ? turn->answer : turn->answer.trimmed()), streaming, { opaque(panel.control).toStdString(), opaque(panel.separator).toStdString() });
+            html += QString("<div style=\"margin-top:10px; margin-bottom:4px; color:%1; font-size:15px;\">%2</div>").arg(opaque(panel.muted), to_qt(answer));
+        }
 
         if (waiting)
             html += QString("<p style=\"margin-top:10px; margin-bottom:0; color:%1; font-size:12px; white-space:pre-wrap;\">Sends next: %2</p>").arg(opaque(panel.muted), escaped(waiting->question));
@@ -1678,6 +1729,7 @@ private:
         auto* bar = m_exchange->verticalScrollBar();
         auto at_end = m_follow_answer || bar->value() >= bar->maximum() - 4;
         auto position = bar->value();
+        m_exchange->document()->setDefaultStyleSheet(answer_style_sheet(opaque(panel.control), opaque(panel.link)));
         m_exchange->setHtml(html);
         bar->setValue(at_end ? bar->maximum() : position);
     }

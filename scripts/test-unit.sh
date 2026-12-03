@@ -275,6 +275,13 @@ fi
     "$ROOT_DIR/tests/TestMarkdown.cpp" \
     "$ROOT_DIR/overlay/Libraries/LibWeb/Superbird/Markdown.cpp" \
     -o "$TMP_DIR/test_markdown"
+
+"$CXX" "${COMMON_FLAGS[@]}" -I"$ROOT_DIR/overlay/Libraries" \
+    "$ROOT_DIR/tests/TestChatMarkdown.cpp" \
+    "$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core/ChatMarkdown.cpp" \
+    "$ROOT_DIR/overlay/Libraries/LibWeb/Superbird/Markdown.cpp" \
+    -o "$TMP_DIR/test_chat_markdown"
+"$TMP_DIR/test_chat_markdown"
 "$TMP_DIR/test_markdown"
 
 "$CXX" "${COMMON_FLAGS[@]}" -I"$ROOT_DIR/overlay/Libraries" \

@@ -9,6 +9,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Superbird/Core/ActiveWindowModule.h>
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/StdString.h>
@@ -672,6 +673,11 @@ void AiModule::toggle_pane()
         return true;
     };
     hooks.marked_site_changed = [this] { m_window.superbird().tab_markers_changed(); };
+    hooks.open_url = [this](QUrl const& link) {
+        auto url = URL::Parser::basic_parse(ak_string_from_qstring(link.toString(QUrl::FullyEncoded)));
+        if (url.has_value())
+            m_window.new_tab_from_url(*url, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::after_current_tab());
+    };
     auto* pane = new AcpPane(std::move(hooks));
     m_pane = pane;
     pane->set_site(site_of_tab(m_window.current_tab()));

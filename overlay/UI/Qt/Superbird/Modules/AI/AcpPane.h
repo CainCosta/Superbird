@@ -9,6 +9,7 @@
 #include <QIcon>
 #include <QPointer>
 #include <QString>
+#include <QUrl>
 #include <QWidget>
 
 #include <functional>
@@ -34,6 +35,8 @@ public:
         std::function<QIcon(std::string const& site)> site_icon;
         // Brings a tab of the site to the front; false when none is open.
         std::function<bool(std::string const& site)> go_to_site;
+        // Opens a link from an answer in a new tab.
+        std::function<void(QUrl const&)> open_url;
         // The site whose tabs are marked changed: a conversation follows the person, or just went back home.
         std::function<void()> marked_site_changed;
     };

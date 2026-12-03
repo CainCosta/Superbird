@@ -402,9 +402,10 @@ struct BracketOpener {
 
 class InlineParser {
 public:
-    InlineParser(std::string_view source, References const& references)
+    InlineParser(std::string_view source, References const& references, Options const& options)
         : m_source(source)
         , m_references(references)
+        , m_options(options)
     {
     }
 
@@ -534,7 +535,7 @@ private:
                 }
                 // An unclosed comment would otherwise be searched to the end once per "<!--".
                 bool unclosed_comment = s.substr(i).starts_with("<!--") && last_comment_end() < i + 4;
-                if (auto length = unclosed_comment ? 0 : html_tag_length(s.substr(i)); length > 0) {
+                if (auto length = unclosed_comment || !m_options.raw_html ? 0 : html_tag_length(s.substr(i)); length > 0) {
                     add_html(std::string(s.substr(i, length)));
                     i += length;
                     continue;
@@ -798,7 +799,7 @@ private:
 
         std::string html;
         auto href = escaped(encode_url(target->destination));
-        if (opener.is_image) {
+        if (opener.is_image && m_options.images) {
             html = "<img src=\"" + href + "\" alt=\"" + escaped(strip_tags(inner)) + "\"";
             if (target->title.has_value())
                 html += " title=\"" + escaped(*target->title) + "\"";
@@ -984,11 +985,12 @@ private:
     std::optional<std::map<size_t, std::vector<size_t>>> m_backtick_runs;
     size_t m_active_link_openers { 0 };
     std::optional<size_t> m_last_comment_end;
+    Options const& m_options;
 };
 
-std::string render_inline(std::string_view text, References const& references)
+std::string render_inline(std::string_view text, References const& references, Options const& options)
 {
-    return InlineParser(text, references).render();
+    return InlineParser(text, references, options).render();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1323,9 +1325,10 @@ std::string slugify(std::string_view html)
 
 class BlockParser {
 public:
-    BlockParser(References const& references, std::map<std::string, int>& used_ids, References* collected_references = nullptr)
+    BlockParser(References const& references, std::map<std::string, int>& used_ids, Options const& options, References* collected_references = nullptr)
         : m_references(references)
         , m_used_ids(used_ids)
+        , m_options(options)
         , m_collected_references(collected_references)
     {
     }
@@ -1364,7 +1367,7 @@ public:
                 continue;
             }
 
-            if (auto type = html_block_type(line, false); type != 0) {
+            if (auto type = m_options.raw_html ? html_block_type(line, false) : 0; type != 0) {
                 i = render_html_block(lines, i, type, out);
                 continue;
             }
@@ -1399,7 +1402,7 @@ private:
             return true;
         if (starts_blockquote(line))
             return true;
-        if (html_block_type(line, true) != 0)
+        if (m_options.raw_html && html_block_type(line, true) != 0)
             return true;
         if (auto marker = parse_list_marker(line); marker.has_value() && !marker->empty && (!marker->ordered || marker->start == 1))
             return true;
@@ -1736,11 +1739,12 @@ private:
     {
         if (m_collected_references)
             return {};
-        return render_inline(text, m_references);
+        return render_inline(text, m_references, m_options);
     }
 
     References const& m_references;
     std::map<std::string, int>& m_used_ids;
+    Options const& m_options;
     References* m_collected_references { nullptr };
 };
 
@@ -1782,7 +1786,7 @@ std::vector<std::string> split_lines(std::string_view text)
 
 }
 
-std::string to_html(std::string_view markdown)
+std::string to_html(std::string_view markdown, Options const& options)
 {
     auto lines = split_lines(markdown);
 
@@ -1790,7 +1794,7 @@ std::string to_html(std::string_view markdown)
     size_t first = 0;
 
     // YAML front matter, as GitHub shows it: set apart at the top instead of read as a heading.
-    if (!lines.empty() && trim_end(lines[0]) == "---") {
+    if (options.front_matter && !lines.empty() && trim_end(lines[0]) == "---") {
         for (size_t i = 1; i < lines.size() && i < 500; ++i) {
             auto line = trim_end(lines[i]);
             if (line == "---" || line == "...") {
@@ -1817,10 +1821,10 @@ std::string to_html(std::string_view markdown)
     {
         References const no_references;
         std::map<std::string, int> unused_ids;
-        (void)BlockParser(no_references, unused_ids, &references).render(body, false, 0);
+        (void)BlockParser(no_references, unused_ids, options, &references).render(body, false, 0);
     }
     std::map<std::string, int> used_ids;
-    out += BlockParser(references, used_ids).render(body, false, 0);
+    out += BlockParser(references, used_ids, options).render(body, false, 0);
     return out;
 }
 
