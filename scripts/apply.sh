@@ -39,6 +39,11 @@ if [[ "$OVERLAY_ONLY" == "0" ]]; then
     # Allow overriding base commit (used by sync-upstream.sh)
     BASE_SHA="${SUPERBIRD_BASE_SHA:-$PINNED_SHA}"
 
+    # Remember the timestamps of patched files so the ones that come out byte-identical
+    # keep them, and ninja only rebuilds what a patch change actually touched.
+    MTIME_STATE_FILE="$UPSTREAM_GIT_DIR/superbird-mtimes.json"
+    python3 "$ROOT_DIR/scripts/preserve-mtimes.py" save "$UPSTREAM_DIR" "$MTIME_STATE_FILE" "$BASE_SHA" || true
+
     echo "[superbird] Resetting upstream/ to base commit ${BASE_SHA:0:12}..."
     "$ROOT_DIR/scripts/reset-upstream.sh" "$BASE_SHA"
 
@@ -67,6 +72,8 @@ if [[ "$OVERLAY_ONLY" == "0" ]]; then
     else
         echo "[superbird] No patches in patches/ yet."
     fi
+
+    python3 "$ROOT_DIR/scripts/preserve-mtimes.py" restore "$UPSTREAM_DIR" "$MTIME_STATE_FILE" || true
 else
     # Refresh overlay links in-place (used after `git rebase` finishes in upstream/)
     PATCHES=()
