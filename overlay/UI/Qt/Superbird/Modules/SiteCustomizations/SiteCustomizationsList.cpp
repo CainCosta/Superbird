@@ -202,6 +202,9 @@ void SiteCustomizationsList::refresh()
             if (auto* row = m_layout->itemAt(index)->widget(); row && row->isHidden() && !row->testAttribute(Qt::WA_WState_ExplicitShowHide))
                 row->show();
         }
+        // NB: The scroll area stretches the list to fill it, as when the section takes the whole pane; the room left
+        //     under the rows goes here rather than being spread between and inside them.
+        m_layout->addStretch(1);
         m_layout->activate();
         updateGeometry();
         if (focused_item.isValid()) {
