@@ -76,9 +76,21 @@ cmd_list() {
 # closing fd 9 releases it exactly once.
 take_mutex() {
     exec 9>>"$LOCK_DIR/.mutex"
-    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+    python3 -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("[superbird] Waiting for another slot.sh to finish...", file=sys.stderr)
+    fcntl.flock(9, fcntl.LOCK_EX)
+'
 }
-drop_mutex() { exec 9>&-; }
+# Unlock explicitly too: a child that inherited fd 9 (an fsmonitor daemon, say) would otherwise
+# keep the lock alive after the shell closes its copy.
+drop_mutex() {
+    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
+    exec 9>&-
+}
 
 # 0 if slot $1's checkout or its upstream/ has local changes.
 slot_dirty() {
