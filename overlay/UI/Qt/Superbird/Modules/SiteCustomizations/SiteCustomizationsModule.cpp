@@ -7,9 +7,9 @@
 #include <AK/Array.h>
 #include <LibWeb/Superbird/SiteCustomizationState.h>
 #include <LibWebView/Application.h>
-#include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/StringUtils.h>
@@ -17,9 +17,9 @@
 #include <UI/Qt/Superbird/Core/ModuleRegistry.h>
 #include <UI/Qt/Superbird/Core/WindowHost.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsFetch.h>
+#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsModule.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsPage.h>
-#include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsList.h>
 #include <UI/Qt/Superbird/Modules/SiteCustomizations/SiteCustomizationsStore.h>
 #include <UI/Qt/Tab.h>
 
@@ -302,9 +302,11 @@ SiteCustomizationsModule::~SiteCustomizationsModule()
         if (!section)
             continue;
         section->on_set_enabled = nullptr;
-        section->on_edit = nullptr;
-        section->on_new_with_ai = nullptr;
-        section->on_manage = nullptr;
+        section->on_remove = nullptr;
+        section->on_undo_remove = nullptr;
+        section->on_open_all = nullptr;
+        section->current_tab = nullptr;
+        section->set_expanded(false);
         section->hide();
     }
 }
@@ -466,7 +468,7 @@ void SiteCustomizationsModule::page_finished_loading(TabState& state)
         offer_install(state, address);
 }
 
-QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Function<void(QString const& host)> on_new_with_ai)
+SiteCustomizationsSidebarSection* SiteCustomizationsModule::create_sidebar_section(QWidget& parent)
 {
     // NB: Made in its parent, so that showing it never makes a window of its own.
     auto* section = new SiteCustomizationsSidebarSection(&parent);
@@ -474,19 +476,56 @@ QWidget* SiteCustomizationsModule::create_sidebar_section(QWidget& parent, Funct
         auto const* item = Store::the().model().find(id);
         auto is_script = item && item->kind == Kind::Script;
         Store::the().set_enabled(id, enabled);
-        // NB: A theme comes and goes at once, but a script already ran in the page, so the page is loaded again for the
-        //     change to show, as content blocking does when it is switched for a site.
-        if (auto* tab = current_web_tab(); tab && is_script && m_window.is_private() == WebView::IsPrivate::No)
-            tab->view().reload();
+        if (is_script)
+            reload_for_script_change();
     };
-    section->on_edit = [this](int64_t id) {
-        open_page(Draft { .is_script = false, .site = {}, .item = id, .is_private = false });
+    section->on_remove = [this](int64_t id) -> SiteCustomizationsSidebarSection::Removed {
+        auto const* item = Store::the().model().find(id);
+        if (!item)
+            return {};
+        auto parsed = Sc::parse(item->kind, item->source);
+        SiteCustomizationsSidebarSection::Removed removed {
+            .name = parsed.name.empty() ? QStringLiteral("Unnamed") : QString::fromStdString(parsed.name),
+            .warning = {},
+        };
+        m_last_removed = *item;
+        auto ran_as_script = item->kind == Kind::Script && item->enabled;
+        removed.warning = QString::fromStdString(Store::the().remove(id));
+        if (ran_as_script)
+            reload_for_script_change();
+        return removed;
     };
-    section->on_new_with_ai = AK::move(on_new_with_ai);
-    section->on_manage = [this] { open_page({}); };
+    section->on_undo_remove = [this]() -> QString {
+        if (!m_last_removed.has_value())
+            return {};
+        // NB: Kept until it is back, so a failed Undo can be tried again.
+        auto item = *m_last_removed;
+        // NB: It comes back as a new item with the same file, switch and libraries; its earlier versions are gone.
+        auto& store = Store::the();
+        auto outcome = store.install(item.kind, item.source, item.made_by);
+        if (!outcome.ok())
+            return QString::fromStdString(outcome.error);
+        m_last_removed.clear();
+        store.set_libraries(outcome.id, AK::move(item.libraries));
+        if (!item.enabled)
+            store.set_enabled(outcome.id, false);
+        if (item.kind == Kind::Script && item.enabled)
+            reload_for_script_change();
+        return {};
+    };
+    section->current_tab = [this] { return current_web_tab(); };
+    section->on_open_all = [this] { open_page({}); };
     m_sections.append(section);
     refresh_sidebar_sections();
     return section;
+}
+
+// A theme comes and goes at once, but a script already ran in the page, so the page is loaded again for a change to one
+// to show, as content blocking does when it is switched for a site.
+void SiteCustomizationsModule::reload_for_script_change()
+{
+    if (auto* tab = current_web_tab(); tab && m_window.is_private() == WebView::IsPrivate::No)
+        tab->view().reload();
 }
 
 SiteCustomizationsModule::Running SiteCustomizationsModule::running_on_current_page() const
@@ -534,6 +573,9 @@ void SiteCustomizationsModule::refresh_sidebar_sections(bool rows_changed)
     };
     for (auto& section : m_sections) {
         // NB: Hidden while the module is off or the tab is not a web page, so the conversation takes the whole pane.
+        // NB: A section that took the whole pane gives it back first, so the pane is never left empty.
+        if (!web_tab)
+            section->set_expanded(false);
         section->setVisible(web_tab != nullptr);
         if (web_tab)
             section->set_site(site, rows_changed);

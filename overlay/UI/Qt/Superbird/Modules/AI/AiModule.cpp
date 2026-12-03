@@ -530,6 +530,8 @@ void AiModule::update_pane_site()
         return;
     auto* tab = m_window.current_tab();
     pane->set_site(site_of_tab(tab));
+    // NB: Also for the same site, as its icon comes in after the page does.
+    pane->site_icon_changed();
     pane->set_page(tab ? to_std_string(tab->url().to_byte_string()) : std::string {});
 }
 
@@ -649,6 +651,10 @@ void AiModule::toggle_pane()
     }
     AcpPane::Window hooks;
     hooks.site_icon = [this](std::string const& site) -> QIcon {
+        // NB: The current tab first, the one the person sees and whose icon the themes and scripts above show too; the
+        //     first tab of the site could be another one, still showing the icon of the site it came from.
+        if (auto* current = m_window.current_tab(); current && site_of_tab(current) == site)
+            return current->favicon();
         QIcon icon;
         m_window.for_each_tab([&](Ladybird::Tab& tab) {
             if (icon.isNull() && site_of_tab(&tab) == site)
@@ -685,10 +691,13 @@ void AiModule::toggle_pane()
 #if defined(SUPERBIRD_MODULE_SITE_CUSTOMIZATIONS)
     // The top of the pane: the themes and scripts of the current tab's site, which Themes and Scripts keeps up to date.
     if (auto* site_customizations = static_cast<SiteCustomizationsModule*>(m_window.superbird().module(SiteCustomizationsModule::MODULE_ID))) {
-        pane->set_site_section(site_customizations->create_sidebar_section(*pane, [pane = QPointer(pane)](QString const& host) {
+        auto* section = site_customizations->create_sidebar_section(*pane);
+        // NB: Its cog swaps the conversation for the section, to manage the site's themes and scripts.
+        section->on_expanded_changed = [pane = QPointer(pane)](bool expanded, bool by_person) {
             if (pane)
-                pane->start_message(QString("Make a theme for %1 that ").arg(host));
-        }));
+                pane->set_site_section_expanded(expanded, by_person);
+        };
+        pane->set_site_section(section);
     }
 #endif
     m_window.tab_widget().set_page_side_pane(pane, PANE_WIDTH);

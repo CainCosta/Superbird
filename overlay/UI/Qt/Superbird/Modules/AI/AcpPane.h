@@ -51,13 +51,17 @@ public:
     void restyle();
     // Puts the site's themes and scripts above the conversation. The pane caps it at a third of its height.
     void set_site_section(QWidget*);
-    // Puts the start of a message in the current agent's box, for the person to finish.
-    void start_message(QString const&);
+    // The section takes the whole pane in place of the conversation, which is kept, as the person manages the site's
+    // themes and scripts; or gives it back.
+    // `by_person` when the person asked, from the section's cog.
+    void set_site_section_expanded(bool, bool by_person = false);
 
     // The site of the current tab (a registrable domain, or Ai::BROWSER_SITE), whose conversation the pane shows unless
     // one follows the person.
     void set_site(std::string const&);
     std::string const& site() const { return m_site; }
+    // A tab's icon changed, which the header may show.
+    void site_icon_changed();
     // The address of the current tab's page, for the chips the pane offers on it.
     void set_page(std::string const& url);
     // The site whose tabs are marked as the home of a conversation that follows the person, or that just went back
@@ -82,6 +86,7 @@ private:
     QStackedWidget* m_header_tools { nullptr };
     QStackedWidget* m_pages { nullptr };
     QPointer<QWidget> m_site_section;
+    bool m_site_section_expanded { false };
     bool m_restyle_pending { false };
 };
 

@@ -256,10 +256,29 @@ QLabel#SuperbirdAiOptionsTitle {
     font-size: 11px;
 }
 
-QLabel#SuperbirdAiSiteHost {
+QLabel#SuperbirdAiSiteTitle {
+    color: {muted};
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#SuperbirdAiSiteEditorTitle {
     color: {text};
     font-size: 13px;
     font-weight: 600;
+}
+
+QPlainTextEdit#SuperbirdAiSiteEditor {
+    color: {text};
+    background: {page};
+    border: 1px solid {edge};
+    border-radius: 6px;
+    padding: 4px;
+    font-size: 12px;
+}
+
+QPlainTextEdit#SuperbirdAiSiteEditor:focus {
+    border-color: {accent};
 }
 
 QLabel#SuperbirdAiSiteName {
@@ -394,6 +413,10 @@ QToolButton#SuperbirdAiIconButton {
 
 QToolButton#SuperbirdAiIconButton:hover {
     background: {control};
+}
+
+QToolButton#SuperbirdAiIconButton:checked {
+    background: {accent_soft};
 }
 
 QTextBrowser#SuperbirdAiExchange {
@@ -767,13 +790,6 @@ public:
 
     void focus_input() { m_input->setFocus(); }
 
-    void start_message(QString const& text)
-    {
-        m_input->setPlainText(text);
-        m_input->moveCursor(QTextCursor::End);
-        m_input->setFocus();
-    }
-
     // The site whose tabs are marked: the home of the conversation that follows the person, or of the one that just
     // went back there.
     std::string marked_site() const
@@ -810,6 +826,10 @@ public:
             m_chips_layout->addWidget(chip);
         }
     }
+
+    // A tab's icon changed, which the header shows for its site: a page's icon arrives after the page, and a tab that goes
+    // to another site still has the last site's icon until then.
+    void site_icon_changed() { update_header(); }
 
     // The person went to another tab or another site: the pane shows that site's conversation, unless one follows them.
     void site_changed()
@@ -2476,6 +2496,12 @@ void AcpPane::set_site(std::string const& site)
     marked_site_changed();
 }
 
+void AcpPane::site_icon_changed()
+{
+    for (int index = 0; index < m_pages->count(); ++index)
+        static_cast<AgentPage*>(m_pages->widget(index))->site_icon_changed();
+}
+
 void AcpPane::set_page(std::string const& url)
 {
     auto const& suggestions = suggestions_for(url);
@@ -2498,6 +2524,7 @@ void AcpPane::marked_site_changed()
 
 void AcpPane::set_site_section(QWidget* section)
 {
+    set_site_section_expanded(false);
     if (m_site_section)
         delete m_site_section.data();
     m_site_section = section;
@@ -2510,13 +2537,23 @@ void AcpPane::set_site_section(QWidget* section)
 void AcpPane::fit_site_section()
 {
     if (m_site_section)
-        m_site_section->setMaximumHeight(std::max(height() / 3, 80));
+        m_site_section->setMaximumHeight(m_site_section_expanded ? QWIDGETSIZE_MAX : std::max(height() / 3, 80));
 }
 
-void AcpPane::start_message(QString const& text)
+void AcpPane::set_site_section_expanded(bool expanded, bool by_person)
 {
-    if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
-        page->start_message(text);
+    if (expanded == m_site_section_expanded)
+        return;
+    m_site_section_expanded = expanded;
+    m_header_tools->setVisible(!expanded);
+    m_pages->setVisible(!expanded);
+    if (m_site_section)
+        m_layout->setStretchFactor(m_site_section, expanded ? 1 : 0);
+    fit_site_section();
+    // NB: Coming back by the person's cog, the conversation takes the focus, as they opened the pane to talk; a section
+    //     closed for a tab that is not a web page leaves the focus with the page.
+    if (!expanded && by_person)
+        focus_input();
 }
 
 void AcpPane::settings_changed()
@@ -2527,6 +2564,9 @@ void AcpPane::settings_changed()
 
 void AcpPane::focus_input()
 {
+    // NB: The input is hidden while the section takes the pane, and keys must not go to it.
+    if (m_site_section_expanded)
+        return;
     if (auto* page = static_cast<AgentPage*>(m_pages->currentWidget()))
         page->focus_input();
 }
