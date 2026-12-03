@@ -206,10 +206,12 @@ AI_DIR="$ROOT_DIR/overlay/UI/Qt/Superbird/Modules/AI/Core"
 "$CXX" "${COMMON_FLAGS[@]}" \
     "$ROOT_DIR/tests/TestAcpClient.cpp" \
     "$AI_DIR/AcpClient.cpp" \
+    "$AI_DIR/AgentIsolation.cpp" \
     "$AI_DIR/AiFolder.cpp" \
     "$AI_DIR/Json.cpp" \
     "$AI_DIR/SiteChats.cpp" \
     "$AI_DIR/Skills.cpp" \
+    "$AI_DIR/Tools.cpp" \
     -o "$TMP_DIR/test_acp_client"
 "$TMP_DIR/test_acp_client"
 

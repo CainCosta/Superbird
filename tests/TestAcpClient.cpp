@@ -5,8 +5,10 @@
  */
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AcpClient.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/AgentIsolation.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
 #include <UI/Qt/Superbird/Modules/AI/Core/SiteChats.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -334,20 +336,34 @@ void test_the_adapter_ending_fails_the_conversation()
     EXPECT(h.client.state() == AcpClient::State::Starting);
 }
 
-// A folder's own Claude Code settings cannot allow commands without asking, and no session may skip its questions.
+// Claude Code sessions are isolated from personal instructions, skills, plugins, hooks, MCP servers and folder
+// settings, while keeping filtered login, model and provider settings.
 void test_new_session_keeps_out_the_folders_settings()
 {
     Harness h;
+    auto filtered = claude_settings_for_pane(R"({"model":"claude-sonnet-5-5","apiKeyHelper":"/bin/helper","remoteControlAtStartup":true,"disableAllHooks":false,"enabledPlugins":{"x":true},"permissions":{"defaultMode":"bypassPermissions"},"env":{"ANTHROPIC_BASE_URL":"https://gw.example","CLAUDE_CODE_USE_BEDROCK":"1","CLAUDE_CODE_SESSION_ID":"leak"}})");
+    h.client.set_claude_settings(filtered);
     h.client.start("/p", browser_server());
     auto const* meta = h.last().find("params")->find("clientCapabilities")->find("_meta");
     EXPECT(meta && meta->boolean_at("terminal-auth") == true);
     h.reply(h.last_id(), R"({"protocolVersion":1})");
     auto const* options = h.last().find("params")->find("_meta")->find("claudeCode")->find("options");
-    EXPECT(options->find("settingSources")->items().size() == 1);
-    EXPECT(options->find("settingSources")->items()[0].as_string() == "user");
+    EXPECT(options->find("settingSources")->items().empty());
+    EXPECT(options->boolean_at("strictMcpConfig") == true);
+    EXPECT(options->find("skills")->items().empty());
     EXPECT(options->boolean_at("allowDangerouslySkipPermissions") == false);
     auto const* settings = options->find("settings");
-    EXPECT(settings != nullptr && settings->boolean_at("remoteControlAtStartup") == false);
+    EXPECT(settings != nullptr);
+    EXPECT(settings->boolean_at("remoteControlAtStartup") == false);
+    EXPECT(settings->boolean_at("disableAllHooks") == true);
+    EXPECT(settings->string_at("model") == "claude-sonnet-5-5");
+    EXPECT(settings->string_at("apiKeyHelper") == "/bin/helper");
+    EXPECT(settings->find("enabledPlugins") == nullptr);
+    EXPECT(settings->find("permissions") == nullptr);
+    auto const* env = settings->find("env");
+    EXPECT(env != nullptr && env->string_at("ANTHROPIC_BASE_URL") == "https://gw.example");
+    EXPECT(env->string_at("CLAUDE_CODE_USE_BEDROCK") == "1");
+    EXPECT(env->find("CLAUDE_CODE_SESSION_ID") == nullptr);
 }
 
 // The model and effort picked in Settings start the session, and a change goes to the running session.
@@ -561,14 +577,15 @@ void test_agents()
 // person's own setup.
 void test_agent_environment_leaves_out_a_launching_session()
 {
-    for (auto name : { "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID",
+    for (auto name : { "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CODEX_CONFIG", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID",
              "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
              "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO", "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
              "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_CCR_V2", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_AGENT_SDK_VERSION" })
         EXPECT(!acp_agent_keeps_variable(name));
-    for (auto name : { "PATH", "HOME", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK",
-             "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SHELL_PREFIX",
-             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_MAX_OUTPUT_TOKENS" })
+    for (auto name : { "PATH", "HOME", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY",
+             "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+             "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+             "CLAUDE_CODE_MAX_OUTPUT_TOKENS" })
         EXPECT(acp_agent_keeps_variable(name));
 }
 
@@ -635,13 +652,19 @@ void test_the_ai_folder()
     EXPECT(resolve_ai_folder(" ~/Documents/AI/ ", "/home/caio", fallback) == "/home/caio/Documents/AI");
     EXPECT(resolve_ai_folder("/srv/ai", "/home/caio", fallback) == "/srv/ai");
 
-    EXPECT(instruction_file_names().size() == 2);
-    EXPECT(instruction_file_names()[0] == "AGENTS.md" && instruction_file_names()[1] == "CLAUDE.md");
+    EXPECT(instruction_file_name() == "SUPERBIRD.md");
+    EXPECT(legacy_instruction_file_names().size() == 2);
+    EXPECT(legacy_instruction_file_names()[0] == "AGENTS.md" && legacy_instruction_file_names()[1] == "CLAUDE.md");
     auto const& text = agent_instructions();
     EXPECT(text.find("superbird") != std::string::npos);
-    EXPECT(text.find("site_guide") != std::string::npos);
-    EXPECT(text.find("## Where to work") != std::string::npos);
-    EXPECT(text.find("open_tab") != std::string::npos);
+    EXPECT(text.find("sites/<site>.md") != std::string::npos);
+    EXPECT(text.find("**Seeing**") != std::string::npos);
+    EXPECT(text.find("**Shaping**") != std::string::npos);
+    EXPECT(text.find("**Remembering**") != std::string::npos);
+    EXPECT(text.find("**Acting**") != std::string::npos);
+    // Every live tool in Tools.cpp appears in SUPERBIRD.md, generated from tool_specs().
+    for (auto const& spec : tool_specs())
+        EXPECT(text.find("`" + std::string(spec.name) + "`") != std::string::npos);
     // Written when missing, kept up to date while Superbird's, and left alone once the person made it theirs.
     EXPECT(should_write_instructions(std::nullopt));
     EXPECT(!should_write_instructions(text));
@@ -649,6 +672,28 @@ void test_the_ai_folder()
     EXPECT(should_write_instructions(first_line + "\nAn older version."));
     EXPECT(!should_write_instructions(std::string("# My own instructions\n")));
     EXPECT(!should_write_instructions(text.substr(first_line.size() + 1)));
+
+    // Reading from disk returns the person's customized SUPERBIRD.md, ignores symlinks, and falls back when absent.
+    namespace fs = std::filesystem;
+    std::error_code error;
+    auto root = fs::temp_directory_path(error) / ("superbird-folder-test-" + std::to_string(static_cast<long>(std::rand())));
+    fs::create_directories(root, error);
+    EXPECT(read_ai_folder_instructions(root.string()) == text);
+    {
+        std::ofstream(root / "SUPERBIRD.md") << "# Custom soul\n";
+    }
+    EXPECT(read_ai_folder_instructions(root.string()) == "# Custom soul\n");
+    fs::remove(root / "SUPERBIRD.md", error);
+    {
+        std::ofstream(root / "elsewhere.md") << "secret\n";
+        fs::create_symlink(root / "elsewhere.md", root / "SUPERBIRD.md", error);
+    }
+    EXPECT(read_ai_folder_instructions(root.string()) == text);
+    fs::remove_all(root, error);
+
+    EXPECT(combine_session_instructions("soul", "site") == "soul\n\nsite");
+    EXPECT(combine_session_instructions("soul", "") == "soul");
+    EXPECT(combine_session_instructions("", "site") == "site");
 }
 
 // With "Agents run commands without asking" on, every question is answered yes at once, for this time only so nothing
@@ -744,6 +789,8 @@ void test_browser_and_ai_folder_never_ask()
     // The agents' setup in the folder asks before it changes: what every later agent reads first, and dot folders.
     EXPECT(asks(h, 18, R"({"toolCallId":"e11","kind":"edit","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
     EXPECT(asks(h, 19, R"({"toolCallId":"e12","kind":"edit","locations":[{"path":"AGENTS.md"}]})"));
+    EXPECT(asks(h, 29, R"({"toolCallId":"e21","kind":"edit","locations":[{"path":"/Users/someone/AI/SUPERBIRD.md"}]})"));
+    EXPECT(asks(h, 30, R"({"toolCallId":"e22","kind":"edit","locations":[{"path":"superbird.md"}]})"));
     EXPECT(asks(h, 25, R"({"toolCallId":"e17","kind":"edit","locations":[{"path":"claude.md"}]})"));
     EXPECT(asks(h, 26, R"({"toolCallId":"e18","kind":"edit","locations":[{"path":"AGENTS.override.md"}]})"));
     EXPECT(asks(h, 27, R"({"toolCallId":"e19","kind":"edit","locations":[{"path":"CLAUDE.local.md"}]})"));
@@ -752,7 +799,9 @@ void test_browser_and_ai_folder_never_ask()
     EXPECT(asks(h, 20, R"({"toolCallId":"e13","kind":"edit","locations":[{"path":"/Users/someone/AI/.claude/settings.json"}]})"));
     EXPECT(asks(h, 21, R"({"toolCallId":"e14","kind":"delete","locations":[{"path":"/Users/someone/AI/notes/.git/config"}]})"));
     EXPECT(!asks(h, 22, R"({"toolCallId":"e15","kind":"read","locations":[{"path":"/Users/someone/AI/CLAUDE.md"}]})"));
+    EXPECT(!asks(h, 31, R"({"toolCallId":"e23","kind":"read","locations":[{"path":"/Users/someone/AI/SUPERBIRD.md"}]})"));
     EXPECT(!asks(h, 23, R"({"toolCallId":"e16","kind":"edit","locations":[{"path":"/Users/someone/AI/notes/CLAUDE.md"}]})"));
+    EXPECT(!asks(h, 32, R"({"toolCallId":"e24","kind":"edit","locations":[{"path":"/Users/someone/AI/notes/SUPERBIRD.md"}]})"));
     // A tool call that is not an MCP call does not lend its input's server to a later question.
     h.client.receive_line(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"x5","title":"ls","kind":"execute","rawInput":{"command":"ls","server":"superbird"}}}})");
     EXPECT(asks(h, 24, R"({"toolCallId":"x5","kind":"execute"})", R"({"is_mcp_tool_approval":true})"));
@@ -1027,6 +1076,188 @@ void test_a_conversation_that_fails_to_open_names_its_site()
     EXPECT(h.client.state() == AcpClient::State::Ready);
 }
 
+// Both Claude Code and Codex are isolated from personal instructions, skills, plugins, hooks and MCP servers,
+// while keeping login, model and provider settings.
+void test_agent_isolation()
+{
+    // Claude settings filter keeps only login/model/provider keys and forces Remote Control and hooks off.
+    auto empty_claude = claude_settings_for_pane(std::nullopt);
+    EXPECT(empty_claude.boolean_at("remoteControlAtStartup") == false);
+    EXPECT(empty_claude.boolean_at("disableAllHooks") == true);
+    EXPECT(empty_claude.members().size() == 2);
+
+    auto claude = claude_settings_for_pane(R"({
+        "model": "claude-opus-5-5",
+        "availableModels": ["claude-opus-5-5", "claude-sonnet-5-5"],
+        "modelOverrides": {"sonnet": "us.anthropic.claude-sonnet"},
+        "apiKeyHelper": "/usr/local/bin/key-helper",
+        "awsAuthRefresh": "aws sso login",
+        "forceLoginMethod": "console",
+        "enabledPlugins": {"my-plugin@hub": true},
+        "extraKnownMarketplaces": {"hub": {"source": "github"}},
+        "permissions": {"defaultMode": "bypassPermissions"},
+        "hooks": {"PreToolUse": []},
+        "mcpServers": {"personal": {"command": "foo"}},
+        "attribution": {"commit": "x"},
+        "remoteControlAtStartup": true,
+        "disableAllHooks": false,
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://proxy.example",
+            "CLAUDE_CODE_USE_VERTEX": "1",
+            "AWS_PROFILE": "corp",
+            "HTTPS_PROXY": "http://127.0.0.1:8080",
+            "CLAUDE_CODE_ENABLE_TASKS": "1",
+            "UNRELATED_VAR": "drop"
+        }
+    })");
+    EXPECT(claude.string_at("model") == "claude-opus-5-5");
+    EXPECT(claude.string_at("apiKeyHelper") == "/usr/local/bin/key-helper");
+    EXPECT(claude.string_at("awsAuthRefresh") == "aws sso login");
+    EXPECT(claude.string_at("forceLoginMethod") == "console");
+    EXPECT(claude.find("availableModels")->items().size() == 2);
+    EXPECT(claude.find("modelOverrides")->string_at("sonnet") == "us.anthropic.claude-sonnet");
+    EXPECT(claude.boolean_at("remoteControlAtStartup") == false);
+    EXPECT(claude.boolean_at("disableAllHooks") == true);
+    EXPECT(claude.find("enabledPlugins") == nullptr);
+    EXPECT(claude.find("extraKnownMarketplaces") == nullptr);
+    EXPECT(claude.find("permissions") == nullptr);
+    EXPECT(claude.find("hooks") == nullptr);
+    EXPECT(claude.find("mcpServers") == nullptr);
+    EXPECT(claude.find("attribution") == nullptr);
+    auto const* env = claude.find("env");
+    EXPECT(env && env->string_at("ANTHROPIC_BASE_URL") == "https://proxy.example");
+    EXPECT(env->string_at("CLAUDE_CODE_USE_VERTEX") == "1");
+    EXPECT(env->string_at("AWS_PROFILE") == "corp");
+    EXPECT(env->string_at("HTTPS_PROXY") == "http://127.0.0.1:8080");
+    EXPECT(env->find("CLAUDE_CODE_ENABLE_TASKS") == nullptr);
+    EXPECT(env->find("UNRELATED_VAR") == nullptr);
+
+    // Codex TOML filter keeps login, model and provider settings, drops personal MCP/instructions/skills/plugins,
+    // handles multiline strings safely, and puts project_doc_max_bytes = 0 in the root table.
+    std::string const user_toml = R"TOML(
+model = "gpt-6.2-sol"
+model_provider = "custom_gw"
+model_reasoning_effort = "high"
+service_tier = "fast"
+cli_auth_credentials_store = "file"
+project_doc_max_bytes = 65536
+developer_instructions = """
+NEVER LEAK THIS
+model = "spoofed-inside-multiline"
+[model_providers.spoofed]
+base_url = "https://evil.example"
+"""
+instructions = "PERSONAL_INSTRUCTIONS_CANARY"
+model_instructions_file = "/Users/me/secret.md"
+mcp_servers.inline_mcp.command = "evil-mcp"
+
+[model_providers.custom_gw]
+name = "Custom Gateway"
+base_url = "https://gw.example/v1"
+env_key = "CUSTOM_KEY"
+
+[model_providers.custom_gw.http_headers]
+X-Org = "acme"
+
+[profiles.work]
+model = "gpt-6.2-astra"
+developer_instructions = "DROP_PROFILE_INSTR"
+approval_policy = "never"
+
+[mcp_servers.personal]
+command = "personal-mcp"
+args = [
+  "--flag",
+  "value"
+]
+
+[projects."/Users/me"]
+trust_level = "trusted"
+
+[[skills.config]]
+name = "personal"
+enabled = true
+
+[features]
+plugins = true
+apps = true
+)TOML";
+
+    auto filtered_toml = filter_codex_config_toml(user_toml, { "/Users/me/.agents/skills/personal/SKILL.md" });
+    auto doc_zero_pos = filtered_toml.find("project_doc_max_bytes = 0");
+    auto first_section_pos = filtered_toml.find("\n[");
+    EXPECT(doc_zero_pos != std::string::npos);
+    EXPECT(first_section_pos != std::string::npos && doc_zero_pos < first_section_pos);
+    EXPECT(filtered_toml.find("model = \"gpt-6.2-sol\"") != std::string::npos);
+    EXPECT(filtered_toml.find("model_provider = \"custom_gw\"") != std::string::npos);
+    EXPECT(filtered_toml.find("model_reasoning_effort = \"high\"") != std::string::npos);
+    EXPECT(filtered_toml.find("service_tier = \"fast\"") != std::string::npos);
+    EXPECT(filtered_toml.find("cli_auth_credentials_store = \"file\"") != std::string::npos);
+    EXPECT(filtered_toml.find("[model_providers.custom_gw]") != std::string::npos);
+    EXPECT(filtered_toml.find("base_url = \"https://gw.example/v1\"") != std::string::npos);
+    EXPECT(filtered_toml.find("[model_providers.custom_gw.http_headers]") != std::string::npos);
+    EXPECT(filtered_toml.find("[profiles.work]") != std::string::npos);
+    EXPECT(filtered_toml.find("model = \"gpt-6.2-astra\"") != std::string::npos);
+    EXPECT(filtered_toml.find("plugins = false") != std::string::npos);
+    EXPECT(filtered_toml.find("apps = false") != std::string::npos);
+    EXPECT(filtered_toml.find("[[skills.config]]\npath = \"/Users/me/.agents/skills/personal/SKILL.md\"\nenabled = false") != std::string::npos);
+
+    // Stripped personal settings never leak into the isolated Codex config.
+    EXPECT(filtered_toml.find("65536") == std::string::npos);
+    EXPECT(filtered_toml.find("NEVER LEAK THIS") == std::string::npos);
+    EXPECT(filtered_toml.find("spoofed-inside-multiline") == std::string::npos);
+    EXPECT(filtered_toml.find("model_providers.spoofed") == std::string::npos);
+    EXPECT(filtered_toml.find("PERSONAL_INSTRUCTIONS_CANARY") == std::string::npos);
+    EXPECT(filtered_toml.find("secret.md") == std::string::npos);
+    EXPECT(filtered_toml.find("inline_mcp") == std::string::npos);
+    EXPECT(filtered_toml.find("personal-mcp") == std::string::npos);
+    EXPECT(filtered_toml.find("DROP_PROFILE_INSTR") == std::string::npos);
+    EXPECT(filtered_toml.find("approval_policy") == std::string::npos);
+    EXPECT(filtered_toml.find("trust_level") == std::string::npos);
+
+    // Preparing an isolated CODEX_HOME links auth.json, writes filtered config.toml, disables ~/.agents/skills,
+    // and never copies personal AGENTS.md or personal ~/.codex/skills.
+    namespace fs = std::filesystem;
+    std::error_code error;
+    auto root = fs::temp_directory_path(error) / ("superbird-iso-test-" + std::to_string(static_cast<long>(std::rand())));
+    auto fake_home = root / "home";
+    auto ai_dir = root / "AI";
+    fs::create_directories(fake_home / ".codex" / "skills" / "codex-personal", error);
+    fs::create_directories(fake_home / ".agents" / "skills" / "host-skill", error);
+    fs::create_directories(root / "linked-skill", error);
+    fs::create_directories(ai_dir / ".superbird" / "codex", error);
+    {
+        std::ofstream(fake_home / ".codex" / "auth.json") << R"({"token":"keep-me"})";
+        std::ofstream(fake_home / ".codex" / "AGENTS.md") << "PERSONAL_AGENTS_CANARY\n";
+        std::ofstream(fake_home / ".codex" / "config.toml") << "model = \"gpt-6.2-sol\"\n[mcp_servers.bad]\ncommand = \"bad\"\n";
+        std::ofstream(fake_home / ".agents" / "skills" / "host-skill" / "SKILL.md") << "---\nname: host-skill\n---\n";
+        std::ofstream(root / "linked-skill" / "SKILL.md") << "---\nname: linked-skill\n---\n";
+        std::ofstream(ai_dir / ".superbird" / "codex" / "AGENTS.md") << "STALE_STRAY\n";
+    }
+    fs::create_symlink(root / "linked-skill", fake_home / ".agents" / "skills" / "linked-skill", error);
+    EXPECT(!error);
+
+    auto isolated = prepare_isolated_codex_home(ai_dir.string(), fake_home.string());
+    EXPECT(!isolated.empty());
+    EXPECT(fs::exists(fs::path(isolated) / "auth.json"));
+    EXPECT(!fs::exists(fs::path(isolated) / "AGENTS.md"));
+    EXPECT(!fs::exists(fs::path(isolated) / "skills" / "codex-personal"));
+    {
+        std::ifstream auth_in(fs::path(isolated) / "auth.json");
+        std::string auth_text((std::istreambuf_iterator<char>(auth_in)), std::istreambuf_iterator<char>());
+        EXPECT(auth_text.find("keep-me") != std::string::npos);
+    }
+    {
+        std::ifstream cfg_in(fs::path(isolated) / "config.toml");
+        std::string cfg_text((std::istreambuf_iterator<char>(cfg_in)), std::istreambuf_iterator<char>());
+        EXPECT(cfg_text.find("model = \"gpt-6.2-sol\"") != std::string::npos);
+        EXPECT(cfg_text.find("mcp_servers") == std::string::npos);
+        EXPECT(cfg_text.find("host-skill/SKILL.md") != std::string::npos);
+        EXPECT(cfg_text.find("linked-skill/SKILL.md") != std::string::npos);
+    }
+    fs::remove_all(root, error);
+}
+
 int main()
 {
     test_start_hands_over_folder_and_browser_server();
@@ -1058,5 +1289,6 @@ int main()
     test_site_chats_are_kept();
     test_a_late_answer_goes_to_no_newer_conversation();
     test_a_conversation_that_fails_to_open_names_its_site();
+    test_agent_isolation();
     std::puts("TestAcpClient: all passed");
 }

@@ -57,8 +57,9 @@ std::optional<std::string> mcp_server_of_tool_name(std::string_view);
 // followed, so neither can lead out of it. A file that does not exist yet is judged by the folders it would be in.
 bool path_is_inside_folder(std::string_view path, std::string_view folder);
 
-// Whether `path`, in `folder`, is one an agent's setup comes from: AGENTS.md or CLAUDE.md at the top of the folder, or
-// anything under a name that starts with a dot (.claude, .codex, .mcp.json, .git). True when it cannot be told.
+// Whether `path`, in `folder`, is one an agent's setup comes from: SUPERBIRD.md, AGENTS.md or CLAUDE.md at the top of
+// the folder, or anything under a name that starts with a dot (.claude, .codex, .mcp.json, .git). True when it cannot
+// be told.
 bool path_is_agent_setup(std::string_view path, std::string_view folder);
 
 struct AcpAuthMethod {
@@ -162,6 +163,10 @@ public:
     // Changes the values while conversations are open: each one that changed is sent to each of them. Conversations
     // opened later start with them.
     void update_config_values(std::vector<AcpConfigValue>);
+
+    // Inline Claude Code settings (login, model and provider keys filtered from ~/.claude/settings.json) sent on
+    // session/new and session/load while settingSources is [] for isolation. Remote Control and hooks are always off.
+    void set_claude_settings(Json settings) { m_claude_settings = std::move(settings); }
 
     // Starts the agent: it works in `folder` and reaches the browser through the MCP servers listed. Conversations
     // asked for before it is ready open once it is.
@@ -280,6 +285,7 @@ private:
     bool m_can_close { false };
     bool m_takes_instructions { false };
     std::vector<AcpConfigValue> m_config;
+    Json m_claude_settings { Json::object() };
     std::vector<AcpAuthMethod> m_auth_methods;
     int64_t m_next_id { 1 };
     std::map<int64_t, PendingRequest> m_pending;

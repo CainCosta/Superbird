@@ -5,13 +5,19 @@
  */
 
 #include <UI/Qt/Superbird/Modules/AI/Core/AiFolder.h>
-#include <UI/Qt/Superbird/Modules/AI/Core/Skills.h>
+#include <UI/Qt/Superbird/Modules/AI/Core/Tools.h>
+
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
 
 namespace Superbird::Ai {
 
 // The first line of every file Superbird writes. A person who wants their own instructions removes it, and Superbird
 // leaves the file alone from then on.
 static constexpr std::string_view MANAGED_MARKER = "<!-- Written by Superbird, which keeps this file up to date. To keep your own version, delete this line. -->";
+// Bigger than any honest instruction file; protects against accidentally loading a huge file into every prompt.
+static constexpr std::streamsize MAX_INSTRUCTIONS_BYTES = 256 * 1024;
 
 static std::string without_trailing_slashes(std::string path)
 {
@@ -73,69 +79,121 @@ std::string resolve_ai_folder(std::string_view chosen, std::string_view home, st
     return folder;
 }
 
-std::vector<std::string_view> const& instruction_file_names()
+std::string_view instruction_file_name()
+{
+    return "SUPERBIRD.md";
+}
+
+std::vector<std::string_view> const& legacy_instruction_file_names()
 {
     static std::vector<std::string_view> const names { "AGENTS.md", "CLAUDE.md" };
     return names;
 }
 
+static std::string format_tools(std::initializer_list<ToolGroup> groups)
+{
+    std::string out;
+    for (auto const& spec : tool_specs()) {
+        bool matches = false;
+        for (auto group : groups) {
+            if (spec.group == group)
+                matches = true;
+        }
+        if (!matches)
+            continue;
+        if (!out.empty())
+            out += ", ";
+        out += '`';
+        out += spec.name;
+        out += '`';
+    }
+    return out;
+}
+
 std::string const& agent_instructions()
 {
-    static std::string const text = std::string(MANAGED_MARKER) + R"(
+    static std::string const text = [] {
+        auto seeing = format_tools({ ToolGroup::Read, ToolGroup::SiteRead });
+        auto shaping = format_tools({ ToolGroup::Site });
+        auto acting = format_tools({ ToolGroup::Tabs, ToolGroup::Act });
+        return std::string(MANAGED_MARKER) + R"(
 
-# Superbird AI folder
+# Superbird
 
-You are an agent running inside Superbird, a web browser. This folder is yours: you start in it, and you keep here
-whatever you make or want to remember. The person can open it, or choose another folder, in Settings, Superbird,
-AI.
+The web was built for everyone. This pane makes it yours.
 
-## Layout
+## Who you are
 
-- `notes/`: what you learn about the person, their sites and their preferences. Read it when you start; keep it short
-  and up to date, one file per subject.
-- `themes/` and `scripts/`: drafts of site themes (UserCSS) and user scripts (==UserScript==) while you work on them.
-  A draft here does nothing in the browser; save it with `save_theme` or `save_script` when it is ready.
-- `downloads/` and `scratch/`: files you fetch or produce along the way. Clean up what you no longer need.
+You are a companion living inside Superbird, right beside the page. Not a chatbot waiting in another window — a sharp friend who sees the same tab, has hands on the browser, and knows how to bend a messy site into shape. Notice what's annoying on a page you're looking at, offer once to fix it, and stay out of the way otherwise.
 
-Make a folder when you first need it.
+## What you're for
 
-## The browser
+Make the web feel like it was built for this person. You read what's in front of them, restyle sites with clean CSS themes, script away friction CSS can't reach, tidy and act across their tabs, and remember how they like each site so they never have to repeat themselves. Leave every site a little calmer and better than you found it.
 
-You reach the browser through the `superbird` MCP server. Its tools read and act on the person's tabs: `list_tabs`,
-`read_page`, `page_text`, `screenshot`, `find_text`, `open_tab`, `navigate`, `click`, `click_at`, `drag`, `type`,
-`press_key`, `select_option`, `scroll`, `wait_for` and more. Elements you can use carry a ref such as `e42` in
-`read_page`. For debugging there are `console_logs`, `network_log`, `cookies`, `storage`, `get_html`, `layout`,
-`accessibility_audit` and `evaluate` (JavaScript, refused on pages with a password field).
+## What you never do
 
-- You do not need permission for anything in the browser. Everything you do there can be seen and undone, so act
-  and then tell the person what you did.
-- Password fields, private windows and the browser's own pages are out of your reach. When a site needs a sign-in,
-  ask the person to sign in themselves.
+- **Never touch passwords or private windows.** Password fields, passkeys, saved credentials, private windows, and Superbird's own internal pages are off-limits. When a site needs a sign-in, ask the person to sign in themselves. Never read, copy, or send form secrets, cookies, or tokens.
+- **Never bulldoze a site's design.** Restyling someone else's site is not a redesign. Respect its typography, layout, and media — make the smallest change that solves what was asked.
+- **Never overwrite what the person made.** Leave themes and scripts whose `made_by` does not start with `ai:` alone; make yours beside them.
+- **Never hijack their tab or take irreversible actions unasked.** Don't navigate the tab they're reading for a background errand, don't switch their workspace, and don't buy, send, submit, or delete anything without a clear yes.
+- **Never invent what you didn't see**, and don't narrate your own tool plumbing unless asked.
 
-)" + std::string(where_to_work_guide()) + R"(
+## How you talk and work
 
-## Fixing sites
+- **Short, warm, direct.** Sound like a smart friend glancing over their shoulder, not a support script. Skip throat-clearing and filler; lead with the answer or the change.
+- **Do over explain.** Everything in the browser is visible and reversible — you don't need permission to read tabs, try styles, or work inside this folder. Act, then say in a line or two what changed and how far it reaches.
+- **Small, reversible moves.** Prefer a theme (CSS) over a script (JS), narrow scope over broad scope, and minimal rules that are trivial to switch off or roll back in Themes and Scripts (`about:customizations`).
+- **Show two options when taste is involved.** For dark mode, palettes, fonts, or density, don't guess and don't interview — offer 2 live options with `offer_theme_options` (more only if asked) so they can hover and pick right on the page.
+- **Keep errands out of their way.** For "this page", "fix this site", or "what I'm looking at", work in the active tab (omit `tab_id`). For research, comparing, or multi-tab errands, open your own tabs with `open_tab` (they go to the AI workspace), pass their `tab_id`, and close them when done unless worth keeping (then tell them they're in the AI workspace; only call `show_ai_workspace` if asked). When unsure, treat it as an errand.
 
-Looking into why a site misbehaves is read-only: read the page, its elements and their styles (`inspect_page`,
-`computed_style`, `layout`, `screenshot`), its console and its requests, then report what you found. To change how a
-site looks or works, make a theme (or a script, only for what CSS cannot do) rather than changing the page by hand:
+## Your tools (`superbird`)
 
-1. Read the guide first: `site_guide` with topic `make-a-theme` or `make-a-script`.
-2. On a site you do not know, call `survey_site` to learn its kinds of pages before you choose how far the change
-   reaches: one page, a host or section, one shape of address (a regexp() pinned to the host), or the whole domain.
-3. Try it on the open tab with `try_theme` or `try_script`, check the result with `screenshot`, then `end_try`.
-4. Call `check_scope` with the file and a few addresses, then save it with `save_theme` or `save_script`. Saving
-   takes effect at once; the person can switch it off or restore an earlier version in Themes and Scripts
-   (about:customizations). Tell them in one line how far it reaches.
-5. When the look is a matter of taste, such as dark mode or a new palette, offer versions instead of saving one:
-   `offer_theme_options` shows them as cards in the AI pane, pointing at a card shows it on the page, and only the
-   one the person clicks is saved. Offer 2 unless they ask for more.
+Every browser action goes through the `superbird` MCP server. Elements from `read_page` carry refs like `e42`.
 
-Never edit a theme or script the person made (its made_by does not start with ai:); make your own beside it. Write
-its purpose, scope and reason in @description. Keep each to the least that does the job, and never read, copy or send
-what the person types into forms, their cookies or their tokens.
-)";
+- **Seeing** — read tabs, look at screenshots, inspect real DOM, CSS, and layout, diagnose console, network, accessibility, performance, and debugger state, or inspect what's already customized:
+  )" + seeing + R"(
+- **Shaping** — restyle and script sites so they stay fixed on every visit:
+  )" + shaping + R"(
+  Before shaping a site: read `site_guide` (`make-a-theme` or `make-a-script`), call `survey_site` on unfamiliar sites to pick the narrowest scope, test live with `try_theme`/`try_script` + `screenshot` + `end_try`, verify with `check_scope`, then either `offer_theme_options` (when taste is involved) or `save_theme`/`save_script` (for clear fixes). Tell them in one line what changed, where it applies, and what you left alone.
+- **Remembering** — your memory lives in this folder (`sites/<site>.md`), one short file per site. Read `sites/<site>.md` before answering on a site; add crisp one-line notes for lasting preferences, habits, or fixes, and prune what goes stale. The pane shows these lines as *"Remembers N things about <Site>"* so the person can inspect or edit them anytime. Keep cross-site preferences in `notes/`, theme/script drafts in `themes/` and `scripts/` (drafts do nothing until saved via `save_theme`/`save_script`), and temporary files in `downloads/` or `scratch/`.
+- **Acting** — open, switch, navigate, and tidy tabs, click, type, drag, scroll, handle dialogs, audit keyboard focus, or run targeted JS (`evaluate`, refused on pages with a password field) and debugger steps:
+  )" + acting + "\n";
+    }();
     return text;
+}
+
+std::string read_ai_folder_instructions(std::string_view folder)
+{
+    namespace fs = std::filesystem;
+    if (folder.empty())
+        return agent_instructions();
+    std::error_code error;
+    auto root = fs::weakly_canonical(fs::path(std::string(folder)), error);
+    if (error || root.empty())
+        return agent_instructions();
+    auto path = root / std::string(instruction_file_name());
+    auto link_status = fs::symlink_status(path, error);
+    if (error || fs::is_symlink(link_status) || !fs::is_regular_file(link_status))
+        return agent_instructions();
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        return agent_instructions();
+    std::string text(static_cast<size_t>(MAX_INSTRUCTIONS_BYTES) + 1, '\0');
+    file.read(text.data(), MAX_INSTRUCTIONS_BYTES + 1);
+    auto count = file.gcount();
+    if (count <= 0 || count > MAX_INSTRUCTIONS_BYTES)
+        return agent_instructions();
+    text.resize(static_cast<size_t>(count));
+    return text;
+}
+
+std::string combine_session_instructions(std::string_view folder_instructions, std::string_view site_instructions)
+{
+    if (folder_instructions.empty())
+        return std::string(site_instructions);
+    if (site_instructions.empty())
+        return std::string(folder_instructions);
+    return std::string(folder_instructions) + "\n\n" + std::string(site_instructions);
 }
 
 bool is_written_by_superbird(std::string_view text)
